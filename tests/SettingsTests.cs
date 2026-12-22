@@ -1,0 +1,38 @@
+// Clicks through the settings window off-screen, with a temporary profile. "download" also fetches a real language.
+using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.Threading; using System.Windows; using System.Windows.Controls; using System.Windows.Controls.Primitives; using System.Windows.Media; using System.Windows.Media.Imaging; using System.Windows.Threading;
+namespace Endless { static class SettingsTests {
+    static int failures; static SettingsWindow w; static string folder;
+    static void Check(bool ok, string what) { if (!ok) { failures++; Console.WriteLine("FAIL " + what); } }
+    static void Pump(int ms) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += delegate { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
+    static T P<T>(string n) where T : class { return w.Window.FindName(n) as T; }
+    static void Click(ButtonBase b) { b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(30); }
+    static ButtonBase Find(DependencyObject o, Func<Button, bool> f) { for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) { var c = VisualTreeHelper.GetChild(o, i); var b = c as Button; if (b != null && b.IsVisible && f(b)) return b; var r = Find(c, f); if (r != null) return r; } return null; }
+    static void Shot(string name) { Pump(150); var root = (FrameworkElement)w.Window.Content; var b = new RenderTargetBitmap((int)(w.Window.ActualWidth * 1.25), (int)(w.Window.ActualHeight * 1.25), 120, 120, PixelFormats.Pbgra32); var v = new DrawingVisual(); using (var d = v.RenderOpen()) { d.DrawRectangle(w.Window.Background, null, new Rect(0, 0, w.Window.ActualWidth, w.Window.ActualHeight)); d.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(root.RenderSize)); } b.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(b)); using (var s = File.Create(Path.Combine(folder, name + ".png"))) e.Save(s); }
+    [STAThread] static int Main(string[] a) {
+        Console.OutputEncoding = System.Text.Encoding.UTF8; folder = Path.Combine(Path.GetTempPath(), "endless-write-ui"); if (Directory.Exists(folder)) Directory.Delete(folder, true); Directory.CreateDirectory(folder); string file = Path.Combine(folder, "settings.txt"), words = Path.Combine(folder, "my-words.txt");
+        var settings = new Settings(file); var own = new PersonalWords(words); var packs = new Packs(Path.Combine(folder, "languages")); int changed = 0; w = new SettingsWindow(settings, own, packs, delegate { Interlocked.Increment(ref changed); });
+        w.Build(); w.Window.WindowStartupLocation = WindowStartupLocation.Manual; w.Window.Left = -6000; w.Window.Top = 0; w.Window.ShowActivated = false; w.Window.ShowInTaskbar = false; w.Window.Show(); Pump(200);
+        // keys and switches
+        foreach (RadioButton k in P<WrapPanel>("Keys").Children) { k.IsChecked = true; Check(settings.Accept == (string)k.Tag && new Settings(file).Accept == settings.Accept, "key " + k.Tag + " saved"); }
+        ((RadioButton)P<WrapPanel>("Keys").Children[3]).IsChecked = true; Check(!P<CheckBox>("Arrows").IsEnabled, "arrows unavailable with Right"); ((RadioButton)P<WrapPanel>("Keys").Children[0]).IsChecked = true; Check(P<CheckBox>("Arrows").IsEnabled, "arrows available");
+        P<CheckBox>("Arrows").IsChecked = true; P<CheckBox>("Arrows").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Check(new Settings(file).ArrowsChoose, "arrows saved");
+        ((RadioButton)P<WrapPanel>("Keys").Children[1]).IsChecked = true; w.Paint(Theme.Make(false, Theme.Current().Accent)); Shot("typing-dark"); w.Paint(Theme.Make(true, Theme.Current().Accent)); Shot("typing-light");
+        // words: create, read, update, delete, undo
+        P<RadioButton>("NavWords").IsChecked = true; Pump(50); var box = P<TextBox>("NewWord"); var note = P<TextBlock>("WordNote");
+        foreach (string s in "Zorblax Discord кодерство їжак".Split(' ')) { box.Text = s; Click(P<Button>("AddWord")); } Check(w.WordRows.Count == 4 && new PersonalWords(words).Words.Count == 4, "add");
+        box.Text = "two words"; Click(P<Button>("AddWord")); Check(w.WordRows.Count == 0 && note.Text.StartsWith("Use one word"), "reject: " + note.Text); box.Text = "Discord"; Click(P<Button>("AddWord")); Check(note.Text.Contains("already"), "duplicate"); box.Text = "zorb"; Pump(30); Check(w.WordRows.Count == 1, "find"); box.Text = ""; Pump(100);
+        WordRow row = null; foreach (var r in w.WordRows) if (r.Word == "Zorblax") row = r; Click(Find(P<ItemsControl>("Words"), b => b.DataContext == row && (string)b.Tag == "edit")); Check(row.Editing, "edit opens"); row.Draft = "Zorbla"; row.Refresh(); Shot("words-dark-edit"); Click(Find(P<ItemsControl>("Words"), b => b.DataContext == row && (string)b.Tag == "save"));
+        Check(own.Contains("Zorbla") && !own.Contains("Zorblax"), "rename"); Pump(60); row = w.WordRows[0]; string gone = row.Word; Click(Find(P<ItemsControl>("Words"), b => b.DataContext == row && (string)b.Tag == "delete")); Check(!own.Contains(gone) && !new PersonalWords(words).Contains(gone), "delete"); Shot("words"); Click(P<Button>("Undo")); Check(own.Contains(gone) && P<Button>("Undo").Visibility != Visibility.Visible, "undo");
+        // languages
+        P<RadioButton>("NavLanguages").IsChecked = true; Pump(100); LanguageRow ru = null, de = null; foreach (var r in w.LanguageRows) { if (r.Info.Code == "ru") ru = r; if (r.Info.Code == "de") de = r; }
+        Click(Find(P<ItemsControl>("Languages"), b => b.DataContext == ru)); Check(new Settings(file).IsLanguageOff("ru") && ru.Action == "Turn on" && changed == 1, "turn off"); Click(Find(P<ItemsControl>("Languages"), b => b.DataContext == ru)); Check(!new Settings(file).IsLanguageOff("ru"), "turn on");
+        if (a.Length > 1) {
+            w.Act(de); Check(de.Busy && !de.Ready, "busy"); Shot("languages"); var c = Stopwatch.StartNew(); while (de.Busy && c.ElapsedMilliseconds < 45000) Pump(100); Console.WriteLine("  German: " + de.Status + " in " + c.ElapsedMilliseconds + " ms"); Check(de.Installed && packs.Has("de"), "download");
+            var e = new Engine(a[1], own, packs, settings.IsLanguageOff); Func<string, string, string> top = (x, l) => { var v = e.Advise(x, true, l); return v.Misspelled ? (v.Words.Count > 0 ? v.Words[0] : "-") : "ok"; };
+            foreach (string p in "fur:de nciht:de vieleicht:de strase:de becuse:de because:de Haus:en nicht:en becuse:en recieve:en teh:en превет:ru".Split(' ')) { var q = p.Split(':'); Console.WriteLine("  " + p + " -> " + top(q[0], q[1])); }
+            Check(top("nciht", "de") == "nicht" && top("vieleicht", "de") == "vielleicht", "German fixes"); foreach (string g in "schon schön wurde würde konnte könnte haben habe Straße heute gerne müssen besser Wetter wieder".Split(' ')) Check(top(g, "de") == "ok", g + " accepted, got " + top(g, "de")); Check(top("because", "de") == "ok" && top("nicht", "en") == "ok", "languages mix"); Check(top("becuse", "en") == "because" && top("teh", "en") == "the" && top("превет", "ru") == "привет", "others unharmed");
+            try { packs.Download(new LanguageInfo("no-such", "x", "xx")); Check(false, "bad download fails"); } catch (InvalidDataException x) { Check(x.Message.StartsWith("Download failed") && Directory.GetFiles(packs.Folder).Length == 1, "clean failure"); }
+            w.Act(de); Check(!packs.Has("de") && de.Action == "Download", "remove");
+        }
+        w.Window.Close(); Console.WriteLine(failures == 0 ? "PASS settings" : failures + " FAILED"); return failures;
+    } } }

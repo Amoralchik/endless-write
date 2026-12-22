@@ -1,0 +1,43 @@
+using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.Text;
+namespace Endless { static class EngineTests {
+    static int failures;
+    static void Check(bool ok, string what) { if (!ok) { failures++; Console.WriteLine("FAIL " + what); } }
+    static bool Has(Advice a, string w) { return a.Words.Contains(w); }
+    static string Show(Advice a) { return (a.Misspelled ? "bad" : "ok") + (a.Certain ? "! " : " ") + String.Join(", ", a.Words.ToArray()); }
+    static int Main(string[] args) {
+        Console.OutputEncoding = Encoding.UTF8;
+        Stopwatch clock = Stopwatch.StartNew();
+        PersonalWords own = new PersonalWords(null);
+        Engine e = new Engine(args[0], own);
+        Console.WriteLine("loaded in " + clock.ElapsedMilliseconds + " ms: " + e.Describe());
+        int top1 = 0, top3 = 0, total = 0, certain = 0, wrong = 0; double worst = 0, sum = 0;
+        e.Advise("warmup", true, "en"); e.Advise("wrmupp", true, "en");
+        foreach (string line in File.ReadAllLines(args[1])) {
+            if (line.Length == 0 || line[0] == '#') continue;
+            int s = line.IndexOf(' '); string typed = line.Substring(0, s), meant = line.Substring(s + 1);
+            if (typed == meant) { Check(!e.Advise(typed, true, "en").Misspelled, typed + " is fine"); continue; }
+            clock.Restart(); Advice a = e.Advise(typed, true, "en"); double ms = clock.Elapsed.TotalMilliseconds; worst = Math.Max(worst, ms); sum += ms;
+            total++; if (a.Words.Count > 0 && a.Words[0] == meant) top1++; if (Has(a, meant)) top3++;
+            if (a.Certain) { certain++; if (a.Words[0] != meant) { wrong++; Console.WriteLine("  WRONG-CERTAIN " + typed + " -> " + a.Words[0]); } }
+            if (a.Words.Count == 0 || a.Words[0] != meant) Console.WriteLine("  " + typed + " (" + meant + "): " + Show(a));
+        }
+        Console.WriteLine("typos " + total + ": first " + top1 + ", in three " + top3 + "; certain " + certain + ", of those wrong " + wrong + "; avg ms " + (sum / total).ToString("0.0") + " worst " + worst.ToString("0.0"));
+        Check(top1 >= total * 0.88, "first suggestion right at least 88%"); Check(top3 >= total * 0.95, "one of three right at least 95%"); Check(wrong == 0, "never certain and wrong");
+        foreach (string w in "shoul definat beaut tomor recei Hel wri progr understa dont HEL dis suggesti becau th".Split(' ')) { clock.Restart(); Advice a = e.Advise(w, false, "en"); Console.WriteLine("  " + w + "... " + Show(a) + "  " + clock.Elapsed.TotalMilliseconds.ToString("0.0") + "ms"); }
+        Check(e.Advise("shoul", false, "en").Words[0] == "should", "completes should");
+        Check(Has(e.Advise("definat", false, "en"), "definitely"), "completes a misspelled beginning");
+        Check(Has(e.Advise("Hel", false, "en"), "Help"), "keeps capital"); Check(Has(e.Advise("HEL", false, "en"), "HELP"), "keeps all caps");
+        foreach (string w in "the from house works its were gonna lol I'm can't Discord writer's".Split(' ')) Check(!e.Advise(w, true, "en").Misspelled, w + " accepted");
+        Check(e.Advise("somthing", true, "en").Misspelled, "learned typo is still a typo");
+        Check(Has(e.Advise("BECUSE", true, "en"), "BECAUSE"), "typo in capitals"); Check(!e.Advise("NASA", true, "en").Misspelled && !e.Advise("LONDON", true, "en").Misspelled, "capitals accepted");
+        Check(!e.Advise("Zxqwv", true, "en").Certain, "gibberish is never certain");
+        Check(e.Advise("Zorblax", true, "en").Misspelled, "unknown name flagged first"); own.Add("Zorblax");
+        Check(!e.Advise("Zorblax", true, "en").Misspelled, "added word accepted"); Check(Has(e.Advise("Zorb", false, "en"), "Zorblax"), "added word completes");
+        foreach (string p in "превет:привет:ru сдесь:здесь:ru малоко:молоко:ru харашо:хорошо:ru пожалуста:пожалуйста:ru превіт:привіт:uk".Split(' ')) { string[] q = p.Split(':'); Advice a = e.Advise(q[0], true, q[2]); Console.WriteLine("  " + q[0] + ": " + Show(a)); Check(Has(a, q[1]), p); }
+        foreach (string p in "приве:привет:ru спаси:спасибо:ru пожал:пожалуйста:ru сего:сегодня:ru здрав:здравствуйте:ru дяк:дякую:uk сього:сьогодні:uk будь:будьте:uk".Split(' ')) { string[] q = p.Split(':'); Advice a = e.Advise(q[0], false, q[2]); Console.WriteLine("  " + q[0] + "... " + Show(a)); Check(Has(a, q[1]), p); }
+        foreach (string w in "и я что ещё еще всё сделаю нормально".Split(' ')) Check(!e.Advise(w, true, "ru").Misspelled, w + " accepted");
+        foreach (string w in "і я що ще зробимо сьогодні п'ять".Split(' ')) Check(!e.Advise(w, true, "uk").Misspelled, w + " accepted");
+        Check(!e.Advise("привет", true, "ru").Misspelled, "ru ok"); Check(!e.Advise("дякую", true, "uk").Misspelled, "uk ok");
+        Check(e.Advise("ы", false, "ru").Words.Count == 0 && e.Advise("", false, "en").Words.Count == 0 && e.Advise("日本", true, "ja").Words.Count == 0, "nothing to say");
+        Console.WriteLine(failures == 0 ? "PASS" : failures + " FAILED"); return failures;
+    } } }

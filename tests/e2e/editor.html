@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><title>EWTEST|</title>
+<body style="background:#313338;color:#ddd;font:16px sans-serif;margin:0"><div style="height:260px"></div>
+<div id="e" role="textbox" contenteditable="true" style="background:#383a40;margin:16px;padding:12px;outline:none;white-space:pre-wrap"></div>
+<script>const e=document.getElementById('e');const t=()=>document.title='EWTEST|'+e.textContent.replace(/\u00a0/g,' ')+'|';e.oninput=t;e.onkeydown=k=>{if(k.key==='Tab'){k.preventDefault();e.append('[TAB]');t()}if(k.key==='Enter'){k.preventDefault();e.textContent='';t()}};window.onfocus=()=>e.focus();e.focus();t()</script>

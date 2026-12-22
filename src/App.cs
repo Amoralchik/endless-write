@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Endless Write")]
+[assembly: AssemblyProduct("Endless Write")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+namespace Endless
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            bool first;
+            using (EventWaitHandle open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EndlessWriteSettings"))
+            using (Mutex mutex = new Mutex(true, @"Local\EndlessWrite", out first))
+            {
+                if (!first)
+                {
+                    open.Set(); // Starting it again opens the settings of the one already running.
+                    return 0;
+                }
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EndlessWrite");
+                if (args.Length >= 2 && args[0] == "--profile") folder = args[1]; // Used by the tests.
+                Log.Tracing = Array.IndexOf(args, "--trace") >= 0;
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    Log.Path = Path.Combine(folder, "endless.log");
+                    using (App app = new App(folder, open)) Application.Run(app);
+                    return 0;
+                }
+                catch (Exception error)
+                {
+                    Log.Error("start", error);
+                    MessageBox.Show("Endless Write could not start: " + error.Message, "Endless Write", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    internal sealed class App : ApplicationContext
+    {
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        private sealed class HotkeyWindow : NativeWindow
+        {
+            internal Action Pressed;
+            internal HotkeyWindow() { CreateHandle(new CreateParams()); }
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == Native.WM_HOTKEY) Pressed();
+                base.WndProc(ref m);
+            }
+        }
+
+        private readonly Packs packs;
+        private readonly SettingsWindow window;
+        private readonly Settings settings;
+        private readonly PersonalWords personal;
+        private readonly Keyboard keyboard;
+        private readonly Advisor advisor;
+        private readonly Popup popup = new Popup();
+        private readonly NotifyIcon tray = new NotifyIcon();
+        private readonly Icon active, resting;
+        private readonly HotkeyWindow hotkey = new HotkeyWindow();
+        private readonly ToolStripMenuItem on, here, builtIn;
+        private string menuApp = "";
+
+        internal App(string folder, EventWaitHandle open)
+        {
+            settings = new Settings(Path.Combine(folder, "settings.txt"));
+            personal = new PersonalWords(Path.Combine(folder, "my-words.txt"));
+            packs = new Packs(Path.Combine(folder, "languages"));
+
+            IntPtr handle = popup.Handle;
+            keyboard = new Keyboard(settings);
+            keyboard.OverPopup = popup.Covers;
+            keyboard.Cleared += delegate { OnUi(popup.Dismiss); };
+            keyboard.SelectionMoved += delegate(int index) { OnUi(delegate { popup.Highlight(index); }); };
+            keyboard.Picked += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { if (word.IndexOf(' ') < 0) personal.Add(word); }); };
+            keyboard.Added += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Add(word); }); };
+            advisor = new Advisor(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data"), packs, keyboard, settings, personal);
+            advisor.Published += delegate(Offer offer) { OnUi(delegate { Present(offer); }); };
+            popup.Clicked += delegate(Offer offer, int index) { keyboard.Click(offer, index); };
+            advisor.Failed += delegate(string message)
+            {
+                OnUi(delegate { MessageBox.Show("The word lists could not be loaded: " + message, "Endless Write", MessageBoxButtons.OK, MessageBoxIcon.Error); });
+            };
+            advisor.Start();
+            keyboard.Start();
+            if (Log.Tracing)
+            {
+                System.Windows.Forms.Timer flush = new System.Windows.Forms.Timer();
+                flush.Interval = 500;
+                flush.Tick += delegate { Log.Flush(); };
+                flush.Start();
+            }
+
+            active = MakeIcon(true);
+            resting = MakeIcon(false);
+            ContextMenuStrip menu = new ContextMenuStrip();
+            on = Item(menu, "Suggestions on", Toggle);
+            on.ShortcutKeyDisplayString = "Ctrl+Alt+O";
+            here = Item(menu, "", delegate { settings.SetBlocked(menuApp, !settings.IsBlocked(menuApp)); });
+            menu.Items.Add(new ToolStripSeparator());
+            window = new SettingsWindow(settings, personal, packs, advisor.ReloadLanguages);
+            Item(menu, "Settings\u2026", window.Open).Font = new Font(menu.Font, FontStyle.Bold);
+            builtIn = Item(menu, "Windows suggestions are on too: open their setting\u2026", delegate { Process.Start("ms-settings:typing"); });
+            Item(menu, "Exit", ExitThread);
+            menu.Opening += delegate { RefreshMenu(); };
+
+            tray.ContextMenuStrip = menu;
+            tray.Icon = active;
+            tray.Text = "Endless Write";
+            tray.Visible = true;
+            tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) window.Open(); };
+            ThreadPool.RegisterWaitForSingleObject(open, delegate { window.Open(); }, null, -1, false);
+            hotkey.Pressed = Toggle;
+            if (!Native.RegisterHotKey(hotkey.Handle, 1, 0x4003, 'O')) on.ShortcutKeyDisplayString = "";
+            Log.Write("Started");
+
+            if (settings.FirstRun)
+            {
+                settings.Save();
+                tray.ShowBalloonTip(8000, "Endless Write is running", "Type in any app. Press Tab to take the highlighted word, or Up to choose another. Click the icon for settings.", ToolTipIcon.None);
+            }
+        }
+
+        private void OnUi(Action action)
+        {
+            try { popup.BeginInvoke(action); }
+            catch (InvalidOperationException) { }
+        }
+
+        private void Present(Offer offer)
+        {
+            if (offer == null) { keyboard.SetShown(null); popup.Dismiss(); return; }
+            if (offer.Version != keyboard.Version || keyboard.Paused) { advisor.Hidden(); return; }
+            popup.Present(offer, AcceptKey.Label(settings.Accept, offer.Misspelled), settings.ArrowsEnter);
+            Log.Trace("shown v" + offer.Version);
+            keyboard.SetShown(offer);
+        }
+
+        private static ToolStripMenuItem Item(ContextMenuStrip menu, string text, Action action)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(text);
+            item.Click += delegate { action(); };
+            menu.Items.Add(item);
+            return item;
+        }
+
+        private void RefreshMenu()
+        {
+            menuApp = advisor.LastApp;
+            on.Checked = !keyboard.Paused;
+            here.Visible = menuApp.Length > 0;
+            here.Text = "Suggest in " + menuApp;
+            here.Checked = menuApp.Length > 0 && !settings.IsBlocked(menuApp);
+            builtIn.Visible = Popup.WindowsSuggestionsOn();
+        }
+
+        private void Toggle()
+        {
+            keyboard.Paused = !keyboard.Paused;
+            keyboard.SetShown(null);
+            popup.Dismiss();
+            tray.Icon = keyboard.Paused ? resting : active;
+            tray.Text = keyboard.Paused ? "Endless Write \u2014 off" : "Endless Write";
+        }
+
+        internal static bool StartsWithWindows
+        {
+            get { using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey)) return key != null && key.GetValue("EndlessWrite") != null; }
+            set
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (value) key.SetValue("EndlessWrite", "\"" + Application.ExecutablePath + "\"");
+                    else key.DeleteValue("EndlessWrite", false);
+                }
+            }
+        }
+
+        internal static Icon MakeIcon(bool on)
+        {
+            using (Bitmap image = DrawIcon(32, on)) return Icon.FromHandle(image.GetHicon());
+        }
+
+        internal static Bitmap DrawIcon(int size, bool on)
+        {
+            Bitmap image = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(image))
+            using (GraphicsPath tile = Popup.Round(new RectangleF(0, 0, size, size), size * 0.24f))
+            using (SolidBrush back = new SolidBrush(on ? Color.FromArgb(58, 91, 219) : Color.FromArgb(110, 112, 118)))
+            using (Pen pen = new Pen(Color.White, size * 0.1f))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.FillPath(back, tile);
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                g.DrawLine(pen, size * 0.72f, size * 0.24f, size * 0.72f, size * 0.76f);
+                g.DrawLine(pen, size * 0.24f, size * 0.42f, size * 0.52f, size * 0.42f);
+                g.DrawLine(pen, size * 0.24f, size * 0.62f, size * 0.44f, size * 0.62f);
+            }
+            return image;
+        }
+
+        protected override void ExitThreadCore()
+        {
+            tray.Visible = false;
+            Native.UnregisterHotKey(hotkey.Handle, 1);
+            keyboard.Dispose();
+            Log.Write("Stopped");
+            base.ExitThreadCore();
+        }
+    }
+}

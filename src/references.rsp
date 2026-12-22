@@ -1,0 +1,6 @@
+-r:UIAutomationClient.dll
+-r:UIAutomationTypes.dll
+-r:WindowsBase.dll
+-r:PresentationCore.dll
+-r:PresentationFramework.dll
+-r:System.Xaml.dll

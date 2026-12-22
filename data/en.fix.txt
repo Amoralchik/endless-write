@@ -1,0 +1,29 @@
+# Words that are always treated as mistakes, even where a dictionary would allow them.
+# Format: what you typed, a space, what you meant. Edit freely; restart the app afterwards.
+alot a lot
+arent aren't
+cant can't
+couldnt couldn't
+definatly definitely
+didnt didn't
+doesnt doesn't
+dont don't
+hasnt hasn't
+havent haven't
+isnt isn't
+programing programming
+rember remember
+shouldnt shouldn't
+somethin something
+somthing something
+thankyou thank you
+thats that's
+theres there's
+theyre they're
+wasnt wasn't
+werent weren't
+whats what's
+whitout without
+wouldnt wouldn't
+youre you're
+youve you've

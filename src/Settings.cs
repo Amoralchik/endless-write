@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Endless
+{
+    internal static class Log
+    {
+        internal static string Path;
+        private static readonly object Gate = new object();
+
+        /// <summary>Timing details for troubleshooting, turned on with --trace.</summary>
+        internal static bool Tracing;
+        private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<string> Pending = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        internal static void Trace(string message)
+        {
+            if (Tracing) Pending.Enqueue(Clock.ElapsedMilliseconds + " " + message);
+        }
+
+        internal static void Flush()
+        {
+            string line;
+            StringBuilder text = new StringBuilder();
+            while (Pending.TryDequeue(out line)) text.Append("\r\n  ").Append(line);
+            if (text.Length > 0) Write("trace" + text);
+        }
+
+        /// <summary>Never pass typed text here.</summary>
+        internal static void Write(string message)
+        {
+            if (Path == null) return;
+            lock (Gate)
+            {
+                try
+                {
+                    FileInfo file = new FileInfo(Path);
+                    if (file.Exists && file.Length > 256 * 1024) file.Delete();
+                    File.AppendAllText(Path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + message + "\r\n");
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        internal static void Error(string where, Exception error) { Write(where + ": " + error.GetType().Name + "\r\n" + error.StackTrace); }
+    }
+
+    /// <summary>The key that takes the highlighted word.</summary>
+    internal static class AcceptKey
+    {
+        internal const string Tab = "tab", Enter = "enter", TabOrEnter = "tab-enter", Right = "right", CtrlSpace = "ctrl-space", None = "none";
+        internal static readonly string[] All = new string[] { Tab, Enter, TabOrEnter, Right, CtrlSpace, None };
+
+        /// <summary>
+        /// Enter also sends messages, so it only takes a word that looks unfinished or misspelled.
+        /// </summary>
+        internal static bool Matches(string choice, uint vk, bool ctrl, bool misspelled)
+        {
+            if (ctrl) return choice == CtrlSpace && vk == 0x20;
+            if (vk == 0x09) return choice == Tab || choice == TabOrEnter;
+            if (vk == 0x0D) return misspelled && (choice == Enter || choice == TabOrEnter);
+            return vk == 0x27 && choice == Right;
+        }
+
+        /// <summary>What to print on the strip, or null when no key would take the word.</summary>
+        internal static string Label(string choice, bool misspelled)
+        {
+            switch (choice)
+            {
+                case Tab: case TabOrEnter: return "Tab";
+                case Enter: return misspelled ? "Enter" : null;
+                case Right: return "\u2192";
+                case CtrlSpace: return "Ctrl+Space";
+                default: return null;
+            }
+        }
+    }
+
+    internal sealed class Settings
+    {
+        private static readonly string[] DefaultBlocked = new string[]
+        {
+            // Terminals and code editors, where Tab and exact spelling matter, and password managers.
+            "WindowsTerminal", "OpenConsole", "conhost", "cmd", "powershell", "pwsh", "mintty", "alacritty", "wezterm-gui",
+            "Code", "Cursor", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "sublime_text",
+            "EndlessWrite", "KeePass", "KeePassXC", "1Password", "Bitwarden", "LockApp", "LogonUI"
+        };
+
+        private readonly string path;
+        private readonly object gate = new object();
+        private readonly HashSet<string> blocked = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
+
+        internal volatile bool AutoCorrect;
+        internal volatile bool AddSpace = true;
+        internal volatile bool ArrowsChoose;
+        /// <summary>Left and Right enter the strip without Up. Not possible while Right takes the word.</summary>
+        internal bool ArrowsEnter { get { return ArrowsChoose && Accept != AcceptKey.Right; } }
+        internal volatile string Accept = AcceptKey.Tab;
+        private readonly HashSet<string> languagesOff = new HashSet<string>(StringComparer.Ordinal);
+        internal readonly bool FirstRun;
+
+        internal Settings(string path)
+        {
+            this.path = path;
+            FirstRun = !File.Exists(path);
+            if (FirstRun) return;
+            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                int equals = line.IndexOf('=');
+                if (equals < 0) continue;
+                string name = line.Substring(0, equals).Trim(), value = line.Substring(equals + 1).Trim();
+                if (name == "autocorrect") AutoCorrect = value == "on";
+                else if (name == "addspace") AddSpace = value == "on";
+                else if (name == "arrows") ArrowsChoose = value == "on";
+                else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
+                else if (name == "accept" && Array.IndexOf(AcceptKey.All, value) >= 0) Accept = value;
+                else if (name == "language-off") languagesOff.Add(value);
+                else if (name == "block") blocked.Add(value);
+                else if (name == "allow") blocked.Remove(value);
+            }
+        }
+
+        internal bool IsBlocked(string app) { lock (gate) return blocked.Contains(app); }
+
+        internal void SetBlocked(string app, bool value)
+        {
+            lock (gate) { if (value) blocked.Add(app); else blocked.Remove(app); }
+            Save();
+        }
+
+        internal bool IsLanguageOff(string code) { lock (gate) return languagesOff.Contains(code); }
+
+        internal void SetLanguageOff(string code, bool off)
+        {
+            lock (gate) { if (off) languagesOff.Add(code); else languagesOff.Remove(code); }
+            Save();
+        }
+
+        internal void Save()
+        {
+            StringBuilder text = new StringBuilder();
+            text.AppendLine("autocorrect=" + (AutoCorrect ? "on" : "off"));
+            text.AppendLine("addspace=" + (AddSpace ? "on" : "off"));
+            text.AppendLine("accept=" + Accept);
+            text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
+            lock (gate)
+            {
+                foreach (string code in languagesOff) text.AppendLine("language-off=" + code);
+                HashSet<string> defaults = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
+                foreach (string app in blocked) if (!defaults.Contains(app)) text.AppendLine("block=" + app);
+                foreach (string app in defaults) if (!blocked.Contains(app)) text.AppendLine("allow=" + app);
+            }
+            try { File.WriteAllText(path, text.ToString(), Encoding.UTF8); }
+            catch (IOException error) { Log.Error("settings", error); }
+            catch (UnauthorizedAccessException error) { Log.Error("settings", error); }
+        }
+    }
+}

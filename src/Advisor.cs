@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Threading;
+
+namespace Endless
+{
+    /// <summary>
+    /// Worker thread between keyboard and popup: checks the text box, asks the engine, and publishes an offer.
+    /// Always works on the latest key press and drops older ones.
+    /// </summary>
+    internal sealed class Advisor
+    {
+        private const int Refresh = 400;
+
+        private readonly string dataFolder;
+        private readonly Packs packs;
+        private volatile bool reload;
+        private readonly Keyboard keyboard;
+        private readonly Settings settings;
+        private readonly PersonalWords personal;
+        private readonly AutoResetEvent wake = new AutoResetEvent(false);
+        private Snapshot latest;
+        private volatile bool showing;
+        private string step = "";
+        private Engine engine;
+
+        internal volatile string LastApp = "";
+
+        /// <summary>Raised on the worker thread with the new offer, or null to hide.</summary>
+        internal event Action<Offer> Published;
+        internal event Action<string> Failed;
+
+        internal Advisor(string dataFolder, Packs packs, Keyboard keyboard, Settings settings, PersonalWords personal)
+        {
+            this.dataFolder = dataFolder;
+            this.packs = packs;
+            this.keyboard = keyboard;
+            this.settings = settings;
+            this.personal = personal;
+            keyboard.Changed += delegate(Snapshot s) { Interlocked.Exchange(ref latest, s); wake.Set(); };
+        }
+
+        internal void Start()
+        {
+            Thread thread = new Thread(Run);
+            thread.IsBackground = true;
+            thread.SetApartmentState(ApartmentState.MTA);
+            thread.Name = "Advisor";
+            thread.Start();
+        }
+
+        internal void ReloadLanguages() { reload = true; wake.Set(); }
+
+        internal void Hidden() { showing = false; }
+
+        private void Run()
+        {
+            try
+            {
+                // Created here because the Windows spell checker answers fastest on the thread that made it.
+                engine = new Engine(dataFolder, personal, packs, settings.IsLanguageOff);
+                engine.Advise("warmupp", true, "en");
+                Log.Write("Ready: " + engine.Describe());
+            }
+            catch (Exception error)
+            {
+                Log.Error("engine", error);
+                Action<string> failed = Failed;
+                if (failed != null) failed(error.Message);
+                return;
+            }
+            Offer offer = null;
+            while (true)
+            {
+                bool signalled = showing ? wake.WaitOne(Refresh) : wake.WaitOne();
+                try
+                {
+                    if (reload)
+                    {
+                        reload = false;
+                        engine = new Engine(dataFolder, personal, packs, settings.IsLanguageOff);
+                        Log.Write("Languages: " + engine.Describe());
+                    }
+                    if (signalled)
+                    {
+                        Snapshot snapshot = Interlocked.Exchange(ref latest, null);
+                        if (snapshot == null) continue;
+                        Log.Trace("consider v" + snapshot.Version + (snapshot.Known ? "" : " unknown"));
+                        offer = Consider(snapshot);
+                        Log.Trace("done v" + snapshot.Version + " " + (offer == null ? "nothing" : "offer") + " " + step);
+                        if (snapshot.Version != keyboard.Version) continue; // A newer key press is already waiting.
+                    }
+                    else
+                    {
+                        // Nothing typed for a moment: follow the text box if it scrolled, moved or went away.
+                        if (offer == null || offer.Version != keyboard.Version) continue;
+                        TextField field = TextField.Inspect();
+                        if (field.Editable && !field.Password && field.Caret == offer.Caret) continue;
+                        if (!field.Editable || field.Password || field.Caret.IsEmpty) offer = null;
+                        else offer.Caret = field.Caret;
+                    }
+                    showing = offer != null;
+                    Action<Offer> handler = Published;
+                    if (handler != null) handler(offer);
+                }
+                catch (Exception error) { Log.Error("advisor", error); }
+            }
+        }
+
+        private Offer Consider(Snapshot snapshot)
+        {
+            // Nothing worth asking the app about.
+            if (snapshot.Known && snapshot.Word == null) return null;
+            if (!snapshot.Known && snapshot.Line.Length == 0) return null;
+
+            string app = TextField.ForegroundApp();
+            if (app != "EndlessWrite") LastApp = app;
+            if (settings.IsBlocked(app)) return null;
+
+            step = "engine";
+            TextField field = TextField.Inspect();
+            Log.Trace("inspected editable=" + field.Editable + " text=" + (field.Before != null) + " caret=" + field.Caret.Height);
+            if (field.Password || !field.Editable) return null;
+
+            if (!snapshot.Known)
+            {
+                // The caret jumped. The app may not have drawn the newest letters yet, so give it a moment.
+                for (int attempt = 0; field.Before != null && !Ends(field.Before, snapshot.Line) && attempt < 4; attempt++)
+                {
+                    if (snapshot.Version != keyboard.Version) return null;
+                    Thread.Sleep(25);
+                    field = TextField.Inspect();
+                }
+                if (field.Before != null && Ends(field.Before, snapshot.Line))
+                    keyboard.Learn(snapshot.Epoch, field.Before.Substring(0, field.Before.Length - snapshot.Line.Length), field.LetterAfter);
+                else if (field.Before == null && snapshot.AfterFocus)
+                    keyboard.Learn(snapshot.Epoch, "", false);
+                return null;
+            }
+
+            Offer offer = null;
+            string layout = Keyboard.LayoutLanguage();
+            if (snapshot.Finished) offer = Make(snapshot.Word, snapshot.Trailing, layout);
+            else
+            {
+                // A mistake just left behind matters more than the first letter of the next word.
+                if (snapshot.EarlierWord != null) offer = Make(snapshot.EarlierWord, snapshot.EarlierTrailing, layout);
+                if (offer == null) offer = Make(snapshot.Word, "", layout);
+            }
+            Log.Trace("engine done");
+            if (offer == null) return null;
+            step = "verify";
+            offer.Version = snapshot.Version;
+
+            // Other software (Word's own autocorrect, undo, input methods) can change text behind our back.
+            for (int attempt = 0; field.Before != null && !Ends(field.Before, offer.Old); attempt++)
+            {
+                if (snapshot.Version != keyboard.Version) return null;
+                if (attempt == 6) { keyboard.Distrust(snapshot.Version); return null; }
+                Thread.Sleep(25);
+                field = TextField.Inspect();
+                if (field.Password || !field.Editable) return null;
+            }
+            step = "caret";
+            if (field.Caret.IsEmpty) return null;
+            offer.Caret = field.Caret;
+
+            if (offer.Certain && settings.AutoCorrect && snapshot.Finished) keyboard.Correct(offer);
+            return offer;
+        }
+
+        /// <summary>Rich editors hide a trailing space until the next letter, and some apps curl quotes.</summary>
+        private static bool Ends(string before, string text)
+        {
+            before = before.Replace('\u2019', '\'');
+            text = text.Replace('\u2019', '\'');
+            return before.EndsWith(text, StringComparison.Ordinal);
+        }
+
+        private Offer Make(string word, string trailing, string layout)
+        {
+            if (keyboard.LeftAlone(word)) return null;
+            personal.Reload();
+            Advice advice = engine.Advise(word, trailing.Length > 0, layout);
+            if (advice.Words.Count == 0) return null;
+            Offer offer = new Offer();
+            offer.Word = word;
+            offer.Old = word + trailing;
+            offer.Words = advice.Words.ToArray();
+            offer.Replacements = new string[offer.Words.Length];
+            string ending = trailing.Length > 0 ? trailing : settings.AddSpace ? " " : "";
+            for (int i = 0; i < offer.Words.Length; i++) offer.Replacements[i] = offer.Words[i] + ending;
+            offer.CanAdd = advice.Misspelled && trailing.Length > 0 && word.Length > 2;
+            offer.Certain = advice.Certain;
+            offer.Misspelled = advice.Misspelled;
+            return offer;
+        }
+    }
+}
