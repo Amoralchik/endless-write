@@ -5,7 +5,9 @@ Windows suggestions do not work, such as Discord. It runs offline.
 
 ## Start
 
-If there is no `EndlessWrite.exe` yet, double-click `Build.bat` to make it (Windows 10 or 11, 64-bit; nothing to install).
+Download the zip from [Releases](https://github.com/Amoralchik/endless-write/releases/latest) and unpack all of it into a
+folder that will stay there. It needs 64-bit Windows 10 or 11 and nothing else. Windows may warn that the publisher is
+unknown, because the app is not signed. To build it yourself instead, download the source and double-click `Build.bat`.
 
 Double-click **`EndlessWrite.exe`**. A blue icon appears near the clock. Click it for the settings, or right-click it
 to pause, or to turn suggestions on or off for the app you last typed in. Starting it a second time also opens the settings.
