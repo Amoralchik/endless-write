@@ -104,6 +104,7 @@
         <CheckBox x:Name="Arrows" Margin="0,14,0,0"><StackPanel><TextBlock Text="Left and Right work without pressing Up first"/><TextBlock x:Name="ArrowsNote" Style="{StaticResource Note}"/></StackPanel></CheckBox>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
         <CheckBox x:Name="AutoCorrect"><StackPanel><TextBlock Text="Fix obvious mistakes when I press space"/><TextBlock Style="{StaticResource Note}" Text="Only when it is quite sure. Backspace right after a fix brings your text back."/></StackPanel></CheckBox>
+        <CheckBox x:Name="Punctuate"><StackPanel><TextBlock Text="Help with punctuation"/><TextBlock Style="{StaticResource Note}" Text="Suggests missing commas. Two spaces end the sentence with a full stop or question mark; Backspace brings the spaces back."/></StackPanel></CheckBox>
         <CheckBox x:Name="AddSpace"><TextBlock Text="Add a space after a chosen word"/></CheckBox>
         <CheckBox x:Name="Startup"><TextBlock Text="Start with Windows"/></CheckBox>
       </StackPanel>

@@ -95,6 +95,7 @@ namespace Endless
 
         internal volatile bool AutoCorrect;
         internal volatile bool AddSpace = true;
+        internal volatile bool Punctuate = true;
         internal volatile bool ArrowsChoose;
         /// <summary>Left and Right enter the strip without Up. Not possible while Right takes the word.</summary>
         internal bool ArrowsEnter { get { return ArrowsChoose && Accept != AcceptKey.Right; } }
@@ -114,6 +115,7 @@ namespace Endless
                 string name = line.Substring(0, equals).Trim(), value = line.Substring(equals + 1).Trim();
                 if (name == "autocorrect") AutoCorrect = value == "on";
                 else if (name == "addspace") AddSpace = value == "on";
+                else if (name == "punctuation") Punctuate = value == "on";
                 else if (name == "arrows") ArrowsChoose = value == "on";
                 else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
                 else if (name == "accept" && Array.IndexOf(AcceptKey.All, value) >= 0) Accept = value;
@@ -144,6 +146,7 @@ namespace Endless
             StringBuilder text = new StringBuilder();
             text.AppendLine("autocorrect=" + (AutoCorrect ? "on" : "off"));
             text.AppendLine("addspace=" + (AddSpace ? "on" : "off"));
+            text.AppendLine("punctuation=" + (Punctuate ? "on" : "off"));
             text.AppendLine("accept=" + Accept);
             text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
             lock (gate)

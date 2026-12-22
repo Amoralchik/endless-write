@@ -145,6 +145,7 @@ namespace Endless
             Switch("AutoCorrect", settings.AutoCorrect, delegate(bool on) { settings.AutoCorrect = on; settings.Save(); });
             Switch("Arrows", settings.ArrowsChoose, delegate(bool on) { settings.ArrowsChoose = on; settings.Save(); });
             Switch("AddSpace", settings.AddSpace, delegate(bool on) { settings.AddSpace = on; settings.Save(); });
+            Switch("Punctuate", settings.Punctuate, delegate(bool on) { settings.Punctuate = on; settings.Save(); });
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
             FillLanguages();

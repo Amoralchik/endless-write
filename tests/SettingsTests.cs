@@ -16,6 +16,7 @@ namespace Endless { static class SettingsTests {
         foreach (RadioButton k in P<WrapPanel>("Keys").Children) { k.IsChecked = true; Check(settings.Accept == (string)k.Tag && new Settings(file).Accept == settings.Accept, "key " + k.Tag + " saved"); }
         ((RadioButton)P<WrapPanel>("Keys").Children[3]).IsChecked = true; Check(!P<CheckBox>("Arrows").IsEnabled, "arrows unavailable with Right"); ((RadioButton)P<WrapPanel>("Keys").Children[0]).IsChecked = true; Check(P<CheckBox>("Arrows").IsEnabled, "arrows available");
         P<CheckBox>("Arrows").IsChecked = true; P<CheckBox>("Arrows").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Check(new Settings(file).ArrowsChoose, "arrows saved");
+        Check(settings.Punctuate, "punctuation on at first"); P<CheckBox>("Punctuate").IsChecked = false; P<CheckBox>("Punctuate").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Check(!new Settings(file).Punctuate, "punctuation saved");
         ((RadioButton)P<WrapPanel>("Keys").Children[1]).IsChecked = true; w.Paint(Theme.Make(false, Theme.Current().Accent)); Shot("typing-dark"); w.Paint(Theme.Make(true, Theme.Current().Accent)); Shot("typing-light");
         // words: create, read, update, delete, undo
         P<RadioButton>("NavWords").IsChecked = true; Pump(50); var box = P<TextBox>("NewWord"); var note = P<TextBlock>("WordNote");

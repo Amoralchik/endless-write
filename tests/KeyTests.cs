@@ -30,5 +30,11 @@ namespace Endless { static class KeyTests {
         Is("right left enter", Run("tab", "hello", false, false, Right, Left, Enter), "SSS first "); Is("esc then left", Run("tab", "hello", false, false, Esc, Left), "Sp "); Is("right down tab", Run("tab", "hello", false, false, Right, Down, Tab), "SSS first ");
         Is("stale arrows pass", Run("tab", "incre", true, true, Right), "p "); Is("right accepts wins", Run("right", "incre", true, false, Right), "S first "); Is("up still works", Run("tab", "hello", false, false, Up, Right, Enter), "SSS second "); arrows = false;
         Is("ctrl+space", AcceptKey.Matches("ctrl-space", 0x20, true, false) + "" + AcceptKey.Matches("ctrl-space", 0x20, false, false) + AcceptKey.Matches("tab", 9, true, true), "TrueFalseFalse");
+        foreach (string line in new[] { "hello  |hello. ", "хочу чтобы |хочу, чтобы " }) { // Applied by itself; Backspace restores it, and it stays that way.
+            string[] p = line.Split('|'); string file = Path.GetTempFileName(); Keyboard k = new Keyboard(new Settings(file)); k.Inject = delegate { }; k.KeyDown(0x7C, 0); Typing t = Get<Typing>(k, "typing"); t.Reset(true, false); foreach (char c in p[0]) t.Type(c);
+            string picked = null; k.Picked += delegate(string w) { picked = w; }; Mark m = Punctuation.Advise(p[0]); Offer o = new Offer { Version = t.Version, Word = m.Key, Old = m.Old, Words = new[] { m.Shown }, Replacements = new[] { m.Fresh }, Certain = true, Punctuation = true };
+            MethodInfo accept = typeof(Keyboard).GetMethod("Accept", Hidden); accept.Invoke(k, new object[] { o, 0, true }); Is("mark applied", t.Take().Line, p[1]);
+            Is("backspace undoes it", k.KeyDown(8, 0) + " " + t.Take().Line, "True " + p[0]); Is("and it is left alone", Get<System.Collections.Generic.HashSet<string>>(k, "leaveAlone").Contains(m.Key) + "", "True");
+            accept.Invoke(k, new object[] { o, 0, false }); Is("mark is not a personal word", picked, null); File.Delete(file); }
         Console.WriteLine(failures == 0 ? "PASS keys" : failures + " FAILED"); return failures;
     } } }

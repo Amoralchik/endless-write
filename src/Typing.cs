@@ -9,6 +9,8 @@ namespace Endless
     {
         internal int Version, Epoch;
         internal bool Known, AfterFocus;
+        /// <summary>The word was just put there by us: only its punctuation is left to look at.</summary>
+        internal bool SpellingDone = false;
         internal string Line;
         /// <summary>Word under the caret, or the previous word when it was just finished. Null when there is nothing to do.</summary>
         internal string Word;

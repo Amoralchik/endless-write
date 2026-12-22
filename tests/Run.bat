@@ -11,7 +11,9 @@ if not exist "%OUT%" mkdir "%OUT%"
 "%FW%\csc.exe" -nologo -codepage:65001 -main:Endless.SettingsTests -out:"%OUT%\SettingsTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" -resource:"%S%\SettingsWindow.xaml",SettingsWindow.xaml "%S%\*.cs" "%~dp0SettingsTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\EngineTests.exe" "%S%\Speller.cs" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Engine.cs" "%S%\Packs.cs" "%~dp0EngineTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\TypingTests.exe" "%S%\Typing.cs" "%~dp0TypingTests.cs" || exit /b 1
+"%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\PunctuationTests.exe" "%S%\Punctuation.cs" "%~dp0PunctuationTests.cs" || exit /b 1
 "%OUT%\EngineTests.exe" "%~dp0..\data" "%~dp0typos.txt" || exit /b 1
+"%OUT%\PunctuationTests.exe" || exit /b 1
 "%OUT%\TypingTests.exe" || exit /b 1
 "%OUT%\LayoutTests.exe" || exit /b 1
 "%OUT%\KeyTests.exe" || exit /b 1

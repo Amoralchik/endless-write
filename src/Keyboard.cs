@@ -18,6 +18,7 @@ namespace Endless
         internal bool CanAdd;                // Offer to add Word to the personal words as a last choice.
         internal bool Certain;
         internal bool Misspelled;
+        internal bool Punctuation;           // Only adds punctuation; the words stay as they are.
         internal Rectangle Caret;
         internal int Count { get { return Words.Length + (CanAdd ? 1 : 0); } }
     }
@@ -50,7 +51,7 @@ namespace Endless
         private int acceptWhenReady = -1;
         private bool spaceAdded;
         private string dismissed;
-        private string undoOld, undoNew;
+        private string undoOld, undoNew, undoWord;
         private readonly HashSet<string> leaveAlone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Tests replace this to see what would be typed.</summary>
@@ -226,12 +227,14 @@ namespace Endless
             if (handler != null) handler();
         }
 
-        private void Publish()
+        private void Publish(bool spellingDone = false)
         {
             version = typing.Version;
             Log.Trace("key v" + version);
+            Snapshot snapshot = typing.Take();
+            snapshot.SpellingDone = spellingDone;
             Action<Snapshot> handler = Changed;
-            if (handler != null) handler(typing.Take());
+            if (handler != null) handler(snapshot);
         }
 
         private static bool Down(int vk) { return (Native.GetAsyncKeyState(vk) & 0x8000) != 0; }
@@ -312,7 +315,7 @@ namespace Endless
                 {
                     // Backspace right after an automatic fix brings back what was typed, and it stays that way.
                     string wanted = undoOld;
-                    leaveAlone.Add(wanted.Trim().TrimEnd(ClosingMarks.ToCharArray()));
+                    leaveAlone.Add(undoWord);
                     Send(undoNew, wanted);
                     undoOld = null;
                     Publish();
@@ -424,10 +427,12 @@ namespace Endless
             string fresh = offer.Replacements[index];
             Send(offer.Old, fresh);
             spaceAdded = !automatic && offer.Old == offer.Word && fresh.EndsWith(" ");
-            if (automatic) { undoOld = offer.Old; undoNew = fresh; }
+            if (automatic) { undoOld = offer.Old; undoNew = fresh; undoWord = offer.Word; }
             Clear();
             version = typing.Version;
-            if (automatic) return;
+            // A fixed word may still need a comma, and a word before a new full stop may still need fixing.
+            if (settings.Punctuate && fresh.EndsWith(" ")) Publish(!offer.Punctuation);
+            if (automatic || offer.Punctuation) return;
             Action<string> picked = Picked;
             if (picked != null) picked(offer.Words[index]);
         }

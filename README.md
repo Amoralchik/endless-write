@@ -29,12 +29,14 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 - Misspelled beginnings work too: `definat` suggests *definitely*.
 - Already pressed space? The fix is still offered, and **Tab** replaces the word behind you.
 - A space is added after a word you take. Typing `,` or `.` next removes it, and an extra space is ignored.
+- Missing commas are suggested too: `думаю что` offers *думаю, что*, and `tried but i` offers *tried, but i*.
+- Two spaces end the sentence: `how are you` becomes *how are you?*, others get a full stop. **Backspace** brings the spaces back.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
 
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space, the space after a chosen word, and starting with Windows.
+automatic fixes on space (clear-cut commas included), punctuation, the space after a chosen word, and starting with Windows.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is left alone until a restart.
 
@@ -74,6 +76,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/TextField.cs` | Reads the caret position and text box type from Windows |
 | `src/Advisor.cs` | Turns each key press into an offer |
 | `src/Engine.cs`, `Vocabulary.cs`, `Typos.cs`, `Speller.cs` | Find and rank words |
+| `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |
 | `src/SettingsWindow.xaml`, `SettingsWindow.cs` | The settings window |
 | `src/Popup.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the options |
