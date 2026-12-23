@@ -96,7 +96,8 @@ namespace Endless
             keyboard.SelectionMoved += delegate(int index) { OnUi(delegate { popup.Highlight(index); }); };
             keyboard.Picked += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { if (word.IndexOf(' ') < 0) personal.Add(word); }); };
             keyboard.Corrected += delegate(string typed, string meant, bool finished) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Learn(typed, meant, finished); }); };
-            keyboard.Undone += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Forget(word); }); };
+            keyboard.Undone += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Forget(word); personal.Kept.Add(word); }); };
+            personal.Kept.Removed += keyboard.FixAgain;
             keyboard.Added += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Add(word); }); };
             advisor = new Advisor(data, packs, keyboard, settings, personal, shortcuts);
             advisor.Published += delegate(Offer offer) { OnUi(delegate { Present(offer); }); };

@@ -112,7 +112,7 @@
 
     <DockPanel x:Name="PageWords" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="My words"/>
-      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Never marked as mistakes, and suggested first. Words you take from the suggestions are added by themselves, and so are the typos you correct with them. Their fix then comes first."/>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Never marked as mistakes, and suggested first. Words you take from the suggestions are added by themselves, and so are the typos you correct with them. Their fix then comes first. A word you bring back with Backspace after an automatic fix is never fixed by itself again; delete it here to change that."/>
       <DockPanel DockPanel.Dock="Top" Margin="0,0,8,4">
         <Button x:Name="AddWord" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add word" Margin="8,0,0,0"/>
         <Grid><TextBox x:Name="NewWord" AutomationProperties.Name="Find or add a word"/><TextBlock x:Name="NewWordHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Text="Find or add a word"/></Grid>

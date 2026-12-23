@@ -70,7 +70,8 @@ Formatting such as bold is lost in rewritten text.
 automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
-With automatic fixes, **Backspace** right after a fix brings your text back, and that word is left alone until a restart.
+With automatic fixes, **Backspace** right after a fix brings your text back, and that word is never fixed by itself again.
+To change that, delete it in Settings, My words. A comma, full stop or shortcut you take back is left alone until a restart.
 
 **Languages**: English, Russian and Ukrainian are included. 28 more can be downloaded. The language is recognised from
 the letters and the keyboard layout, and languages in the Latin alphabet can be mixed freely. Typo fixes are best when the
@@ -82,7 +83,7 @@ only a list of a few MB saying which words follow each other, and uses it to pic
 <img src="docs/languages.png" width="660" alt="The Languages page, with English, Russian and Ukrainian switched on and more to download">
 
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
-The typos you corrected are listed below them, and can be deleted.
+The typos you corrected are listed below them, and can be deleted. So are the words you brought back after an automatic fix.
 
 **Shortcuts**: short words, letters only, and the text each stands for, up to 300 characters. If automatic fixes are on, space
 puts the text in by itself, and **Backspace** right after it brings the short word back. Texts with emoji always wait for you to take them. A text is one line, because Enter would send your
@@ -101,7 +102,7 @@ and forgets them when you press Enter, click, or change windows. It uses the int
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
 Windows account. The text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
-Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, your shortcuts with their texts, downloaded languages, and a small log that never contains text.
+Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, the words you brought back after an automatic fix, your shortcuts with their texts, downloaded languages, and a small log that never contains text.
 None of this is encrypted except the API keys, so do not make a shortcut for a password.
 
 ## Limits

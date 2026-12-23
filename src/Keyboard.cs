@@ -57,6 +57,7 @@ namespace Endless
         private bool spaceAdded;
         private string dismissed;
         private string undoOld, undoNew, undoWord;
+        private bool undoSpelling;
         private readonly HashSet<string> leaveAlone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Tests replace this to see what would be typed.</summary>
@@ -80,7 +81,7 @@ namespace Endless
         internal event Action<string> Picked;
         /// <summary>The user corrected a word: what was typed, what was meant, and whether the word was finished.</summary>
         internal event Action<string, string, bool> Corrected;
-        /// <summary>The user took an automatic fix of this word back.</summary>
+        /// <summary>The user took an automatic fix of this word back. Not raised for punctuation and shortcuts.</summary>
         internal event Action<string> Undone;
         internal event Action<string> Added;
 
@@ -195,6 +196,9 @@ namespace Endless
                 if (offer.Version == typing.Version && !leaveAlone.Contains(offer.Word)) Accept(offer, 0, true);
             });
         }
+
+        /// <summary>The word was left alone since a fix was taken back; not any more.</summary>
+        internal void FixAgain(string word) { Post(delegate { leaveAlone.Remove(word); }); }
 
         internal bool LeftAlone(string word) { return word == dismissed; }
 
@@ -333,7 +337,7 @@ namespace Endless
                     string wanted = undoOld;
                     leaveAlone.Add(undoWord);
                     Action<string> undone = Undone;
-                    if (undone != null) undone(undoWord);
+                    if (undone != null && undoSpelling) undone(undoWord);
                     Send(undoNew, wanted);
                     undoOld = null;
                     Publish();
@@ -446,7 +450,7 @@ namespace Endless
             Send(offer.Old, fresh);
             if (offer.SwitchTo != IntPtr.Zero) SwitchLayout(offer.SwitchTo);
             spaceAdded = !automatic && offer.Old == offer.Word && fresh.EndsWith(" ");
-            if (automatic) { undoOld = offer.Old; undoNew = fresh; undoWord = offer.Word; }
+            if (automatic) { undoOld = offer.Old; undoNew = fresh; undoWord = offer.Word; undoSpelling = !offer.Punctuation && !offer.Shortcut; }
             Clear();
             bool saved = offer.Shortcut && index == 0;
             if (saved) typing.Settle();
