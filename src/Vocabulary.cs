@@ -40,6 +40,8 @@ namespace Endless
         private readonly Node root;
 
         internal int Count { get { return words.Count; } }
+        /// <summary>All counts together.</summary>
+        internal readonly double Total;
         internal string Sample { get { return words.Count > 0 ? words[0] : ""; } }
 
         /// <summary>Apostrophes and ё are often left out, so words are indexed without them.</summary>
@@ -72,6 +74,7 @@ namespace Endless
                 words.Add(word);
                 lengths.Add(Key(word).Length);
                 frequencies.Add(Math.Log10(Math.Max(1, count)));
+                Total += Math.Max(1, count);
             }
             keys.Sort(delegate(KeyValuePair<string, int> a, KeyValuePair<string, int> b) { return String.CompareOrdinal(a.Key, b.Key); });
             root = Build(keys, 0, keys.Count, 0, '\0');
@@ -102,6 +105,14 @@ namespace Endless
             if (best.Count > Top) best.RemoveRange(Top, best.Count - Top);
             node.Best = best.ToArray();
             return node;
+        }
+
+        internal List<string> ByFrequency()
+        {
+            List<int> order = new List<int>();
+            for (int i = 0; i < words.Count; i++) order.Add(i);
+            order.Sort(delegate(int a, int b) { int c = frequencies[b].CompareTo(frequencies[a]); return c != 0 ? c : a.CompareTo(b); });
+            return order.ConvertAll<string>(delegate(int i) { return words[i]; });
         }
 
         internal bool Contains(string word) { return exact.Contains(word); }

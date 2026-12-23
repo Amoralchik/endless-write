@@ -83,6 +83,7 @@
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
         <CheckBox x:Name="AutoCorrect"><StackPanel><TextBlock Text="Fix obvious mistakes when I press space"/><TextBlock Style="{StaticResource Note}" Text="Only when it is quite sure. Backspace right after a fix brings your text back."/></StackPanel></CheckBox>
         <CheckBox x:Name="Punctuate"><StackPanel><TextBlock Text="Help with punctuation"/><TextBlock Style="{StaticResource Note}" Text="Suggests missing commas. Two spaces end the sentence with a full stop or question mark; Backspace brings the spaces back."/></StackPanel></CheckBox>
+        <CheckBox x:Name="NextWord"><StackPanel><TextBlock Text="Suggest the next word after a space"/><TextBlock Style="{StaticResource Note}" Text="Only in languages where you added next words, on the Languages page."/></StackPanel></CheckBox>
         <CheckBox x:Name="FixLayout"><StackPanel><TextBlock Text="Notice when I type on the wrong keyboard layout"/><TextBlock Style="{StaticResource Note}" Text="Offers the word you meant: “ghbdtn” becomes “привет”. Works between the keyboard languages you have in Windows."/></StackPanel></CheckBox>
         <CheckBox x:Name="SwitchLayout"><StackPanel><TextBlock Text="Switch the keyboard layout when I take that word"/><TextBlock Style="{StaticResource Note}" Text="So you can go on typing in the right language."/></StackPanel></CheckBox>
         <CheckBox x:Name="AddSpace"><TextBlock Text="Add a space after a chosen word"/></CheckBox>
@@ -92,13 +93,15 @@
 
     <DockPanel x:Name="PageLanguages" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Languages"/>
-      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Each download is about 1 MB, from the free FrequencyWords project on GitHub. Typo fixes are best when the language is also added in Windows; if you add it later, remove and download it again here."/>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Each download is about 1 MB, from the free FrequencyWords project on GitHub. Typo fixes are best when the language is also added in Windows; if you add it later, remove and download it again here. Next words are a larger, optional download from the OPUS subtitle collection: they suggest the next word and help to pick the right one."/>
       <ItemsControl x:Name="Languages" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
         <Border Style="{StaticResource Row}"><DockPanel>
           <Border Width="40" Height="40" CornerRadius="8" Margin="0,0,14,0"><Border.Style><Style TargetType="Border"><Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource Muted}"/>
             <Style.Triggers><DataTrigger Binding="{Binding InUse}" Value="True"><Setter Property="Background" Value="#0B7A6E"/><Setter Property="TextElement.Foreground" Value="White"/></DataTrigger></Style.Triggers></Style></Border.Style>
             <TextBlock Text="{Binding Code}" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
           <Button DockPanel.Dock="Right" MinWidth="108" Tag="{Binding}" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
+          <Button x:Name="PairsButton" DockPanel.Dock="Right" MinWidth="150" Margin="0,0,8,0" Tag="{Binding}" Content="{Binding PairsAction}" ToolTip="Suggests the next word, and picks better words by looking at the one before" Visibility="{Binding PairsShown, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding PairsName}"/>
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,12,0" Text="{Binding PairsNote}" Visibility="{Binding PairsShown, Converter={StaticResource Show}}"/>
           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}"/><TextBlock Style="{StaticResource Note}" Text="{Binding Status}" Visibility="{Binding HasStatus, Converter={StaticResource Show}}"/></StackPanel>
         </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>

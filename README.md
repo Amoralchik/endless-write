@@ -32,6 +32,7 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Ctrl+Alt+I** | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
+- It can look at the word before: after *good*, `mo` offers *morning*. After a space it suggests the next word. For this, press **Add next words** for your languages in Settings, Languages.
 - It learns your typos: once you correct one from the strip, the same word comes first next time. After three times it also
   counts as an obvious mistake, for automatic fixes if you switched them on.
 - Wrong keyboard layout? `ghbdtn` offers *привет*, and `руддщ` offers *hello*. The strip says so, and taking the word also
@@ -62,13 +63,16 @@ Formatting such as bold is lost in rewritten text.
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space (clear-cut commas included), punctuation, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
+automatic fixes on space (clear-cut commas included), punctuation, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is left alone until a restart.
 
 **Languages**: English, Russian and Ukrainian are included. 28 more can be downloaded. The language is recognised from
 the letters and the keyboard layout, and languages in the Latin alphabet can be mixed freely. Typo fixes are best when the
 language is also added in Windows, because its spell checker is used too.
+
+**Add next words** is an optional download of up to 100 MB for each language. The app reads film subtitles while they arrive, keeps
+only a list of a few MB saying which words follow each other, and uses it to pick better words and suggest the next one.
 
 <img src="docs/languages.png" width="660" alt="The Languages page, with English, Russian and Ukrainian switched on and more to download">
 
@@ -83,7 +87,7 @@ offers a fix when such a word is one slip away from a common one.
 ## Privacy
 
 The app sees key presses, because that is how it knows the current word. It keeps the last 200 characters in memory only,
-and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, and for AI rewriting.
+and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, and for AI rewriting.
 
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
@@ -109,6 +113,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/TextField.cs` | Reads the caret position and text box type from Windows |
 | `src/Advisor.cs` | Turns each key press into an offer |
 | `src/Engine.cs`, `Vocabulary.cs`, `Typos.cs`, `Speller.cs` | Find and rank words |
+| `src/Pairs.cs` | Which words follow each other |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |
@@ -123,6 +128,9 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 ## Credits
 
 Word lists: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave, CC BY-SA 4.0. See `data/ATTRIBUTION.md`.
+
+Next words: made on your computer from the [OpenSubtitles](https://opus.nlpl.eu/OpenSubtitles-v2018.php) corpus of
+[OPUS](https://opus.nlpl.eu), with text from [OpenSubtitles.org](http://www.opensubtitles.org/). None of it comes with the app.
 
 ## Licence
 

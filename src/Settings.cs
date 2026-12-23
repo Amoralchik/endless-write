@@ -99,6 +99,8 @@ namespace Endless
         internal volatile bool AddSpace = true;
         internal volatile bool Punctuate = true;
         internal volatile bool ArrowsChoose;
+        /// <summary>Suggest a word after a space, in languages with downloaded word pairs.</summary>
+        internal volatile bool NextWord = true;
         /// <summary>Notice text typed on the wrong keyboard layout, and switch the layout when it is fixed.</summary>
         internal volatile bool FixLayout = true, SwitchLayout = true;
         /// <summary>Left and Right enter the strip without Up. Not possible while Right takes the word.</summary>
@@ -127,6 +129,7 @@ namespace Endless
                 else if (name == "addspace") AddSpace = value == "on";
                 else if (name == "punctuation") Punctuate = value == "on";
                 else if (name == "arrows") ArrowsChoose = value == "on";
+                else if (name == "next-word") NextWord = value == "on";
                 else if (name == "layout") FixLayout = value == "on";
                 else if (name == "switch-layout") SwitchLayout = value == "on";
                 else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
@@ -201,6 +204,7 @@ namespace Endless
             text.AppendLine("punctuation=" + (Punctuate ? "on" : "off"));
             text.AppendLine("accept=" + Accept);
             text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
+            text.AppendLine("next-word=" + (NextWord ? "on" : "off"));
             text.AppendLine("layout=" + (FixLayout ? "on" : "off"));
             text.AppendLine("switch-layout=" + (SwitchLayout ? "on" : "off"));
             text.AppendLine("ai-service=" + AiService);

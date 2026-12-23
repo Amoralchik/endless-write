@@ -20,6 +20,7 @@ namespace Endless
         internal bool Certain;
         internal bool Misspelled;
         internal bool Punctuation;           // Only adds punctuation; the words stay as they are.
+        internal bool Next;                  // Guesses the next word; nothing typed gets replaced.
         internal string Notice;              // A few words shown after the choices; may be null.
         internal IntPtr SwitchTo;            // Keyboard layout to change to when a word is taken; zero to leave it.
         internal Rectangle Caret;
@@ -300,12 +301,12 @@ namespace Endless
                 bool current = offer.Version == typing.Version;
                 if (current && vk == 0x1B)
                 {
-                    dismissed = offer.Word;
+                    if (!offer.Next) dismissed = offer.Word;
                     Clear();
                     return true;
                 }
                 if (current && !choosing && vk == 0x26) { Choose(offer, 0); return true; }
-                if (current && !choosing && settings.ArrowsEnter && offer.Count > 1 && (vk == 0x25 || vk == 0x27))
+                if (current && !choosing && settings.ArrowsEnter && !offer.Next && offer.Count > 1 && (vk == 0x25 || vk == 0x27))
                 {
                     Choose(offer, vk == 0x27 ? 1 : -1); // The first word is already highlighted.
                     return true;
@@ -448,8 +449,8 @@ namespace Endless
             Clear();
             version = typing.Version;
             // A fixed word may still need a comma, and a word before a new full stop may still need fixing.
-            if (settings.Punctuate && fresh.EndsWith(" ")) Publish(!offer.Punctuation);
-            if (automatic || offer.Punctuation) return;
+            if ((settings.Punctuate || settings.NextWord) && fresh.EndsWith(" ")) Publish(!offer.Punctuation);
+            if (automatic || offer.Punctuation || offer.Next) return;
             Action<string> picked = Picked;
             if (picked != null) picked(offer.Words[index]);
             Action<string, string, bool> corrected = Corrected;

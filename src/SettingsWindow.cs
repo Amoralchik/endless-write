@@ -35,7 +35,15 @@ namespace Endless
         public string Action { get { return Busy ? "Downloading\u2026" : !Installed ? "Download" : !Info.BuiltIn ? "Remove" : Off ? "Turn on" : "Turn off"; } }
         public string ActionName { get { return Action + " " + Info.Name; } }
         public bool Ready { get { return !Busy; } }
-        public string Status { get { return Message.Length > 0 ? Message : !Installed ? "" : Off ? "Off" : "On"; } }
+        public string Status { get { return Message.Length > 0 ? Message : !Installed ? "" : Off ? "Off" : Percent >= 0 ? "Adding next words\u2026" : Pairs ? "On, with next words" : "On"; } }
+        // Which words follow each other: a second download for languages that are on.
+        internal bool Pairs;
+        internal int Percent = -1;           // While they are being downloaded.
+        internal volatile bool Stop;
+        public bool PairsShown { get { return InUse && !Busy; } }
+        public string PairsAction { get { return Percent >= 0 ? "Stop (" + Percent + "%)" : Pairs ? "Remove next words" : "Add next words"; } }
+        public string PairsName { get { return PairsAction + ", " + Info.Name; } }
+        public string PairsNote { get { return Pairs || Percent >= 0 ? "" : "Download, " + Endless.Packs.PairsSize(Info.Code) + " MB"; } }
         public bool HasStatus { get { return Status.Length > 0; } }
     }
 
@@ -153,6 +161,7 @@ namespace Endless
             Switch("Arrows", settings.ArrowsChoose, delegate(bool on) { settings.ArrowsChoose = on; settings.Save(); DrawPreview(); });
             Switch("AddSpace", settings.AddSpace, delegate(bool on) { settings.AddSpace = on; settings.Save(); });
             Switch("Punctuate", settings.Punctuate, delegate(bool on) { settings.Punctuate = on; settings.Save(); });
+            Switch("NextWord", settings.NextWord, delegate(bool on) { settings.NextWord = on; settings.Save(); });
             Switch("FixLayout", settings.FixLayout, delegate(bool on) { settings.FixLayout = on; settings.Save(); Part<CheckBox>("SwitchLayout").IsEnabled = on; });
             Switch("SwitchLayout", settings.SwitchLayout, delegate(bool on) { settings.SwitchLayout = on; settings.Save(); });
             Part<CheckBox>("SwitchLayout").IsEnabled = settings.FixLayout;
@@ -164,7 +173,8 @@ namespace Endless
             Part<ItemsControl>("Languages").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
             {
                 LanguageRow row = ((FrameworkElement)e.OriginalSource).DataContext as LanguageRow;
-                if (row != null) Act(row);
+                if (row != null && (string)((FrameworkElement)e.OriginalSource).Name == "PairsButton") ActPairs(row);
+                else if (row != null) Act(row);
             }));
 
             FillWords();
@@ -455,8 +465,69 @@ namespace Endless
                     row.Info = info;
                     row.Installed = info.BuiltIn || packs.Has(info.Code);
                     row.Off = settings.IsLanguageOff(info.Code);
+                    row.Pairs = packs.HasPairs(info.Code);
+                    LanguageRow running;
+                    if (learning.TryGetValue(info.Code, out running)) row = running; // The window was closed meanwhile.
                     if (row.Installed == installed) LanguageRows.Add(row);
                 }
+        }
+
+        private readonly Dictionary<string, LanguageRow> learning = new Dictionary<string, LanguageRow>();
+
+        /// <summary>Adds or removes the word pairs of a language, or stops adding them.</summary>
+        internal void ActPairs(LanguageRow row)
+        {
+            row.Message = "";
+            if (row.Percent >= 0) row.Stop = true;
+            else if (row.Pairs)
+            {
+                try
+                {
+                    packs.RemovePairs(row.Info.Code);
+                    row.Pairs = false;
+                    languagesChanged();
+                }
+                catch (IOException) { row.Message = "Could not remove them. Try again in a moment."; }
+                catch (UnauthorizedAccessException) { row.Message = "Could not remove them. Try again in a moment."; }
+            }
+            else
+            {
+                row.Percent = 0;
+                row.Stop = false;
+                learning[row.Info.Code] = row;
+                Dispatcher ui = Dispatcher.CurrentDispatcher;
+                Thread worker = new Thread(delegate()
+                {
+                    string message = "";
+                    bool done = false;
+                    try
+                    {
+                        int words = packs.DownloadPairs(row.Info, delegate(int percent) { ui.BeginInvoke((Action)delegate { if (row.Percent >= 0) { row.Percent = percent; row.Refresh(); } }); }, delegate { return row.Stop; });
+                        done = words > 0;
+                        if (done) { languagesChanged(); }
+                    }
+                    catch (InvalidDataException error) { message = error.Message; }
+                    catch (Exception error)
+                    {
+                        Log.Error("pairs", error);
+                        message = "Could not save the next words. Check that the disk is not full.";
+                    }
+                    ui.BeginInvoke((Action)delegate
+                    {
+                        row.Percent = -1;
+                        row.Pairs = done;
+                        row.Message = message;
+                        learning.Remove(row.Info.Code);
+                        // Removed or switched off while it was running.
+                        if (done && !row.Installed) { row.Pairs = false; packs.RemovePairs(row.Info.Code); }
+                        row.Refresh();
+                    });
+                });
+                worker.IsBackground = true;
+                worker.Priority = ThreadPriority.BelowNormal;
+                worker.Start();
+            }
+            row.Refresh();
         }
 
         internal void Act(LanguageRow row)
@@ -472,8 +543,9 @@ namespace Endless
             {
                 try
                 {
+                    row.Stop = true;
                     packs.Remove(row.Info.Code);
-                    row.Installed = false;
+                    row.Installed = row.Pairs = false;
                     languagesChanged();
                 }
                 catch (IOException) { row.Message = "Could not remove it. Try again in a moment."; }

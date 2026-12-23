@@ -27,17 +27,20 @@ namespace Endless
             internal char Script;
             internal Speller Speller;
             internal Vocabulary Vocabulary;
+            internal Pairs Pairs;            // Null unless the user downloaded them.
             internal readonly Dictionary<string, string> Fixes = new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
         private readonly Dictionary<string, Language> languages = new Dictionary<string, Language>();
         private readonly PersonalWords personal;
+        private readonly Packs packs;
 
         /// <param name="packs">Downloaded languages; may be null.</param>
         /// <param name="isOff">Says whether the user switched a language off; may be null.</param>
         internal Engine(string dataFolder, PersonalWords personal, Packs packs = null, Func<string, bool> isOff = null)
         {
             this.personal = personal;
+            this.packs = packs;
             foreach (LanguageInfo info in Packs.All)
             {
                 if (isOff != null && isOff(info.Code)) continue;
@@ -61,6 +64,7 @@ namespace Endless
                     int space = line.IndexOf(' ');
                     if (space > 0 && line[0] != '#') language.Fixes[line.Substring(0, space)] = line.Substring(space + 1).Trim();
                 }
+            if (packs != null && packs.HasPairs(code)) language.Pairs = new Pairs(packs.PairsOf(code));
             language.Script = code == "ru" || code == "uk" ? 'C' : language.Vocabulary != null ? ScriptOf(language.Vocabulary.Sample) : 'L';
             if (language.Speller != null || language.Vocabulary != null) languages[code] = language;
         }
@@ -69,7 +73,7 @@ namespace Endless
         {
             List<string> parts = new List<string>();
             foreach (Language l in languages.Values)
-                parts.Add(l.Code + " (spelling " + (l.Speller != null ? "yes" : "no") + ", completions " + (l.Vocabulary != null ? "yes" : "no") + ")");
+                parts.Add(l.Code + " (spelling " + (l.Speller != null ? "yes" : "no") + ", completions " + (l.Vocabulary != null ? "yes" : "no") + (l.Pairs != null ? ", next words" : "") + ")");
             return String.Join(", ", parts.ToArray());
         }
 
@@ -157,7 +161,8 @@ namespace Endless
         /// <param name="word">Letters and apostrophes only.</param>
         /// <param name="finished">The word was followed by a space, so only corrections make sense.</param>
         /// <param name="layout">Two-letter language of the active keyboard layout.</param>
-        internal Advice Advise(string word, bool finished, string layout)
+        /// <param name="previous">The word before, see Pairs.Previous. Null when it says nothing.</param>
+        internal Advice Advise(string word, bool finished, string layout, string previous = null)
         {
             Advice advice = new Advice();
             word = word.Replace('\u2019', '\'');
@@ -187,16 +192,38 @@ namespace Endless
             // A correct beginning only gets completions; guessing at "typos" there is just noise.
             float maxCost = !advice.Misspelled ? 0f : length <= 2 ? 0.8f : length <= 4 ? 1.35f : length <= 7 ? 2.1f : 2.8f;
             int apostrophes = Apostrophes(word);
+            List<KeyValuePair<string, double>> followers = previous == null || language.Pairs == null ? null : language.Pairs.After(previous);
+            Dictionary<string, double> shares = null;
+            if (followers != null)
+            {
+                shares = new Dictionary<string, double>(StringComparer.Ordinal);
+                foreach (KeyValuePair<string, double> follower in followers) shares[follower.Key.ToLowerInvariant()] = follower.Value;
+            }
 
             foreach (Language searched in candidates)
                 if (searched.Vocabulary != null && (advice.Misspelled || searched == language))
                 foreach (Match match in searched.Vocabulary.Search(word, maxCost))
                 {
                     if (finished && match.Remaining > 0) continue;
-                    double score = match.Frequency - Penalty(match.Cost) - (searched == language ? 0 : 0.5);
+                    double score = InContext(match.Word, match.Frequency, shares, language) - Penalty(match.Cost) - (searched == language ? 0 : 0.5);
                     if (match.Remaining > 0) score -= 0.25 + 0.06 * match.Remaining;
                     if (Apostrophes(match.Word) != apostrophes) score -= 0.15;
                     Consider(scores, costs, match.Word, score, match.Cost);
+                }
+
+            // Words that fit here may be too rare for the search above to return them.
+            if (followers != null)
+                foreach (KeyValuePair<string, double> follower in followers)
+                {
+                    string key = Vocabulary.Key(follower.Key), typed = Vocabulary.Key(word);
+                    bool completes = key.Length > typed.Length && key.StartsWith(typed, StringComparison.Ordinal);
+                    if (completes ? finished : !advice.Misspelled) continue;
+                    float cost = completes ? 0f : Typos.Distance(typed, key);
+                    if (cost > maxCost) continue;
+                    double score = InContext(follower.Key, language.Vocabulary.FrequencyOf(follower.Key), shares, language) - Penalty(cost);
+                    if (completes) score -= 0.25 + 0.06 * (key.Length - typed.Length);
+                    if (Apostrophes(follower.Key) != apostrophes) score -= 0.15;
+                    Consider(scores, costs, follower.Key, score, cost);
                 }
 
             foreach (KeyValuePair<string, int> own in personal.Words)
@@ -207,7 +234,7 @@ namespace Endless
                 float cost = completes ? 0f : Typos.Distance(typed, key);
                 if (cost > maxCost) continue;
                 // Words picked before get more likely each time, up to a point.
-                Consider(scores, costs, own.Key, 5.5 + Math.Min(1.5, 0.3 * own.Value) - Penalty(cost), cost);
+                Consider(scores, costs, own.Key, InContext(own.Key, 5.5 + Math.Min(1.5, 0.3 * own.Value), shares, language) - Penalty(cost), cost);
             }
 
             string firstChoice = null;
@@ -221,7 +248,7 @@ namespace Endless
                     if (rank == 0) firstChoice = candidate;
                     float cost = Typos.Distance(Vocabulary.Key(word), Vocabulary.Key(candidate).Replace(" ", ""));
                     if (candidate.IndexOf(' ') >= 0) cost += 0.5f;
-                    double frequency = language.Vocabulary == null ? 5 : Math.Max(2.5, language.Vocabulary.FrequencyOf(candidate));
+                    double frequency = language.Vocabulary == null ? 5 : InContext(candidate, Math.Max(2.5, language.Vocabulary.FrequencyOf(candidate)), shares, language);
                     double bonus = language.Vocabulary == null ? 3 - 0.6 * rank : rank == 0 ? 1.0 : 0.4 / rank;
                     Consider(scores, costs, candidate, frequency + bonus - Penalty(cost), cost);
                     rank++;
@@ -259,6 +286,40 @@ namespace Endless
                           (second == null || scores[first] - scores[second] >= 1.3)));
             if (advice.Misspelled) PreferLearned(advice, word, finished);
             return advice;
+        }
+
+        /// <summary>Mixes how common a word is with how often it follows the word before it.</summary>
+        private static double InContext(string word, double frequency, Dictionary<string, double> shares, Language language)
+        {
+            if (shares == null) return frequency;
+            double share;
+            shares.TryGetValue(word.ToLowerInvariant(), out share);
+            return Math.Log10(OnItsOwn * Math.Pow(10, frequency) + (1 - OnItsOwn) * share * language.Vocabulary.Total);
+        }
+
+        private const double OnItsOwn = 0.2;
+
+        // Fine when typed, but not to be suggested out of the blue.
+        private static readonly string[] Rude = "fuck shit bitch cunt nigg whore slut \u0431\u043b\u044f \u0445\u0443\u0439 \u0445\u0443\u0435 \u0445\u0443\u0451 \u043f\u0438\u0437\u0434 \u0435\u0431\u0430 \u0441\u0443\u043a\u0430".Split(' ');
+
+        /// <summary>Words likely to come after this one; empty without a good guess.</summary>
+        internal List<string> Next(string previous, string layout)
+        {
+            List<string> found = new List<string>();
+            if (previous.Length == 0) return found;
+            foreach (Language language in Candidates(previous, layout))
+            {
+                List<KeyValuePair<string, double>> followers = language.Pairs == null ? null : language.Pairs.After(previous);
+                if (followers == null) continue;
+                foreach (KeyValuePair<string, double> follower in followers)
+                {
+                    if (follower.Value < 0.03 || found.Count == MaxWords) break;
+                    string lower = follower.Key.ToLowerInvariant();
+                    if (!Array.Exists(Rude, delegate(string rude) { return lower.StartsWith(rude, StringComparison.Ordinal); })) found.Add(follower.Key);
+                }
+                break;
+            }
+            return found;
         }
 
         /// <summary>What the user meant by this typo before goes first.</summary>
