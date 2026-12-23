@@ -92,6 +92,13 @@
         <CheckBox x:Name="SwitchLayout"><StackPanel><TextBlock Text="Switch the keyboard layout when I take that word"/><TextBlock Style="{StaticResource Note}" Text="So you can go on typing in the right language."/></StackPanel></CheckBox>
         <CheckBox x:Name="AddSpace"><TextBlock Text="Add a space after a chosen word"/></CheckBox>
         <CheckBox x:Name="Startup"><TextBlock Text="Start with Windows"/></CheckBox>
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
+        <TextBlock Style="{StaticResource Sub}" Text="Keys that work in every app" Margin="0,0,0,6"/>
+        <DockPanel Margin="0,4"><Button x:Name="ToggleKey" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="Change the keys for suggestions on or off" AutomationProperties.HelpText="{Binding Content, RelativeSource={RelativeSource Self}}"/>
+          <StackPanel VerticalAlignment="Center"><TextBlock Text="Turn suggestions on or off"/><TextBlock x:Name="ToggleKeyTaken" Style="{StaticResource Note}" Margin="0,0,16,0"/></StackPanel></DockPanel>
+        <DockPanel Margin="0,4"><Button x:Name="RewriteKey" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="Change the keys for rewriting" AutomationProperties.HelpText="{Binding Content, RelativeSource={RelativeSource Self}}"/>
+          <StackPanel VerticalAlignment="Center"><TextBlock Text="Rewrite with AI"/><TextBlock x:Name="RewriteKeyTaken" Style="{StaticResource Note}" Margin="0,0,16,0"/></StackPanel></DockPanel>
+        <TextBlock x:Name="HotKeyNote" Style="{StaticResource Note}" MinHeight="22" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel></Grid>
     </ScrollViewer>
 

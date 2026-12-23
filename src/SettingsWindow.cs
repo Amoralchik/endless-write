@@ -112,7 +112,10 @@ namespace Endless
         private bool removedKept;
         private bool filling;
         private Theme painted;
-        internal bool HotkeyTaken, ToggleKeyTaken;
+        internal volatile bool RewriteKeyTaken, ToggleKeyTaken;
+        /// <summary>Gets 1 for suggestions or 2 for rewriting, and the new keys. False when another program has them.</summary>
+        internal Func<int, HotKey, bool> ChangeKey;
+        private volatile int recording;      // Which of the two waits for new keys; 0 for none.
         internal Func<bool> IsRunning;
         internal Action Toggle;
 
@@ -134,7 +137,7 @@ namespace Endless
                 if (Window == null)
                 {
                     Build();
-                    Window.Closed += delegate { Window = null; };
+                    Window.Closed += delegate { Window = null; recording = 0; };
                     Window.Show();
                 }
                 if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal;
@@ -148,6 +151,7 @@ namespace Endless
         internal void Build()
         {
             Window = Ui.Load("SettingsWindow.xaml");
+            recording = 0;
             using (System.Drawing.Icon icon = App.MakeIcon(true))
                 Window.Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
             using (System.Drawing.Bitmap logo = App.DrawIcon(60, true)) Part<Image>("Logo").Source = Ui.Picture(logo, 1);
@@ -189,6 +193,7 @@ namespace Endless
             Part<CheckBox>("SwitchLayout").IsEnabled = settings.FixLayout;
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
+            BuildKeys();
             BuildAi();
             BuildShortcuts();
             FillLanguages();
@@ -254,7 +259,7 @@ namespace Endless
             Part<FrameworkElement>("RunningPanel").Visibility = IsRunning != null ? Visibility.Visible : Visibility.Collapsed;
             Part<CheckBox>("Running").IsChecked = on;
             Part<TextBlock>("RunningText").Text = on ? "Suggestions on" : "Suggestions off";
-            Part<TextBlock>("RunningKey").Text = ToggleKeyTaken ? "" : "Ctrl+Alt+O";
+            Part<TextBlock>("RunningKey").Text = ToggleKeyTaken ? "" : settings.ToggleKey.ToString();
             Part<TextBlock>("RunningKey").Visibility = ToggleKeyTaken ? Visibility.Collapsed : Visibility.Visible;
         }
 
@@ -292,6 +297,78 @@ namespace Endless
                 : "While suggestions are visible, press Esc first to move the text cursor instead.";
         }
 
+        // ---- Keys that work everywhere --------------------------------------------------------------
+
+        private void BuildKeys()
+        {
+            for (int i = 1; i <= 2; i++)
+            {
+                int id = i;
+                Button button = Part<Button>(id == 1 ? "ToggleKey" : "RewriteKey");
+                button.Click += delegate
+                {
+                    recording = recording == id ? 0 : id;
+                    ShowKeys();
+                    Part<TextBlock>("HotKeyNote").Text = recording == 0 ? "" : HotKey.Rule + " Esc cancels.";
+                };
+                button.LostKeyboardFocus += delegate { if (recording == id) { recording = 0; ShowKeys(); Part<TextBlock>("HotKeyNote").Text = ""; } };
+                button.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (recording != id) return;
+                    e.Handled = true;
+                    if (!e.IsRepeat) Record(System.Windows.Input.Keyboard.Modifiers, e.Key == Key.System ? e.SystemKey : e.Key);
+                };
+            }
+            ShowKeys();
+        }
+
+        private void ShowKeys()
+        {
+            Part<Button>("ToggleKey").Content = recording == 1 ? "Press the keys\u2026" : settings.ToggleKey.ToString();
+            Part<Button>("RewriteKey").Content = recording == 2 ? "Press the keys\u2026" : settings.RewriteKey.ToString();
+            string taken = "Another program already uses these keys, so they do nothing here. Click them to choose others.";
+            Part<TextBlock>("ToggleKeyTaken").Text = ToggleKeyTaken ? taken : "";
+            Part<TextBlock>("RewriteKeyTaken").Text = RewriteKeyTaken ? taken : "";
+            Part<TextBlock>("ToggleKeyTaken").Visibility = ToggleKeyTaken ? Visibility.Visible : Visibility.Collapsed;
+            Part<TextBlock>("RewriteKeyTaken").Visibility = RewriteKeyTaken ? Visibility.Visible : Visibility.Collapsed;
+            Part<TextBlock>("AiIntro").Text = RewriteKeyTaken ? "Another program already uses " + settings.RewriteKey + ", so rewriting cannot be started. Choose other keys at the end of the Typing page."
+                : "Press " + settings.RewriteKey + " in any text box to rewrite the selected text, or all of it when nothing is selected. Nothing is sent until you press Rewrite.";
+            FillRunning();
+        }
+
+        internal void Record(ModifierKeys held, Key key)
+        {
+            if (key == Key.Escape) { recording = 0; ShowKeys(); Part<TextBlock>("HotKeyNote").Text = ""; return; }
+            if (key == Key.LeftCtrl || key == Key.RightCtrl || key == Key.LeftAlt || key == Key.RightAlt || key == Key.LeftShift || key == Key.RightShift || key == Key.LWin || key == Key.RWin) return;
+            uint modifiers = ((held & ModifierKeys.Control) != 0 ? HotKey.Ctrl : 0) | ((held & ModifierKeys.Alt) != 0 ? HotKey.Alt : 0) | ((held & ModifierKeys.Shift) != 0 ? HotKey.Shift : 0);
+            HotKey chosen = (held & ModifierKeys.Windows) != 0 ? null : HotKey.From(modifiers, (uint)KeyInterop.VirtualKeyFromKey(key));
+            if (chosen == null) Part<TextBlock>("HotKeyNote").Text = "Those keys cannot be used. " + HotKey.Rule;
+            else Finish(chosen);
+        }
+
+        private void Finish(HotKey chosen)
+        {
+            int id = recording;
+            if (id == 0) return;
+            TextBlock note = Part<TextBlock>("HotKeyNote");
+            if (chosen.Same(id == 1 ? settings.RewriteKey : settings.ToggleKey)) { note.Text = chosen + " already does the other job. Press different keys."; return; }
+            bool worked = ChangeKey(id, chosen);
+            if (worked) recording = 0;
+            note.Text = worked ? "Saved. " + chosen + " works from now on." : "Another program already uses " + chosen + ". Press different keys.";
+            ShowKeys();
+        }
+
+        /// <summary>
+        /// Our own keys never arrive in the window, because Windows gives them to the app. Safe from any thread.
+        /// </summary>
+        /// <returns>True when they were pressed to choose keys, and should do nothing else.</returns>
+        internal bool Recorded(int id)
+        {
+            if (recording == 0) return false;
+            dispatcher.BeginInvoke((Action)delegate { if (Window != null) Finish(id == 1 ? settings.ToggleKey : settings.RewriteKey); });
+            return true;
+        }
+
         // ---- AI rewriting ---------------------------------------------------------------------------
 
         private AiService service;
@@ -302,8 +379,6 @@ namespace Endless
 
         private void BuildAi()
         {
-            Part<TextBlock>("AiIntro").Text = HotkeyTaken ? "Another program already uses Ctrl+Alt+I, so rewriting cannot be started. Close that program and restart Endless Write."
-                : "Press Ctrl+Alt+I in any text box to rewrite the selected text, or all of it when nothing is selected. Nothing is sent until you press Rewrite.";
             foreach (RadioButton choice in Part<WrapPanel>("AiServices").Children)
             {
                 AiService mine = AiService.Find((string)choice.Tag);
