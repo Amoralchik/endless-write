@@ -52,6 +52,7 @@ fails before you changed anything, add that language in Windows settings.
 | Commas and sentence ends | `tests/PunctuationTests.cs` |
 | Following the text before the caret | `tests/TypingTests.cs` |
 | Which keys take a word | `tests/KeyTests.cs` |
+| Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |
 | The settings window | `tests/SettingsTests.cs` |
 | AI rewriting | `tests/AiTests.cs` (uses a pretend service, so no key is needed) |

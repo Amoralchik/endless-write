@@ -24,6 +24,7 @@ namespace Endless
         private volatile bool showing;
         private string step = "";
         private Engine engine;
+        private Slips slips;
 
         internal volatile string LastApp = "";
 
@@ -61,6 +62,8 @@ namespace Endless
                 // Created here because the Windows spell checker answers fastest on the thread that made it.
                 engine = new Engine(dataFolder, personal, packs, settings.IsLanguageOff);
                 engine.Advise("warmupp", true, "en");
+                slips = new Slips(engine);
+                Layout.Installed();
                 Log.Write("Ready: " + engine.Describe());
             }
             catch (Exception error)
@@ -80,6 +83,7 @@ namespace Endless
                     {
                         reload = false;
                         engine = new Engine(dataFolder, personal, packs, settings.IsLanguageOff);
+                        slips = new Slips(engine);
                         Log.Write("Languages: " + engine.Describe());
                     }
                     if (signalled)
@@ -112,7 +116,10 @@ namespace Endless
         {
             // Nothing worth asking the app about.
             Mark mark = snapshot.Known && settings.Punctuate ? Punctuation.Advise(snapshot.Line) : null;
-            if (snapshot.Known && snapshot.Word == null && mark == null) return null;
+            Slip slip = null;
+            if (snapshot.Known && settings.FixLayout && !snapshot.InsideWord && !snapshot.SpellingDone && (mark == null || !mark.EndsSentence))
+                slip = slips.Find(snapshot.Line, Layout.Installed(), Keyboard.CurrentLayout());
+            if (snapshot.Known && snapshot.Word == null && mark == null && slip == null) return null;
             if (!snapshot.Known && snapshot.Line.Length == 0) return null;
 
             string app = TextField.ForegroundApp();
@@ -140,9 +147,10 @@ namespace Endless
                 return null;
             }
 
-            Offer offer = null;
+            Offer offer = slip == null ? null : Make(slip);
             string layout = Keyboard.LayoutLanguage();
-            if (mark != null && mark.EndsSentence) offer = Make(mark);
+            if (offer != null) { }
+            else if (mark != null && mark.EndsSentence) offer = Make(mark);
             else if (snapshot.Word == null || snapshot.SpellingDone) offer = Make(mark);
             else if (snapshot.Finished) offer = Make(snapshot.Word, snapshot.Trailing, layout) ?? Make(mark);
             else
@@ -193,6 +201,23 @@ namespace Endless
             offer.Replacements = new string[] { mark.Fresh };
             offer.Certain = mark.Certain;
             offer.Punctuation = true;
+            return offer;
+        }
+
+        private Offer Make(Slip slip)
+        {
+            if (keyboard.LeftAlone(slip.Old)) return null;
+            Offer offer = new Offer();
+            offer.Word = slip.Old;
+            offer.Old = slip.Old + slip.Trailing;
+            offer.Words = slip.Fresh.ToArray();
+            string ending = slip.Trailing.Length > 0 ? slip.Trailing : settings.AddSpace && !slip.Unfinished ? " " : "";
+            offer.Replacements = new string[offer.Words.Length];
+            for (int i = 0; i < offer.Words.Length; i++) offer.Replacements[i] = offer.Words[i] + ending;
+            offer.Misspelled = true;
+            bool change = settings.SwitchLayout && !slip.Active;
+            if (change) offer.SwitchTo = slip.Meant.Handle;
+            offer.Notice = "Wrong keyboard layout" + (change ? " \u00B7 switches to " + Packs.Find(slip.Meant.Code).Name : "");
             return offer;
         }
 

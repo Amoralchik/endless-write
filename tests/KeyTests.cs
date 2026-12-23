@@ -36,5 +36,9 @@ namespace Endless { static class KeyTests {
             MethodInfo accept = typeof(Keyboard).GetMethod("Accept", Hidden); accept.Invoke(k, new object[] { o, 0, true }); Is("mark applied", t.Take().Line, p[1]);
             Is("backspace undoes it", k.KeyDown(8, 0) + " " + t.Take().Line, "True " + p[0]); Is("and it is left alone", Get<System.Collections.Generic.HashSet<string>>(k, "leaveAlone").Contains(m.Key) + "", "True");
             accept.Invoke(k, new object[] { o, 0, false }); Is("mark is not a personal word", picked, null); File.Delete(file); }
+        foreach (int layout in new[] { 0, 42 }) { // Taking a word typed on the wrong layout also switches the layout, if wanted.
+            string file = Path.GetTempFileName(); Keyboard k = new Keyboard(new Settings(file)); k.Inject = delegate { }; string asked = ""; k.SwitchLayout = delegate(IntPtr l) { asked += l; }; k.KeyDown(0x7C, 0); Typing t = Get<Typing>(k, "typing"); t.Reset(true, false); foreach (char c in "ghbdtn") t.Type(c);
+            Set(k, "shown", new Offer { Version = t.Version, Word = "ghbdtn", Old = "ghbdtn", Words = new[] { "привет" }, Replacements = new[] { "привет " }, Misspelled = true, SwitchTo = new IntPtr(layout) });
+            Is("layout " + layout, k.KeyDown(Tab, 0) + " " + t.Take().Line + asked, "True привет " + (layout == 0 ? "" : "42")); File.Delete(file); }
         Console.WriteLine(failures == 0 ? "PASS keys" : failures + " FAILED"); return failures;
     } } }

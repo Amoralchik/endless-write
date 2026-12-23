@@ -117,6 +117,39 @@ namespace Endless
             return language.Speller != null && language.Speller.IsCorrect(word);
         }
 
+        internal bool Has(string code) { return languages.ContainsKey(code) && languages[code].Vocabulary != null; }
+
+        /// <summary>
+        /// How common a word is, from 0 (no word at all) to about 7, comparable between languages. Words that Windows
+        /// learned from typing do not count, because text typed on the wrong layout ends up there too.
+        /// </summary>
+        /// <param name="code">Null for every language with these letters.</param>
+        internal double Commonness(string word, string code)
+        {
+            if (personal.Contains(word)) return 7;
+            double best = 0;
+            foreach (Language language in languages.Values)
+            {
+                if (code == null ? language.Script != ScriptOf(word) : language.Code != code) continue;
+                if (language.Vocabulary != null)
+                    best = Math.Max(best, Math.Max(language.Vocabulary.Commonness(word), language.Vocabulary.Commonness(word.ToLowerInvariant())));
+                // Rare words that only the spell checker knows, and short ones in capitals, which may stand for anything.
+                double accepted = word.Length > 1 && word == word.ToUpperInvariant() ? 6 : 4;
+                if (best < accepted && code == null && language.Speller != null && Known(language, word) && language.Speller.IsCorrect(word) && !language.Speller.OnlyLearned(word)) best = accepted;
+            }
+            return best;
+        }
+
+        /// <summary>How common the most common word is that starts like this.</summary>
+        internal double BestStart(string start, string code = null)
+        {
+            double best = 0;
+            foreach (Language language in languages.Values)
+                if (language.Vocabulary != null && (code == null ? language.Script == ScriptOf(start) : language.Code == code))
+                    best = Math.Max(best, language.Vocabulary.BestStart(start));
+            return best;
+        }
+
         /// <param name="word">Letters and apostrophes only.</param>
         /// <param name="finished">The word was followed by a space, so only corrections make sense.</param>
         /// <param name="layout">Two-letter language of the active keyboard layout.</param>
