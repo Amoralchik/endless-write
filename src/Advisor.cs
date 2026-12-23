@@ -116,6 +116,7 @@ namespace Endless
         {
             // Nothing worth asking the app about.
             Mark mark = snapshot.Known && settings.Punctuate ? Punctuation.Advise(snapshot.Line) : null;
+            if (mark == null && snapshot.Known && settings.FixMixups) mark = Mixups.Advise(snapshot.Line, engine.Exists);
             Slip slip = null;
             if (snapshot.Known && settings.FixLayout && !snapshot.InsideWord && !snapshot.SpellingDone && (mark == null || !mark.EndsSentence))
                 slip = slips.Find(snapshot.Line, Layout.Installed(), Keyboard.CurrentLayout());
