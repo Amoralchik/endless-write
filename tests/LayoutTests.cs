@@ -15,5 +15,8 @@ namespace Endless { static class LayoutTests {
             }
             bool ok = read == text; if (!ok) failures++; Console.WriteLine((ok ? "ok   " : "FAIL ") + l.Culture.Name + " as " + code + ": " + read + ", current word: " + typing.Take().Word);
         }
+        var all = Layout.Installed(); Layout latin = all.Find(l => l.Code == "en"), russian = all.Find(l => l.Code == "ru"), ukrainian = all.Find(l => l.Code == "uk"); // "Wrong layout" pairs, as far as they are installed.
+        if (latin != null && russian != null && latin.Retype("Ghbdtn", russian) != "Привет") { failures++; Console.WriteLine("FAIL en to ru: " + latin.Retype("Ghbdtn", russian)); }
+        if (latin != null && ukrainian != null && latin.Retype("ghbdsn", ukrainian) != "привіт") { failures++; Console.WriteLine("FAIL en to uk: " + latin.Retype("ghbdsn", ukrainian)); }
         Console.WriteLine(failures == 0 ? "PASS layouts" : failures + " FAILED"); return failures;
     } } }

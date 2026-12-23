@@ -19,6 +19,8 @@ namespace Endless
         internal bool Certain;
         internal bool Misspelled;
         internal bool Punctuation;           // Only adds punctuation; the words stay as they are.
+        internal string Notice;              // A few words shown after the choices; may be null.
+        internal IntPtr SwitchTo;            // Keyboard layout to change to when a word is taken; zero to leave it.
         internal Rectangle Caret;
         internal int Count { get { return Words.Length + (CanAdd ? 1 : 0); } }
     }
@@ -56,6 +58,13 @@ namespace Endless
 
         /// <summary>Tests replace this to see what would be typed.</summary>
         internal Action<Native.INPUT[]> Inject = delegate(Native.INPUT[] keys) { Native.SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(Native.INPUT))); };
+
+        /// <summary>Asks the app being typed in to change its keyboard layout.</summary>
+        internal Action<IntPtr> SwitchLayout = delegate(IntPtr layout)
+        {
+            IntPtr window = Native.Gui().Focus;
+            Native.PostMessage(window != IntPtr.Zero ? window : Native.GetForegroundWindow(), Native.WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, layout);
+        };
 
         internal volatile bool Paused;
         internal Exception StartError;
@@ -375,7 +384,7 @@ namespace Endless
             return Char.IsControl(text[0]) ? "" : text;
         }
 
-        private static IntPtr CurrentLayout()
+        internal static IntPtr CurrentLayout()
         {
             int pid;
             IntPtr focus = Native.Gui().Focus;
@@ -426,6 +435,7 @@ namespace Endless
             }
             string fresh = offer.Replacements[index];
             Send(offer.Old, fresh);
+            if (offer.SwitchTo != IntPtr.Zero) SwitchLayout(offer.SwitchTo);
             spaceAdded = !automatic && offer.Old == offer.Word && fresh.EndsWith(" ");
             if (automatic) { undoOld = offer.Old; undoNew = fresh; undoWord = offer.Word; }
             Clear();

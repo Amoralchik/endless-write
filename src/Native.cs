@@ -6,7 +6,7 @@ namespace Endless
 {
     internal static class Native
     {
-        internal const int WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104, WM_HOTKEY = 0x312;
+        internal const int WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104, WM_HOTKEY = 0x312, WM_INPUTLANGCHANGEREQUEST = 0x50;
         internal const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3;
         internal const uint EVENT_SYSTEM_FOREGROUND = 3, EVENT_OBJECT_FOCUS = 0x8005;
 
@@ -65,6 +65,9 @@ namespace Endless
         [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int vk);
         [DllImport("user32.dll")] internal static extern short GetKeyState(int vk);
         [DllImport("user32.dll")] internal static extern IntPtr GetKeyboardLayout(uint thread);
+        [DllImport("user32.dll")] internal static extern int GetKeyboardLayoutList(int size, [Out] IntPtr[] layouts);
+        [DllImport("user32.dll")] internal static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr layout);
+        [DllImport("user32.dll")] internal static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int ToUnicodeEx(uint vk, uint scan, byte[] state, [Out] char[] text, int size, uint flags, IntPtr layout);
         [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);

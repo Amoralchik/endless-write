@@ -99,6 +99,8 @@ namespace Endless
         internal volatile bool AddSpace = true;
         internal volatile bool Punctuate = true;
         internal volatile bool ArrowsChoose;
+        /// <summary>Notice text typed on the wrong keyboard layout, and switch the layout when it is fixed.</summary>
+        internal volatile bool FixLayout = true, SwitchLayout = true;
         /// <summary>Left and Right enter the strip without Up. Not possible while Right takes the word.</summary>
         internal bool ArrowsEnter { get { return ArrowsChoose && Accept != AcceptKey.Right; } }
         internal volatile string Accept = AcceptKey.Tab;
@@ -125,6 +127,8 @@ namespace Endless
                 else if (name == "addspace") AddSpace = value == "on";
                 else if (name == "punctuation") Punctuate = value == "on";
                 else if (name == "arrows") ArrowsChoose = value == "on";
+                else if (name == "layout") FixLayout = value == "on";
+                else if (name == "switch-layout") SwitchLayout = value == "on";
                 else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
                 else if (name == "accept" && Array.IndexOf(AcceptKey.All, value) >= 0) Accept = value;
                 else if (name == "ai-service") AiService = value;
@@ -197,6 +201,8 @@ namespace Endless
             text.AppendLine("punctuation=" + (Punctuate ? "on" : "off"));
             text.AppendLine("accept=" + Accept);
             text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
+            text.AppendLine("layout=" + (FixLayout ? "on" : "off"));
+            text.AppendLine("switch-layout=" + (SwitchLayout ? "on" : "off"));
             text.AppendLine("ai-service=" + AiService);
             text.AppendLine("ai-address=" + AiAddress);
             text.AppendLine("ai-style=" + AiStyle);

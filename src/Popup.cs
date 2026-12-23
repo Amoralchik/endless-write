@@ -194,7 +194,7 @@ namespace Endless
                 int[] textWidths = new int[offer.Count];
                 bool sideways = choosing || arrowsEnter;
                 string arrows = sideways ? "\u2190 \u2192" : "\u2191";
-                int arrowWidth = (int)((sideways ? 44 : 28) * scale), hintWidth, x = shadow + edge;
+                int arrowWidth = (int)((sideways ? 44 : 28) * scale), noticeAt = 0, hintWidth, x = shadow + edge;
                 using (Bitmap probe = new Bitmap(1, 1))
                 using (Graphics g = Graphics.FromImage(probe))
                 {
@@ -208,6 +208,8 @@ namespace Endless
                         x += width + (int)(2 * scale);
                     }
                     if (offer.Count > 1) x += arrowWidth;
+                    noticeAt = x + (int)(6 * scale);
+                    if (offer.Notice != null) x = noticeAt + (int)Math.Ceiling(g.MeasureString(offer.Notice, small, 1000, format).Width) + (int)(10 * scale);
                 }
                 Bitmap image = new Bitmap(x - (int)(2 * scale) + edge + shadow, chipHeight + 2 * edge + 2 * shadow, PixelFormat.Format32bppPArgb);
                 using (Graphics g = Graphics.FromImage(image))
@@ -255,6 +257,9 @@ namespace Endless
                         using (SolidBrush brush = new SolidBrush(theme.Muted))
                             g.DrawString(arrows, small, brush, key.X + 5 * scale, key.Y + (h - small.GetHeight(g)) / 2, format);
                     }
+                    if (offer.Notice != null)
+                        using (SolidBrush brush = new SolidBrush(theme.Muted))
+                            g.DrawString(offer.Notice, small, brush, noticeAt, shadow + edge + (chipHeight - small.GetHeight(g)) / 2, format);
                 }
                 format.Dispose();
                 return image;

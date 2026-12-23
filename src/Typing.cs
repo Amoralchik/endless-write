@@ -12,6 +12,8 @@ namespace Endless
         /// <summary>The word was just put there by us: only its punctuation is left to look at.</summary>
         internal bool SpellingDone = false;
         internal string Line;
+        /// <summary>There are letters right after the caret.</summary>
+        internal bool InsideWord;
         /// <summary>Word under the caret, or the previous word when it was just finished. Null when there is nothing to do.</summary>
         internal string Word;
         /// <summary>Text between the end of Word and the caret.</summary>
@@ -105,6 +107,7 @@ namespace Endless
             s.AfterFocus = afterFocus;
             s.Line = line.ToString();
             s.Trailing = "";
+            s.InsideWord = insideWord;
             if (insideWord || s.Line.Length == 0) return s;
 
             System.Text.RegularExpressions.Match match = Current.Match(s.Line);

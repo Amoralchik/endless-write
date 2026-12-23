@@ -150,19 +150,38 @@ namespace Endless
             found.Add(match);
         }
 
+        /// <summary>Lists come from texts of different sizes, so this measures against the most common word, set to 7.</summary>
+        internal double Commonness(string word) { return exact.Contains(word) ? Scaled(FrequencyOf(word)) : 0; }
+
+        /// <summary>Commonness of the most common word that starts like this.</summary>
+        internal double BestStart(string start)
+        {
+            Node node = Walk(start);
+            return node == null || node.Best.Length == 0 ? 0 : Scaled(frequencies[node.Best[0]]);
+        }
+
+        private double Scaled(double frequency) { return Math.Max(0.1, frequency - frequencies[root.Best[0]] + 7); }
+
         internal double FrequencyOf(string word)
         {
-            // Only used for a handful of spell checker suggestions, so a tree walk is enough.
+            // Only used for a handful of words at a time, so a tree walk is enough.
+            Node node = Walk(word);
+            if (node == null) return 0;
+            foreach (int index in node.Words) if (words[index] == word) return frequencies[index];
+            return 0;
+        }
+
+        private Node Walk(string start)
+        {
             Node node = root;
-            foreach (char c in Key(word))
+            foreach (char c in Key(start))
             {
                 Node next = null;
                 foreach (Node child in node.Children) if (child.Letter == c) next = child;
-                if (next == null) return 0;
+                if (next == null) return null;
                 node = next;
             }
-            foreach (int index in node.Words) if (words[index] == word) return frequencies[index];
-            return 0;
+            return node;
         }
     }
 }
