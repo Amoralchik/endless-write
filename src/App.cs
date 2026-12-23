@@ -84,7 +84,8 @@ namespace Endless
         {
             settings = new Settings(Path.Combine(folder, "settings.txt"));
             personal = new PersonalWords(Path.Combine(folder, "my-words.txt"));
-            packs = new Packs(Path.Combine(folder, "languages"));
+            string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+            packs = new Packs(Path.Combine(folder, "languages"), data);
 
             IntPtr handle = popup.Handle;
             keyboard = new Keyboard(settings);
@@ -95,7 +96,7 @@ namespace Endless
             keyboard.Corrected += delegate(string typed, string meant, bool finished) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Learn(typed, meant, finished); }); };
             keyboard.Undone += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Forget(word); }); };
             keyboard.Added += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Add(word); }); };
-            advisor = new Advisor(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data"), packs, keyboard, settings, personal);
+            advisor = new Advisor(data, packs, keyboard, settings, personal);
             advisor.Published += delegate(Offer offer) { OnUi(delegate { Present(offer); }); };
             popup.Clicked += delegate(Offer offer, int index) { keyboard.Click(offer, index); };
             advisor.Failed += delegate(string message)

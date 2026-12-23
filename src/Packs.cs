@@ -41,7 +41,10 @@ namespace Endless
         }
 
         internal readonly string Folder;
-        internal Packs(string folder) { Folder = folder; }
+        private readonly string data;
+
+        /// <param name="data">Where the word lists that come with the app are.</param>
+        internal Packs(string folder, string data = null) { Folder = folder; this.data = data; }
 
         private string PathOf(string code) { return Path.Combine(Folder, code + ".txt"); }
         internal bool Has(string code) { return File.Exists(PathOf(code)); }
@@ -49,7 +52,101 @@ namespace Endless
         internal void Remove(string code)
         {
             // Only ever deletes a file this class made: the code must be one from the list above.
-            if (Find(code) != null) File.Delete(PathOf(code));
+            if (Find(code) == null) return;
+            File.Delete(PathOf(code));
+            File.Delete(PairsOf(code));
+        }
+
+        // ---- Which words follow each other -------------------------------------------------------
+
+        /// <summary>Tests replace this with a pretend server.</summary>
+        internal static string Subtitles = "https://object.pouta.csc.fi/OPUS-OpenSubtitles/{0}/mono/{1}.txt.gz";
+        private const int Most = 100;
+
+        internal string PairsOf(string code) { return Path.Combine(Folder, code + ".pairs.txt"); }
+        internal bool HasPairs(string code) { return File.Exists(PairsOf(code)); }
+        internal void RemovePairs(string code) { if (Find(code) != null) File.Delete(PairsOf(code)); }
+
+        /// <summary>How much DownloadPairs reads, in millions of bytes. The files are far larger, but the beginning is enough.</summary>
+        internal static int PairsSize(string code) { return code == "ca" ? 17 : code == "lv" ? 21 : code == "lt" ? 50 : Most; }
+
+        /// <summary>
+        /// Reads film subtitles while they are downloaded and keeps only which words follow each other. Takes minutes.
+        /// </summary>
+        /// <param name="progress">Told the percentage now and then.</param>
+        /// <param name="stop">Asked now and then; the download ends quietly once it says yes.</param>
+        /// <returns>The number of words with followers, or 0 when it was stopped.</returns>
+        internal int DownloadPairs(LanguageInfo language, Action<int> progress, Func<bool> stop)
+        {
+            Directory.CreateDirectory(Folder);
+            string clean = PairsOf(language.Code) + ".new";
+            HttpWebRequest request = null;
+            try
+            {
+                Vocabulary vocabulary = new Vocabulary(language.BuiltIn && data != null ? Path.Combine(data, language.Code + ".txt") : PathOf(language.Code));
+                // Languages with little text in the 2018 collection have much more in the one of 2024.
+                string year = "uk ca lt lv".IndexOf(language.Code) >= 0 ? "v2024" : "v2018";
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                request = (HttpWebRequest)WebRequest.Create(String.Format(Subtitles, year, language.Code));
+                request.UserAgent = "EndlessWrite";
+                request.Timeout = request.ReadWriteTimeout = 30000;
+                using (WebResponse response = request.GetResponse())
+                using (Counted counted = new Counted(response.GetResponseStream()))
+                using (System.IO.Compression.GZipStream unpacked = new System.IO.Compression.GZipStream(counted, System.IO.Compression.CompressionMode.Decompress))
+                using (StreamReader reader = new StreamReader(unpacked, Encoding.UTF8))
+                {
+                    long most = PairsSize(language.Code) * 1000000L;
+                    if (response.ContentLength > 0) most = Math.Min(most, response.ContentLength);
+                    int shown = -1;
+                    bool stopped = false;
+                    int words = Pairs.Build(delegate
+                    {
+                        if (stopped = stopped || stop()) return null;
+                        int percent = (int)(counted.Done * 100 / most);
+                        if (percent != shown) { shown = percent; progress(Math.Min(99, percent)); }
+                        if (counted.Done >= most && most < response.ContentLength) return null;
+                        string line = reader.ReadLine();
+                        return line != null && line.Length > 2000 ? "" : line;
+                    }, vocabulary, clean);
+                    request.Abort(); // Otherwise closing it would first read the rest.
+                    if (stopped) return 0;
+                    if (words < 500) throw new InvalidDataException("There was too little text to learn from. Try again later.");
+                    if (File.Exists(PairsOf(language.Code))) File.Delete(PairsOf(language.Code));
+                    File.Move(clean, PairsOf(language.Code));
+                    return words;
+                }
+            }
+            catch (WebException) { throw new InvalidDataException("Download failed. Check your internet connection and try again."); }
+            finally
+            {
+                if (request != null) request.Abort();
+                if (File.Exists(clean)) File.Delete(clean);
+            }
+        }
+
+        /// <summary>Counts what is read. Problems with the connection come out as WebException.</summary>
+        private sealed class Counted : Stream
+        {
+            private readonly Stream inner;
+            internal long Done;
+            internal Counted(Stream inner) { this.inner = inner; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int read;
+                try { read = inner.Read(buffer, offset, count); }
+                catch (IOException error) { throw new WebException(error.Message, error); }
+                Done += read;
+                return read;
+            }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
         }
 
         /// <summary>Downloads, checks and installs a word list. Takes a few seconds; throws with a readable message.</summary>

@@ -152,13 +152,14 @@ namespace Endless
             if (offer != null) { }
             else if (mark != null && mark.EndsSentence) offer = Make(mark);
             else if (snapshot.Word == null || snapshot.SpellingDone) offer = Make(mark);
-            else if (snapshot.Finished) offer = Make(snapshot.Word, snapshot.Trailing, layout) ?? Make(mark);
+            else if (snapshot.Finished) offer = Make(snapshot.Word, snapshot.Trailing, layout, snapshot.Line) ?? Make(mark);
             else
             {
                 // A mistake just left behind matters more than the first letter of the next word.
-                if (snapshot.EarlierWord != null) offer = Make(snapshot.EarlierWord, snapshot.EarlierTrailing, layout);
-                if (offer == null) offer = Make(mark) ?? Make(snapshot.Word, "", layout);
+                if (snapshot.EarlierWord != null) offer = Make(snapshot.EarlierWord, snapshot.EarlierTrailing, layout, snapshot.Line);
+                if (offer == null) offer = Make(mark) ?? Make(snapshot.Word, "", layout, snapshot.Line);
             }
+            if (offer == null && settings.NextWord && !snapshot.InsideWord && snapshot.Finished) offer = MakeNext(snapshot, layout);
             Log.Trace("engine done");
             if (offer == null) return null;
             step = "verify";
@@ -221,11 +222,25 @@ namespace Endless
             return offer;
         }
 
-        private Offer Make(string word, string trailing, string layout)
+        private Offer MakeNext(Snapshot snapshot, string layout)
+        {
+            if (snapshot.Trailing != " ") return null;
+            string previous = Pairs.Previous(snapshot.Line);
+            List<string> words = previous == null ? new List<string>() : engine.Next(previous, layout);
+            if (words.Count == 0) return null;
+            Offer offer = new Offer();
+            offer.Next = true;
+            offer.Word = offer.Old = "";
+            offer.Words = words.ToArray();
+            offer.Replacements = words.ConvertAll<string>(delegate(string word) { return settings.AddSpace ? word + " " : word; }).ToArray();
+            return offer;
+        }
+
+        private Offer Make(string word, string trailing, string layout, string line)
         {
             if (keyboard.LeftAlone(word)) return null;
             personal.Reload();
-            Advice advice = engine.Advise(word, trailing.Length > 0, layout);
+            Advice advice = engine.Advise(word, trailing.Length > 0, layout, Pairs.Previous(line.Substring(0, Math.Max(0, line.Length - word.Length - trailing.Length))));
             if (advice.Words.Count == 0) return null;
             Offer offer = new Offer();
             offer.Word = word;
