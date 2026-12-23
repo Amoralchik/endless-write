@@ -262,7 +262,7 @@ namespace Endless
                 }
             }
 
-            string known;
+            string known = null;
             if (advice.Misspelled && language.Fixes.TryGetValue(word.ToLowerInvariant(), out known))
             {
                 firstChoice = known;
@@ -287,10 +287,11 @@ namespace Endless
                 if (advice.Words.Count == MaxWords) break;
             }
 
-            // Two independent judges must agree, and nothing else may come close.
+            // Two independent judges must agree, and nothing else may come close. A word with two mistakes often looks
+            // like a rare word with one, or like a common one with an unlikely mistake, so both need to be ruled out.
             advice.Certain = advice.Misspelled && !suspicious && first != null &&
-                (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f &&
-                          (second == null || scores[first] - scores[second] >= 1.3)));
+                (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f && (known != null || Usual(language, first)) &&
+                          (second == null || scores[first] - scores[second] >= (costs[first] <= LikelySlip ? 1.6 : 3.2))));
             if (advice.Misspelled) PreferLearned(advice, word, finished);
             return advice;
         }
@@ -327,6 +328,15 @@ namespace Endless
                 break;
             }
             return found;
+        }
+
+        /// <summary>Cost of the usual slips: a letter doubled, left out, swapped or hit next to the right one.</summary>
+        private const float LikelySlip = 0.8f;
+
+        /// <summary>Common enough to be put in without asking.</summary>
+        private bool Usual(Language language, string word)
+        {
+            return language.Vocabulary == null || language.Vocabulary.FrequencyOf(word) >= 3.5 || personal.Contains(word);
         }
 
         /// <summary>What the user meant by this typo before goes first.</summary>
