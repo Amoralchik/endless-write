@@ -30,6 +30,8 @@ namespace Endless
         internal bool Installed, Off, Busy;
         internal string Message = "";
         public string Name { get { return Info.Name; } }
+        public string Code { get { return Info.Code.ToUpperInvariant(); } }
+        public bool InUse { get { return Installed && !Off; } }
         public string Action { get { return Busy ? "Downloading\u2026" : !Installed ? "Download" : !Info.BuiltIn ? "Remove" : Off ? "Turn on" : "Turn off"; } }
         public string ActionName { get { return Action + " " + Info.Name; } }
         public bool Ready { get { return !Busy; } }
@@ -78,7 +80,10 @@ namespace Endless
         private string removedWord;
         private int removedCount;
         private bool filling;
-        internal bool HotkeyTaken;
+        private Theme painted;
+        internal bool HotkeyTaken, ToggleKeyTaken;
+        internal Func<bool> IsRunning;
+        internal Action Toggle;
 
         internal SettingsWindow(Settings settings, PersonalWords personal, Packs packs, Action languagesChanged)
         {
@@ -111,9 +116,16 @@ namespace Endless
         internal void Build()
         {
             Window = Ui.Load("SettingsWindow.xaml");
-            Paint(Theme.Current());
             using (System.Drawing.Icon icon = App.MakeIcon(true))
                 Window.Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            using (System.Drawing.Bitmap logo = App.DrawIcon(60, true)) Part<Image>("Logo").Source = Ui.Picture(logo, 1);
+            Part<Button>("Minimise").Click += delegate { Window.WindowState = WindowState.Minimized; };
+            Part<Button>("Maximise").Click += delegate { Window.WindowState = Window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; };
+            Part<Button>("CloseWindow").Click += delegate { Window.Close(); };
+            Window.StateChanged += delegate { Part<Button>("Maximise").Content = Window.WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
+            Part<CheckBox>("Running").Click += delegate { Toggle(); };
+            FillRunning();
+            Paint(Theme.Current());
 
             string[] pages = new string[] { "Typing", "Languages", "Words", "Ai" };
             foreach (string page in pages)
@@ -130,11 +142,11 @@ namespace Endless
             {
                 string choice = (string)key.Tag;
                 key.IsChecked = choice == settings.Accept;
-                key.Checked += delegate { settings.Accept = choice; settings.Save(); ExplainKey(); };
+                key.Checked += delegate { settings.Accept = choice; settings.Save(); ExplainKey(); DrawPreview(); };
             }
             ExplainKey();
             Switch("AutoCorrect", settings.AutoCorrect, delegate(bool on) { settings.AutoCorrect = on; settings.Save(); });
-            Switch("Arrows", settings.ArrowsChoose, delegate(bool on) { settings.ArrowsChoose = on; settings.Save(); });
+            Switch("Arrows", settings.ArrowsChoose, delegate(bool on) { settings.ArrowsChoose = on; settings.Save(); DrawPreview(); });
             Switch("AddSpace", settings.AddSpace, delegate(bool on) { settings.AddSpace = on; settings.Save(); });
             Switch("Punctuate", settings.Punctuate, delegate(bool on) { settings.Punctuate = on; settings.Save(); });
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
@@ -180,7 +192,37 @@ namespace Endless
             };
         }
 
-        internal void Paint(Theme theme) { Ui.Paint(Window, theme); }
+        internal void Paint(Theme theme)
+        {
+            Ui.Paint(Window, theme);
+            painted = theme;
+            DrawPreview();
+        }
+
+        /// <summary>Safe from any thread. Call it after suggestions were turned on or off elsewhere.</summary>
+        internal void ShowRunning()
+        {
+            lock (gate) if (dispatcher == null) return;
+            dispatcher.BeginInvoke((Action)delegate { if (Window != null) FillRunning(); });
+        }
+
+        private void FillRunning()
+        {
+            bool on = IsRunning != null && IsRunning();
+            Part<FrameworkElement>("RunningPanel").Visibility = IsRunning != null ? Visibility.Visible : Visibility.Collapsed;
+            Part<CheckBox>("Running").IsChecked = on;
+            Part<TextBlock>("RunningText").Text = on ? "Suggestions on" : "Suggestions off";
+            Part<TextBlock>("RunningKey").Text = ToggleKeyTaken ? "" : "Ctrl+Alt+O";
+            Part<TextBlock>("RunningKey").Visibility = ToggleKeyTaken ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void DrawPreview()
+        {
+            Offer offer = new Offer { Word = "tommor", Words = new string[] { "tomorrow", "tomorrow's", "Tommy" }, Misspelled = true };
+            float scale = Native.ScaleAt(new System.Drawing.Point(0, 0));
+            using (System.Drawing.Bitmap strip = Popup.Draw(offer, 0, -1, false, AcceptKey.Label(settings.Accept, true), settings.ArrowsEnter, scale, painted, new List<System.Drawing.Rectangle>()))
+                Part<Image>("Preview").Source = Ui.Picture(strip, scale);
+        }
 
         private void Switch(string name, bool on, Action<bool> change)
         {
