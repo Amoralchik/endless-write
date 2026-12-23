@@ -1,5 +1,7 @@
 # Endless Write
 
+![Endless Write, with a strip of word suggestions below the name](docs/banner.png)
+
 Phone-style word suggestions and typo fixes for Windows, in any text box, including apps where the
 Windows suggestions do not work, such as Discord. It runs offline. If you like, AI can also rewrite what you wrote.
 
@@ -9,10 +11,12 @@ Download the zip from [Releases](https://github.com/Amoralchik/endless-write/rel
 folder that will stay there. It needs 64-bit Windows 10 or 11 and nothing else. Windows may warn that the publisher is
 unknown, because the app is not signed. To build it yourself instead, download the source and double-click `Build.bat`.
 
-Double-click **`EndlessWrite.exe`**. A blue icon appears near the clock. Click it for the settings, or right-click it
+Double-click **`EndlessWrite.exe`**. A blue-violet icon <img src="docs/logo.svg" width="16" height="16" alt=""> appears near the clock. Click it for the settings, or right-click it
 to pause, or to turn suggestions on or off for the app you last typed in. Starting it a second time also opens the settings.
 
 ## Use
+
+<img src="docs/typing.png" width="660" alt="The Typing page of the settings, with a preview of the suggestions for a misspelled word">
 
 Just type. A small strip of suggestions appears above the caret, or below it while Windows' own suggestions are
 also switched on. To see only one strip, right-click the icon and choose **Windows suggestions are on too**.
@@ -49,6 +53,8 @@ Then press **Ctrl+Alt+I** in a text box. It takes the selected text, or everythi
 **Enter** to rewrite, look at the result, and press **Enter** again to replace your text. **Esc** leaves it as it was.
 Formatting such as bold is lost in rewritten text.
 
+<img src="docs/rewrite.png" width="680" alt="The rewriting window with a choice of styles and tones, and the rewritten text">
+
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
@@ -59,6 +65,8 @@ With automatic fixes, **Backspace** right after a fix brings your text back, and
 **Languages**: English, Russian and Ukrainian are included. 28 more can be downloaded. The language is recognised from
 the letters and the keyboard layout, and languages in the Latin alphabet can be mixed freely. Typo fixes are best when the
 language is also added in Windows, because its spell checker is used too.
+
+<img src="docs/languages.png" width="660" alt="The Languages page, with English, Russian and Ukrainian switched on and more to download">
 
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
 
@@ -103,6 +111,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Rewriter.xaml`, `Rewriter.cs` | The rewriting window |
 | `src/Styles.xaml`, `Ui.cs` | What both windows share |
 | `src/SettingsWindow.xaml`, `SettingsWindow.cs` | The settings window |
+| `docs` | The logo and the pictures on this page |
 | `src/Popup.cs`, `TrayMenu.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the app itself, the options |
 
 ## Credits
