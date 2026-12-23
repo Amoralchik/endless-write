@@ -71,6 +71,7 @@ namespace Endless
         private readonly Rewriter rewriter;
         private readonly Settings settings;
         private readonly PersonalWords personal;
+        private readonly Shortcuts shortcuts;
         private readonly Keyboard keyboard;
         private readonly Advisor advisor;
         private readonly Popup popup = new Popup();
@@ -84,6 +85,7 @@ namespace Endless
         {
             settings = new Settings(Path.Combine(folder, "settings.txt"));
             personal = new PersonalWords(Path.Combine(folder, "my-words.txt"));
+            shortcuts = new Shortcuts(Path.Combine(folder, "my-shortcuts.txt"));
             string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
             packs = new Packs(Path.Combine(folder, "languages"), data);
 
@@ -96,7 +98,7 @@ namespace Endless
             keyboard.Corrected += delegate(string typed, string meant, bool finished) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Learn(typed, meant, finished); }); };
             keyboard.Undone += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Forget(word); }); };
             keyboard.Added += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Add(word); }); };
-            advisor = new Advisor(data, packs, keyboard, settings, personal);
+            advisor = new Advisor(data, packs, keyboard, settings, personal, shortcuts);
             advisor.Published += delegate(Offer offer) { OnUi(delegate { Present(offer); }); };
             popup.Clicked += delegate(Offer offer, int index) { keyboard.Click(offer, index); };
             advisor.Failed += delegate(string message)
@@ -120,7 +122,7 @@ namespace Endless
             on.ShortcutKeyDisplayString = "Ctrl+Alt+O";
             here = Item(menu, "", delegate { settings.SetBlocked(menuApp, !settings.IsBlocked(menuApp)); });
             menu.Items.Add(new ToolStripSeparator());
-            window = new SettingsWindow(settings, personal, packs, advisor.ReloadLanguages);
+            window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages);
             Item(menu, "Settings\u2026", window.Open).Font = new Font(menu.Font, FontStyle.Bold);
             builtIn = Item(menu, "Windows suggestions are on too: open their setting\u2026", delegate { Process.Start("ms-settings:typing"); });
             Item(menu, "Exit", ExitThread);

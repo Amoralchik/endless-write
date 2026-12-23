@@ -63,6 +63,20 @@ namespace Endless
         public string DeleteName { get { return "Delete " + Word; } }
     }
 
+    public sealed class ShortcutRow : Row
+    {
+        internal bool Edit;
+        public string Name { get; internal set; }
+        public string Text { get; internal set; }
+        public string DraftName { get; set; }
+        public string DraftText { get; set; }
+        public bool Viewing { get { return !Edit; } }
+        public bool Editing { get { return Edit; } }
+        public string EditName { get { return "Edit " + Name; } }
+        public string EditText { get { return "Text for " + Name; } }
+        public string DeleteName { get { return "Delete " + Name; } }
+    }
+
     public sealed class ModelRow
     {
         internal AiModel Model;
@@ -80,6 +94,7 @@ namespace Endless
     {
         private readonly Settings settings;
         private readonly PersonalWords personal;
+        private readonly Shortcuts shortcuts;
         private readonly Packs packs;
         private readonly Action languagesChanged;
         private readonly object gate = new object();
@@ -88,6 +103,8 @@ namespace Endless
         internal Window Window;
         internal readonly ObservableCollection<LanguageRow> LanguageRows = new ObservableCollection<LanguageRow>();
         internal readonly ObservableCollection<WordRow> WordRows = new ObservableCollection<WordRow>();
+        internal readonly ObservableCollection<ShortcutRow> ShortcutRows = new ObservableCollection<ShortcutRow>();
+        private KeyValuePair<string, string> removedShortcut;
         private string removedWord;
         private int removedCount;
         private List<KeyValuePair<string, int>> removedTypo; // Null when a word was removed.
@@ -97,10 +114,11 @@ namespace Endless
         internal Func<bool> IsRunning;
         internal Action Toggle;
 
-        internal SettingsWindow(Settings settings, PersonalWords personal, Packs packs, Action languagesChanged)
+        internal SettingsWindow(Settings settings, PersonalWords personal, Shortcuts shortcuts, Packs packs, Action languagesChanged)
         {
             this.settings = settings;
             this.personal = personal;
+            this.shortcuts = shortcuts;
             this.packs = packs;
             this.languagesChanged = languagesChanged;
         }
@@ -139,7 +157,7 @@ namespace Endless
             FillRunning();
             Paint(Theme.Current());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words", "Ai" };
+            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -147,6 +165,7 @@ namespace Endless
                 {
                     foreach (string other in pages) Part<FrameworkElement>("Page" + other).Visibility = other == mine ? Visibility.Visible : Visibility.Collapsed;
                     if (mine == "Words") { personal.Reload(); FillWords(); }
+                    if (mine == "Shortcuts") { shortcuts.Reload(); TellShortcut("", false); FillShortcuts(); }
                 };
             }
 
@@ -169,6 +188,7 @@ namespace Endless
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
             BuildAi();
+            BuildShortcuts();
             FillLanguages();
             Part<ItemsControl>("Languages").ItemsSource = LanguageRows;
             Part<ItemsControl>("Languages").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
@@ -576,6 +596,121 @@ namespace Endless
                 });
             }
             row.Refresh();
+        }
+
+        // ---- Shortcuts ----------------------------------------------------------------------------
+
+        private void BuildShortcuts()
+        {
+            FillShortcuts();
+            ItemsControl list = Part<ItemsControl>("Shortcuts");
+            list.ItemsSource = ShortcutRows;
+            list.AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
+            {
+                FrameworkElement button = (FrameworkElement)e.OriginalSource;
+                ShortcutRow row = button.DataContext as ShortcutRow;
+                if (row != null) Act(row, button.Tag as string);
+            }));
+            list.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                ShortcutRow row = e.OriginalSource is TextBox ? ((TextBox)e.OriginalSource).DataContext as ShortcutRow : null;
+                if (row == null || (e.Key != Key.Enter && e.Key != Key.Escape)) return;
+                Act(row, e.Key == Key.Enter ? "save" : "cancel");
+                e.Handled = true;
+            };
+            // A text box of one line would drop everything after the first line.
+            DataObject.AddPastingHandler(Part<FrameworkElement>("PageShortcuts"), delegate(object sender, DataObjectPastingEventArgs e)
+            {
+                string text = e.DataObject.GetData(DataFormats.UnicodeText) as string;
+                if (text != null && text.IndexOfAny(new char[] { '\r', '\n' }) >= 0) e.DataObject = new DataObject(DataFormats.UnicodeText, Shortcuts.OneLine(text));
+            });
+            foreach (string name in new string[] { "ShortcutName", "ShortcutText" })
+            {
+                TextBox box = Part<TextBox>(name);
+                TextBlock hint = Part<TextBlock>(name + "Hint");
+                box.TextChanged += delegate { hint.Visibility = box.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible; };
+                box.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) AddShortcut(); };
+            }
+            Part<Button>("AddShortcut").Click += delegate { AddShortcut(); };
+            Part<Button>("UndoShortcut").Click += delegate
+            {
+                shortcuts.Save(removedShortcut.Key, removedShortcut.Value);
+                TellShortcut("\u201C" + removedShortcut.Key + "\u201D is back.", false);
+                FillShortcuts();
+            };
+        }
+
+        private void FillShortcuts()
+        {
+            Dictionary<string, string> all = shortcuts.All;
+            List<string> names = new List<string>(all.Keys);
+            names.Sort(StringComparer.CurrentCultureIgnoreCase);
+            ShortcutRows.Clear();
+            foreach (string name in names)
+            {
+                ShortcutRow row = new ShortcutRow();
+                row.Name = row.DraftName = name;
+                row.Text = row.DraftText = all[name];
+                ShortcutRows.Add(row);
+            }
+            TextBlock note = Part<TextBlock>("ShortcutNote");
+            if (note.Text.Length == 0) note.Text = names.Count == 0 ? "No shortcuts yet. Try \u201Comw\u201D for \u201Con my way\u201D." : names.Count == 1 ? "1 shortcut" : names.Count + " shortcuts";
+        }
+
+        private void TellShortcut(string text, bool undo)
+        {
+            if (shortcuts.LastError != null) { text = "Your shortcuts could not be opened or saved: " + shortcuts.LastError; shortcuts.LastError = null; undo = false; }
+            Part<TextBlock>("ShortcutNote").Text = text;
+            Part<Button>("UndoShortcut").Visibility = undo ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <param name="current">Name it has now; null for a new one.</param>
+        private string Problem(string name, string text, string current)
+        {
+            if (name.Length < 2) return "Use at least two letters for the short word.";
+            if (!PersonalWords.IsWord(name)) return "The short word can only have letters, up to 40, and no spaces or digits.";
+            if (text.Length == 0) return "Type the text it stands for.";
+            if (text.Length > Shortcuts.MaxText) return "The text can have up to " + Shortcuts.MaxText + " characters. This one has " + text.Length + ".";
+            return name != current && shortcuts.All.ContainsKey(name) ? "\u201C" + name + "\u201D is already a shortcut. Edit it in the list." : null;
+        }
+
+        private void AddShortcut()
+        {
+            TextBox name = Part<TextBox>("ShortcutName"), text = Part<TextBox>("ShortcutText");
+            string key = Shortcuts.Key(name.Text), value = Shortcuts.OneLine(text.Text), problem = Problem(key, value, null);
+            if (problem != null) { TellShortcut(problem, false); return; }
+            shortcuts.Save(key, value);
+            bool saved = shortcuts.LastError == null;
+            TellShortcut("Added \u201C" + key + "\u201D.", false);
+            if (saved) { name.Clear(); text.Clear(); }
+            FillShortcuts();
+            name.Focus();
+        }
+
+        internal void Act(ShortcutRow row, string action)
+        {
+            if (action == "delete")
+            {
+                removedShortcut = new KeyValuePair<string, string>(row.Name, row.Text);
+                shortcuts.Remove(row.Name);
+                TellShortcut("Deleted \u201C" + row.Name + "\u201D.", true);
+                FillShortcuts();
+            }
+            else if (action == "save")
+            {
+                string name = Shortcuts.Key(row.DraftName ?? ""), text = Shortcuts.OneLine(row.DraftText ?? ""), problem = Problem(name, text, row.Name);
+                if (problem != null) { TellShortcut(problem, false); return; }
+                shortcuts.Save(name, text, row.Name);
+                TellShortcut("Saved \u201C" + name + "\u201D.", false);
+                FillShortcuts();
+            }
+            else
+            {
+                row.Edit = action == "edit";
+                row.DraftName = row.Name;
+                row.DraftText = row.Text;
+                row.Refresh();
+            }
         }
 
         // ---- Words --------------------------------------------------------------------------------

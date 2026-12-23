@@ -21,6 +21,7 @@ namespace Endless
         internal bool Misspelled;
         internal bool Punctuation;           // Fixes a comma or a mixed-up word: no spelling, so nothing to learn from it.
         internal bool Next;                  // Guesses the next word; nothing typed gets replaced.
+        internal bool Shortcut;              // The first choice is the user's own saved text; the others are words as usual.
         internal string Notice;              // A few words shown after the choices; may be null.
         internal IntPtr SwitchTo;            // Keyboard layout to change to when a word is taken; zero to leave it.
         internal Rectangle Caret;
@@ -447,7 +448,10 @@ namespace Endless
             spaceAdded = !automatic && offer.Old == offer.Word && fresh.EndsWith(" ");
             if (automatic) { undoOld = offer.Old; undoNew = fresh; undoWord = offer.Word; }
             Clear();
+            bool saved = offer.Shortcut && index == 0;
+            if (saved) typing.Settle();
             version = typing.Version;
+            if (saved) return; // Nothing in it to fix or to learn from.
             // A fixed word may still need a comma, and a word before a new full stop may still need fixing.
             if ((settings.Punctuate || settings.NextWord || settings.FixMixups) && fresh.EndsWith(" ")) Publish(!offer.Punctuation);
             if (automatic || offer.Punctuation || offer.Next) return;

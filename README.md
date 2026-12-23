@@ -43,6 +43,8 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 - Mixed-up words are noticed in clear cases: `your going` offers *you're going*, `better then me` offers *better than me*, and
   `хочу учится` offers *хочу учиться*. They are never changed without asking.
 - Two spaces end the sentence: `how are you` becomes *how are you?*, others get a full stop. **Backspace** brings the spaces back.
+- Shortcuts for texts you type often: in Settings, Shortcuts, let `addr` stand for your address or `omw` for *on my way*.
+  The text then comes first on the strip whenever you type the short word.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
 
 ## Rewrite with AI
@@ -82,6 +84,10 @@ only a list of a few MB saying which words follow each other, and uses it to pic
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
 The typos you corrected are listed below them, and can be deleted.
 
+**Shortcuts**: short words, letters only, and the text each stands for, up to 300 characters. If automatic fixes are on, space
+puts the text in by itself, and **Backspace** right after it brings the short word back. Texts with emoji always wait for you to take them. A text is one line, because Enter would send your
+message in a chat; pasted lines are joined with commas. The app never corrects a text it put in.
+
 Suggestions are off at first in terminals, code editors and password managers.
 
 Windows adds words you type often to your personal dictionary, typos included. Endless Write knows this and still
@@ -95,7 +101,8 @@ and forgets them when you press Enter, click, or change windows. It uses the int
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
 Windows account. The text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
-Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, downloaded languages, and a small log that never contains text.
+Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, your shortcuts with their texts, downloaded languages, and a small log that never contains text.
+None of this is encrypted except the API keys, so do not make a shortcut for a password.
 
 ## Limits
 
@@ -116,6 +123,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/TextField.cs` | Reads the caret position and text box type from Windows |
 | `src/Advisor.cs` | Turns each key press into an offer |
 | `src/Engine.cs`, `Vocabulary.cs`, `Typos.cs`, `Speller.cs` | Find and rank words |
+| `src/Shortcuts.cs` | Short words that stand for a longer text |
 | `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |

@@ -52,6 +52,7 @@ fails before you changed anything, add that language in Windows settings.
 | Commas and sentence ends | `tests/PunctuationTests.cs` |
 | Following the text before the caret | `tests/TypingTests.cs` |
 | Which keys take a word | `tests/KeyTests.cs` |
+| Shortcuts | `tests/ShortcutsTests.cs` |
 | Mixed-up words | `tests/MixupsTests.cs` |
 | Next words and the word before | `tests/PairsTests.cs` |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
@@ -88,8 +89,8 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 
 ### Promises to keep
 
-- **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked
-  and the typos they corrected with a suggestion.
+- **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked,
+  the typos they corrected with a suggestion, and the shortcuts they made.
 - **Offline by default.** The internet is used only when the user downloads a language or its next words, or uses AI rewriting. Text is sent
   only after they press Rewrite.
 - **Password boxes are ignored.**
