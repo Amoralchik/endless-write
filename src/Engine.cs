@@ -191,7 +191,7 @@ namespace Endless
                 !personal.Contains(word) && !language.Vocabulary.Contains(word) && !language.Vocabulary.Contains(word.ToLowerInvariant()) &&
                 language.Speller.OnlyLearned(word) && CommonNeighbour(language.Vocabulary, word);
             // Without a spell checker the word list has typos of its own ("vieleicht").
-            if (!advice.Misspelled && language.Speller == null && word.Length > 2 && !personal.Contains(word)) suspicious = FarMoreCommonTwin(language.Vocabulary, word);
+            if (!advice.Misspelled && language.Speller == null && word.Length > 2 && !personal.Contains(word) && !language.Fixed.Contains(word.ToLowerInvariant())) suspicious = FarMoreCommonTwin(language.Vocabulary, word);
             if (suspicious) advice.Misspelled = true;
             if (finished && !advice.Misspelled) return advice;
             if (word.Length < 2 && !lone) return advice;
