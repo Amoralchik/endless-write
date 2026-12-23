@@ -110,6 +110,8 @@ namespace Endless
         internal volatile string Accept = AcceptKey.Tab;
         private readonly HashSet<string> languagesOff = new HashSet<string>(StringComparer.Ordinal);
         internal readonly bool FirstRun;
+        /// <summary>Keys that turn suggestions on or off, and that start rewriting.</summary>
+        internal volatile HotKey ToggleKey = HotKey.Toggle, RewriteKey = HotKey.Rewrite;
 
         internal volatile string AiService = "anthropic";
         internal volatile string AiAddress = Endless.AiService.Local.Address;
@@ -137,6 +139,8 @@ namespace Endless
                 else if (name == "switch-layout") SwitchLayout = value == "on";
                 else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
                 else if (name == "accept" && Array.IndexOf(AcceptKey.All, value) >= 0) Accept = value;
+                else if (name == "toggle-key") ToggleKey = HotKey.Parse(value) ?? HotKey.Toggle;
+                else if (name == "rewrite-key") RewriteKey = HotKey.Parse(value) ?? HotKey.Rewrite;
                 else if (name == "ai-service") AiService = value;
                 else if (name == "ai-address") AiAddress = value;
                 else if (name == "ai-style") AiStyle = value;
@@ -147,6 +151,7 @@ namespace Endless
                 else if (name == "block") blocked.Add(value);
                 else if (name == "allow") blocked.Remove(value);
             }
+            if (ToggleKey.Same(RewriteKey)) { ToggleKey = HotKey.Toggle; RewriteKey = HotKey.Rewrite; }
         }
 
         internal bool IsBlocked(string app) { lock (gate) return blocked.Contains(app); }
@@ -211,6 +216,8 @@ namespace Endless
             text.AppendLine("next-word=" + (NextWord ? "on" : "off"));
             text.AppendLine("layout=" + (FixLayout ? "on" : "off"));
             text.AppendLine("switch-layout=" + (SwitchLayout ? "on" : "off"));
+            text.AppendLine("toggle-key=" + ToggleKey);
+            text.AppendLine("rewrite-key=" + RewriteKey);
             text.AppendLine("ai-service=" + AiService);
             text.AppendLine("ai-address=" + AiAddress);
             text.AppendLine("ai-style=" + AiStyle);

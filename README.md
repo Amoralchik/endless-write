@@ -28,8 +28,8 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Left / Right** without **Up** | The same, if switched on in Settings, Typing |
 | **Esc** | Hide the strip for this word |
 | Mouse click | Take that word |
-| **Ctrl+Alt+O** | Turn suggestions on or off, like the switch at the bottom left of the settings |
-| **Ctrl+Alt+I** | Rewrite text with AI, once it is set up |
+| **Ctrl+Alt+O** (can be changed) | Turn suggestions on or off, like the switch at the bottom left of the settings |
+| **Ctrl+Alt+I** (can be changed) | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
 - It can look at the word before: after *good*, `mo` offers *morning*. After a space it suggests the next word. For this, press **Add next words** for your languages in Settings, Languages.
@@ -67,7 +67,8 @@ Formatting such as bold is lost in rewritten text.
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
+automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
+for example when another program already uses it.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is never fixed by itself again.
@@ -127,6 +128,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Shortcuts.cs` | Short words that stand for a longer text |
 | `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
+| `src/HotKey.cs` | The two key combinations that work in every app |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |

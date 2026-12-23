@@ -18,6 +18,7 @@ namespace Endless
         internal Rectangle Near;             // Where on the screen the text is.
         internal string Text = "";
         internal bool Whole;                 // Nothing was selected, so we selected all of the box.
+        private int started = 'I';           // The letter that started this; it has to be up before we press keys.
         internal string Problem;             // Why there is no text, in words for the user.
 
         /// <summary>Only remembers the window, to go back to.</summary>
@@ -33,16 +34,17 @@ namespace Endless
         internal static Passage Take(Settings settings)
         {
             Passage passage = Nothing();
+            passage.started = (int)settings.RewriteKey.Vk;
             string app = TextField.ForegroundApp();
             if (app == "EndlessWrite" || app.Length == 0) return null;
             // Also protects terminals, where the copy keys would stop the running program.
             if (settings.IsBlocked(app)) { passage.Problem = "Endless Write is switched off in " + app + ". Right-click its icon near the clock to change that."; return passage; }
             TextField field = TextField.Inspect();
             if (field.Password) { passage.Problem = "This is a password box, so it was not read."; return passage; }
-            if (!field.Editable) { passage.Problem = "Click in a text box first, then press Ctrl+Alt+I again."; return passage; }
+            if (!field.Editable) { passage.Problem = "Click in a text box first, then press " + settings.RewriteKey + " again."; return passage; }
             if (!field.Selected.IsEmpty) passage.Near = field.Selected;
             else if (!field.Caret.IsEmpty) passage.Near = field.Caret;
-            if (!KeysReleased()) { passage.Problem = "Let go of the keys and press Ctrl+Alt+I once more."; return passage; }
+            if (!passage.KeysReleased()) { passage.Problem = "Let go of the keys and press " + settings.RewriteKey + " once more."; return passage; }
 
             IDataObject saved = Save();
             try
@@ -118,12 +120,12 @@ namespace Endless
         // ---- Keys -----------------------------------------------------------------------------------
 
         /// <summary>Keys still held from the shortcut would turn Ctrl+C into something else.</summary>
-        private static bool KeysReleased()
+        private bool KeysReleased()
         {
             for (int i = 0; i < 150; i++)
             {
                 bool down = false;
-                foreach (int key in new int[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x0D, 'I' }) down |= (Native.GetAsyncKeyState(key) & 0x8000) != 0;
+                foreach (int key in new int[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x0D, started }) down |= (Native.GetAsyncKeyState(key) & 0x8000) != 0;
                 if (!down) return true;
                 Wait(20);
             }

@@ -120,7 +120,6 @@ namespace Endless
             resting = MakeIcon(false);
             ContextMenuStrip menu = new TrayMenu();
             on = Item(menu, "Suggestions on", Toggle);
-            on.ShortcutKeyDisplayString = "Ctrl+Alt+O";
             here = Item(menu, "", delegate { settings.SetBlocked(menuApp, !settings.IsBlocked(menuApp)); });
             menu.Items.Add(new ToolStripSeparator());
             window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages);
@@ -138,9 +137,11 @@ namespace Endless
             rewriter = new Rewriter(settings, window.ShowAi);
             window.IsRunning = delegate { return !keyboard.Paused; };
             window.Toggle = delegate { OnUi(Toggle); };
-            hotkey.Pressed = delegate(int id) { if (id == 2) rewriter.Start(); else Toggle(); };
-            if (!Native.RegisterHotKey(hotkey.Handle, 1, 0x4003, 'O')) { on.ShortcutKeyDisplayString = ""; window.ToggleKeyTaken = true; }
-            if (!Native.RegisterHotKey(hotkey.Handle, 2, 0x4003, 'I')) window.HotkeyTaken = true;
+            hotkey.Pressed = delegate(int id) { if (window.Recorded(id)) return; if (id == 2) rewriter.Start(); else Toggle(); };
+            window.ToggleKeyTaken = !Register(1, settings.ToggleKey);
+            window.RewriteKeyTaken = !Register(2, settings.RewriteKey);
+            window.ChangeKey = delegate(int id, HotKey key) { return (bool)popup.Invoke((Func<bool>)delegate { return ChangeKey(id, key); }); };
+            ShowToggleKey();
             Log.Write("Started");
 
             if (settings.FirstRun)
@@ -149,6 +150,26 @@ namespace Endless
                 tray.ShowBalloonTip(8000, "Endless Write is running", "Type in any app. Press Tab to take the highlighted word, or Up to choose another. Click the icon for settings.", ToolTipIcon.None);
             }
         }
+
+        private bool Register(int id, HotKey key) { return Native.RegisterHotKey(hotkey.Handle, id, key.Modifiers | HotKey.NoRepeat, key.Vk); }
+
+        /// <summary>Keeps the old keys when another program has the new ones.</summary>
+        private bool ChangeKey(int id, HotKey key)
+        {
+            Native.UnregisterHotKey(hotkey.Handle, id);
+            bool worked = Register(id, key);
+            if (worked)
+            {
+                if (id == 1) settings.ToggleKey = key; else settings.RewriteKey = key;
+                settings.Save();
+            }
+            bool taken = !worked && !Register(id, id == 1 ? settings.ToggleKey : settings.RewriteKey);
+            if (id == 1) window.ToggleKeyTaken = taken; else window.RewriteKeyTaken = taken;
+            ShowToggleKey();
+            return worked;
+        }
+
+        private void ShowToggleKey() { on.ShortcutKeyDisplayString = window.ToggleKeyTaken ? "" : settings.ToggleKey.ToString(); }
 
         private void OnUi(Action action)
         {
