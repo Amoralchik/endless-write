@@ -43,7 +43,7 @@ namespace Endless
             return window;
         }
 
-        private static string Read(string name)
+        internal static string Read(string name)
         {
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             using (StreamReader reader = new StreamReader(stream)) return reader.ReadToEnd();

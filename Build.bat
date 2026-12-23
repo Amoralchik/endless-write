@@ -6,6 +6,7 @@ set "HERE=%~dp0"
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -target:winexe -platform:x64 -out:"%HERE%EndlessWrite.new.exe" ^
   -win32manifest:"%HERE%src\app.manifest" -resource:"%HERE%src\SettingsWindow.xaml",SettingsWindow.xaml ^
   -resource:"%HERE%src\Styles.xaml",Styles.xaml -resource:"%HERE%src\Rewriter.xaml",Rewriter.xaml ^
+  -resource:"%HERE%CHANGELOG.md",CHANGELOG.md -resource:"%HERE%LICENSE",LICENSE ^
   "@%HERE%src\references.rsp" -lib:"%FW%\WPF" "%HERE%src\*.cs"
 if errorlevel 1 (
   echo Build failed.

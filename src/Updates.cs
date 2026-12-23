@@ -10,7 +10,8 @@ namespace Endless
     /// <summary>Asks GitHub for the newest version, only when the user presses the button. Never downloads or installs anything.</summary>
     internal static class Updates
     {
-        internal const string Page = "https://github.com/Amoralchik/endless-write/releases/latest";
+        internal const string Project = "https://github.com/Amoralchik/endless-write";
+        internal const string Page = Project + "/releases/latest";
         /// <summary>Tests replace this.</summary>
         internal static string Source = "https://api.github.com/repos/Amoralchik/endless-write/releases/latest";
 

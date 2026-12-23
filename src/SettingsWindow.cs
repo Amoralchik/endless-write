@@ -163,7 +163,7 @@ namespace Endless
             FillRunning();
             Paint(Theme.Current());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai" };
+            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai", "About" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -194,7 +194,7 @@ namespace Endless
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
             BuildKeys();
-            BuildUpdates();
+            BuildAbout();
             BuildAi();
             BuildShortcuts();
             FillLanguages();
@@ -370,17 +370,69 @@ namespace Endless
             return true;
         }
 
-        // ---- Updates --------------------------------------------------------------------------------
+        // ---- About ----------------------------------------------------------------------------------
 
         private bool updateFound;
         /// <summary>Tests replace this.</summary>
         internal Action<string> OpenPage = delegate(string address) { System.Diagnostics.Process.Start(address); };
 
-        private void BuildUpdates()
+        private void BuildAbout()
         {
             updateFound = false;
+            Part<Image>("AboutLogo").Source = Part<Image>("Logo").Source;
+            foreach (Button link in Part<WrapPanel>("AboutLinks").Children)
+            {
+                string address = Updates.Project + (string)link.Tag;
+                link.Click += delegate { OpenPage(address); };
+            }
+            foreach (string name in new string[] { "ListLicence", "ListSource" })
+            {
+                string address = (string)Part<Button>(name).Tag;
+                Part<Button>(name).Click += delegate { OpenPage(address); };
+            }
+            // The lines of a paragraph belong together, however wide the window is.
+            TextBlock licence = Part<TextBlock>("Licence");
+            licence.Text = Ui.Read("LICENSE").Trim().Replace("\r", "").Replace("\n\n", "\r").Replace('\n', ' ').Replace("\r", "\n\n");
+            Part<Button>("ShowLicence").Click += delegate
+            {
+                bool show = licence.Visibility != Visibility.Visible;
+                licence.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                Part<Button>("ShowLicence").Content = show ? "Hide the MIT licence" : "Show the MIT licence";
+                if (show) licence.BringIntoView();
+            };
+            FillChanges();
             Part<TextBlock>("VersionText").Text = "Endless Write " + Updates.Current;
             Part<Button>("CheckUpdates").Click += delegate { if (updateFound) OpenPage(Updates.Page); else CheckUpdates(); };
+        }
+
+        /// <summary>Shows CHANGELOG.md: a "## " line starts a version, and a "- " line is one change.</summary>
+        private void FillChanges()
+        {
+            StackPanel list = Part<StackPanel>("Changes");
+            foreach (string line in Ui.Read("CHANGELOG.md").Replace("\r", "").Split('\n'))
+            {
+                if (line.StartsWith("## "))
+                {
+                    TextBlock version = new TextBlock();
+                    version.Text = "Version " + line.Substring(3).Trim();
+                    version.FontWeight = FontWeights.SemiBold;
+                    version.Margin = new Thickness(0, 12, 0, 2);
+                    list.Children.Add(version);
+                }
+                else if (line.StartsWith("- "))
+                {
+                    DockPanel row = new DockPanel();
+                    TextBlock dot = new TextBlock(), change = new TextBlock();
+                    dot.Text = "\u2022";
+                    change.Text = System.Text.RegularExpressions.Regex.Replace(line.Substring(2).Trim(), "`([^`]+)`", "\u201C$1\u201D");
+                    dot.Style = change.Style = (Style)Window.FindResource("Note");
+                    dot.Margin = new Thickness(4, 0, 10, 0);
+                    row.Margin = new Thickness(0, 3, 0, 3);
+                    row.Children.Add(dot);
+                    row.Children.Add(change);
+                    list.Children.Add(row);
+                }
+            }
         }
 
         private void CheckUpdates()

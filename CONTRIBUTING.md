@@ -88,7 +88,8 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 - New `.cs` files in `src` are compiled automatically. A new `.xaml` file must be added to `Build.bat`, and to
   `tests/Run.bat` if a test needs it.
 - Save files as UTF-8.
-- Update the README when something changes for the user.
+- Update the README when something changes for the user, and add a line to `CHANGELOG.md`, which the app shows on its About page.
+  A new version also needs its number in `src/App.cs` and `src/app.manifest`; the tests check that all three agree.
 
 ### Promises to keep
 

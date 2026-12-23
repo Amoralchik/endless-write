@@ -10,4 +10,4 @@ They are licensed under **CC BY-SA 4.0**, https://creativecommons.org/licenses/b
   They are shared under the same licence, CC BY-SA 4.0.
 - Languages downloaded in the app come from the same place under the same licence.
 
-`en.fix.txt` was written for this project. The app reads only the short names (`en.txt`); the `_50k` files are for rebuilding them.
+`en.fix.txt`, `ru.fix.txt` and `uk.fix.txt` were written for this project. The app reads only the short names (`en.txt`); the `_50k` files are for rebuilding them.
