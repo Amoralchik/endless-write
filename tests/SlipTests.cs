@@ -17,6 +17,7 @@ namespace Endless { static class SlipTests {
         Is("ghbdtn ", ru, "ghbdtn>привет*"); // Switched after noticing.
         foreach (string s in "hello |the |teh |becuse |vs |vs. |btw |npm |e.g. |i.e. |U.S. |and/or |well,then |don't |:D |<3 |/gif |#tag |@name |foo.bar |abc123 |https://ghb |I |a |t|th|gh| |".Split('|')) Is(s, en, "-");
         foreach (string s in "привет |превет |шею |я |что |ещ|б|х|ё|ёж |спс |".Split('|')) Is(s, ru, "-"); foreach (string s in "привіт |дякую |беру |ві|її |п'ять |".Split('|')) Is(s, uk, "-");
+        own.Typos.Learn("ghbdtn", "gibbon", true); Is("ghbdtn ", en, "-"); own.Typos.Forget("ghbdtn"); // Corrected to something else before.
         own.Add("ghbdtn"); Is("ghbdtn ", en, "-"); own.Remove("ghbdtn"); all.RemoveRange(1, 2); Is("ghbdtn ", en, "-");
         Console.WriteLine(failures == 0 ? "PASS slips" : failures + " FAILED"); return failures;
     } } }

@@ -86,7 +86,8 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 
 ### Promises to keep
 
-- **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked.
+- **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked
+  and the typos they corrected with a suggestion.
 - **Offline by default.** The internet is used only when the user downloads a language or uses AI rewriting. Text is sent
   only after they press Rewrite.
 - **Password boxes are ignored.**

@@ -14,6 +14,7 @@ namespace Endless
         internal string Old;                 // Text before the caret that gets replaced.
         internal string Word;                // The word it is about.
         internal string[] Words;             // What the user sees.
+        internal string[] Meant;             // The words as they are in the dictionary; null when there is no typo to learn from.
         internal string[] Replacements;      // What gets typed instead of Old.
         internal bool CanAdd;                // Offer to add Word to the personal words as a last choice.
         internal bool Certain;
@@ -75,6 +76,10 @@ namespace Endless
         internal event Action Cleared;
         internal event Action<int> SelectionMoved;
         internal event Action<string> Picked;
+        /// <summary>The user corrected a word: what was typed, what was meant, and whether the word was finished.</summary>
+        internal event Action<string, string, bool> Corrected;
+        /// <summary>The user took an automatic fix of this word back.</summary>
+        internal event Action<string> Undone;
         internal event Action<string> Added;
 
         internal int Version { get { return version; } }
@@ -325,6 +330,8 @@ namespace Endless
                     // Backspace right after an automatic fix brings back what was typed, and it stays that way.
                     string wanted = undoOld;
                     leaveAlone.Add(undoWord);
+                    Action<string> undone = Undone;
+                    if (undone != null) undone(undoWord);
                     Send(undoNew, wanted);
                     undoOld = null;
                     Publish();
@@ -445,6 +452,8 @@ namespace Endless
             if (automatic || offer.Punctuation) return;
             Action<string> picked = Picked;
             if (picked != null) picked(offer.Words[index]);
+            Action<string, string, bool> corrected = Corrected;
+            if (corrected != null && offer.Misspelled && offer.Meant != null) corrected(offer.Word, offer.Meant[index], offer.Old != offer.Word);
         }
 
         /// <summary>Changes only what differs, in one batch that real key presses cannot interrupt.</summary>
