@@ -161,6 +161,7 @@ namespace Endless
             Switch("Arrows", settings.ArrowsChoose, delegate(bool on) { settings.ArrowsChoose = on; settings.Save(); DrawPreview(); });
             Switch("AddSpace", settings.AddSpace, delegate(bool on) { settings.AddSpace = on; settings.Save(); });
             Switch("Punctuate", settings.Punctuate, delegate(bool on) { settings.Punctuate = on; settings.Save(); });
+            Switch("FixMixups", settings.FixMixups, delegate(bool on) { settings.FixMixups = on; settings.Save(); });
             Switch("NextWord", settings.NextWord, delegate(bool on) { settings.NextWord = on; settings.Save(); });
             Switch("FixLayout", settings.FixLayout, delegate(bool on) { settings.FixLayout = on; settings.Save(); Part<CheckBox>("SwitchLayout").IsEnabled = on; });
             Switch("SwitchLayout", settings.SwitchLayout, delegate(bool on) { settings.SwitchLayout = on; settings.Save(); });

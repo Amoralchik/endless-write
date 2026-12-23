@@ -99,6 +99,8 @@ namespace Endless
         internal volatile bool AddSpace = true;
         internal volatile bool Punctuate = true;
         internal volatile bool ArrowsChoose;
+        /// <summary>Notice real words in the wrong place, such as "your" for "you're".</summary>
+        internal volatile bool FixMixups = true;
         /// <summary>Suggest a word after a space, in languages with downloaded word pairs.</summary>
         internal volatile bool NextWord = true;
         /// <summary>Notice text typed on the wrong keyboard layout, and switch the layout when it is fixed.</summary>
@@ -129,6 +131,7 @@ namespace Endless
                 else if (name == "addspace") AddSpace = value == "on";
                 else if (name == "punctuation") Punctuate = value == "on";
                 else if (name == "arrows") ArrowsChoose = value == "on";
+                else if (name == "mixed-up-words") FixMixups = value == "on";
                 else if (name == "next-word") NextWord = value == "on";
                 else if (name == "layout") FixLayout = value == "on";
                 else if (name == "switch-layout") SwitchLayout = value == "on";
@@ -204,6 +207,7 @@ namespace Endless
             text.AppendLine("punctuation=" + (Punctuate ? "on" : "off"));
             text.AppendLine("accept=" + Accept);
             text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
+            text.AppendLine("mixed-up-words=" + (FixMixups ? "on" : "off"));
             text.AppendLine("next-word=" + (NextWord ? "on" : "off"));
             text.AppendLine("layout=" + (FixLayout ? "on" : "off"));
             text.AppendLine("switch-layout=" + (SwitchLayout ? "on" : "off"));

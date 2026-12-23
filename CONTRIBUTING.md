@@ -52,6 +52,7 @@ fails before you changed anything, add that language in Windows settings.
 | Commas and sentence ends | `tests/PunctuationTests.cs` |
 | Following the text before the caret | `tests/TypingTests.cs` |
 | Which keys take a word | `tests/KeyTests.cs` |
+| Mixed-up words | `tests/MixupsTests.cs` |
 | Next words and the word before | `tests/PairsTests.cs` |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |

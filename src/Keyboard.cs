@@ -19,7 +19,7 @@ namespace Endless
         internal bool CanAdd;                // Offer to add Word to the personal words as a last choice.
         internal bool Certain;
         internal bool Misspelled;
-        internal bool Punctuation;           // Only adds punctuation; the words stay as they are.
+        internal bool Punctuation;           // Fixes a comma or a mixed-up word: no spelling, so nothing to learn from it.
         internal bool Next;                  // Guesses the next word; nothing typed gets replaced.
         internal string Notice;              // A few words shown after the choices; may be null.
         internal IntPtr SwitchTo;            // Keyboard layout to change to when a word is taken; zero to leave it.
@@ -449,7 +449,7 @@ namespace Endless
             Clear();
             version = typing.Version;
             // A fixed word may still need a comma, and a word before a new full stop may still need fixing.
-            if ((settings.Punctuate || settings.NextWord) && fresh.EndsWith(" ")) Publish(!offer.Punctuation);
+            if ((settings.Punctuate || settings.NextWord || settings.FixMixups) && fresh.EndsWith(" ")) Publish(!offer.Punctuation);
             if (automatic || offer.Punctuation || offer.Next) return;
             Action<string> picked = Picked;
             if (picked != null) picked(offer.Words[index]);

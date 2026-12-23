@@ -127,6 +127,13 @@ namespace Endless
 
         internal bool Has(string code) { return languages.ContainsKey(code) && languages[code].Vocabulary != null; }
 
+        /// <summary>Whether a word is in the word list of a language that is on.</summary>
+        internal bool Exists(string word, string code)
+        {
+            Language language;
+            return languages.TryGetValue(code, out language) && language.Vocabulary != null && language.Vocabulary.Contains(word);
+        }
+
         /// <summary>
         /// How common a word is, from 0 (no word at all) to about 7, comparable between languages. Words that Windows
         /// learned from typing do not count, because text typed on the wrong layout ends up there too.

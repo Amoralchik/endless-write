@@ -13,11 +13,13 @@ if not exist "%OUT%" mkdir "%OUT%"
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\EngineTests.exe" "%S%\Speller.cs" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Engine.cs" "%S%\Packs.cs" "%S%\Pairs.cs" "%~dp0EngineTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\TypingTests.exe" "%S%\Typing.cs" "%~dp0TypingTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\PunctuationTests.exe" "%S%\Punctuation.cs" "%~dp0PunctuationTests.cs" || exit /b 1
+"%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\MixupsTests.exe" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Punctuation.cs" "%S%\Mixups.cs" "%~dp0MixupsTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\PairsTests.exe" "%S%\Speller.cs" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Engine.cs" "%S%\Packs.cs" "%S%\Pairs.cs" "%~dp0PairsTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -main:Endless.SlipTests -out:"%OUT%\SlipTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" "%S%\*.cs" "%~dp0SlipTests.cs" || exit /b 1
 "%OUT%\EngineTests.exe" "%~dp0..\data" "%~dp0typos.txt" || exit /b 1
 "%OUT%\PunctuationTests.exe" || exit /b 1
 "%OUT%\TypingTests.exe" || exit /b 1
+"%OUT%\MixupsTests.exe" "%~dp0..\data" || exit /b 1
 "%OUT%\PairsTests.exe" "%~dp0..\data" || exit /b 1
 "%OUT%\SlipTests.exe" "%~dp0..\data" || exit /b 1
 "%OUT%\LayoutTests.exe" || exit /b 1

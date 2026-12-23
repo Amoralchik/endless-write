@@ -40,6 +40,8 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 - Already pressed space? The fix is still offered, and **Tab** replaces the word behind you.
 - A space is added after a word you take. Typing `,` or `.` next removes it, and an extra space is ignored.
 - Missing commas are suggested too: `думаю что` offers *думаю, что*, and `tried but i` offers *tried, but i*.
+- Mixed-up words are noticed in clear cases: `your going` offers *you're going*, `better then me` offers *better than me*, and
+  `хочу учится` offers *хочу учиться*. They are never changed without asking.
 - Two spaces end the sentence: `how are you` becomes *how are you?*, others get a full stop. **Backspace** brings the spaces back.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
 
@@ -63,7 +65,7 @@ Formatting such as bold is lost in rewritten text.
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space (clear-cut commas included), punctuation, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
+automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is left alone until a restart.
 
@@ -113,6 +115,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/TextField.cs` | Reads the caret position and text box type from Windows |
 | `src/Advisor.cs` | Turns each key press into an offer |
 | `src/Engine.cs`, `Vocabulary.cs`, `Typos.cs`, `Speller.cs` | Find and rank words |
+| `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
