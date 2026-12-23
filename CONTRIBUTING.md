@@ -1,0 +1,118 @@
+# Contributing to Endless Write
+
+Bug reports, typo fixes, language improvements and code are all welcome.
+
+## Report a problem
+
+Open an [issue](https://github.com/Amoralchik/endless-write/issues) and say:
+
+- which app and which text box you typed in,
+- what you typed, what you expected, and what happened,
+- your Windows version, keyboard layout and language.
+
+For a larger change, open an issue first so we can agree on it before you write the code.
+
+**Never post an API key or private text.** The log in `%LOCALAPPDATA%\EndlessWrite` contains no text you typed, but look
+through anything from that folder before you attach it: your own words and settings are stored there too.
+
+## Build
+
+You need 64-bit Windows 10 or 11. There is nothing to install: the C# compiler is part of Windows.
+
+```powershell
+.\Build.bat
+```
+
+This makes `EndlessWrite.exe` in the main folder. If the app was running, exit it and start it again to use the new version.
+
+To try a build without touching your own settings and words, give it a separate profile. Exit the running app first.
+`--trace` logs timings, never text.
+
+```powershell
+.\EndlessWrite.exe --profile "$env:TEMP\endless-write-dev" --trace
+```
+
+## Test
+
+Run this before every pull request:
+
+```powershell
+.\tests\Run.bat
+```
+
+It does not type anything or use your keyboard, and stops at the first failing part. If you changed `src/Packs.cs`, run
+`.\tests\Run.bat download` as well, which downloads a real language.
+
+The engine also asks the Windows spell checker, so results can differ between computers. If a Russian or Ukrainian check
+fails before you changed anything, add that language in Windows settings.
+
+| You changed | Add a check to |
+|---|---|
+| Word suggestions and typo fixes | `tests/typos.txt`, `tests/EngineTests.cs` |
+| Commas and sentence ends | `tests/PunctuationTests.cs` |
+| Following the text before the caret | `tests/TypingTests.cs` |
+| Which keys take a word | `tests/KeyTests.cs` |
+| Reading keyboard layouts | `tests/LayoutTests.cs` |
+| The settings window | `tests/SettingsTests.cs` |
+| AI rewriting | `tests/AiTests.cs` (uses a pretend service, so no key is needed) |
+
+`tests/HeldOut.cs` measures accuracy on random typing mistakes. Compare its numbers before and after a change to how
+words are ranked, so that the engine is not just tuned to `typos.txt`. The number is the mistakes per word, then the language:
+
+```powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -optimize -out:HeldOut.exe src\Speller.cs src\Typos.cs src\Vocabulary.cs src\Engine.cs src\Packs.cs tests\HeldOut.cs
+```
+
+```powershell
+.\HeldOut.exe data 1 en
+```
+
+`tests/e2e` types into real windows. It is not part of `Run.bat`, and you must leave the keyboard and mouse alone while it
+runs. `Driver.cs` needs the app running. Its arguments are `box FOLDER` for plain Windows text boxes, or
+`chrome FOLDER editor.html` for Chrome, where `FOLDER` is an existing folder for its files. Windows learns the test typos,
+so run `Forget.cs` with `snapshot FILE` before it and `clean FILE` after it.
+
+## Code
+
+The table under *For developers* in the [README](README.md#for-developers) says what each source file does.
+
+- Use C# 5 only. The compiler in Windows does not know newer syntax such as `$"..."`, `?.`, `nameof` or `=>` members.
+- Do not add packages or other dependencies. The app must build with `Build.bat` alone.
+- New `.cs` files in `src` are compiled automatically. A new `.xaml` file must be added to `Build.bat`, and to
+  `tests/Run.bat` if a test needs it.
+- Save files as UTF-8.
+- Update the README when something changes for the user.
+
+### Promises to keep
+
+- **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked.
+- **Offline by default.** The internet is used only when the user downloads a language or uses AI rewriting. Text is sent
+  only after they press Rewrite.
+- **Password boxes are ignored.**
+- **Typing never waits.** Keep slow work out of the key handling in `src/Keyboard.cs`.
+- **A missing fix is better than a wrong one.** Apply a change without asking only when it is clear-cut, and let
+  **Backspace** undo it.
+
+## Word lists
+
+- **A typo is not fixed, or is taken for a real word:** add it to `data/en.fix.txt` as `typed meant`, one per line.
+  Other languages use the same format in a file such as `data/ru.fix.txt`.
+- **A test case for a typo:** add it to `tests/typos.txt` in the same format. The same word twice means it is correct.
+- **A word is missing or should not be there:** `data/en.txt`, `ru.txt` and `uk.txt` are made by `tests/BuildVocabulary.cs`
+  from the `_50k` files. Change the rules there rather than the result, or your change is lost at the next rebuild.
+- Leave the `_50k` files as they are.
+
+Before you commit a rebuilt list, check it for personal words. Windows adds words you type often to its dictionary, and
+the rebuild uses that dictionary.
+
+## Pull requests
+
+1. Fork the repository and make a branch from `main`.
+2. Keep each pull request to one change, with its tests.
+3. Start the commit message with a short line saying what the change does, such as `Suggest missing commas`.
+4. Say what you tested, and in which apps if it affects typing.
+
+## Licence
+
+By contributing you agree that your code is shared under the MIT licence (`LICENSE`), and changes to the word lists taken
+from FrequencyWords under CC BY-SA 4.0 (`data/ATTRIBUTION.md`).
