@@ -45,7 +45,10 @@ namespace Endless
         internal bool Edit;
         public string Word { get; internal set; }
         public string Draft { get; set; }
-        public string Used { get { return Count > 1 ? "used " + Count + " times" : ""; } }
+        internal LearnedTypo Typo;           // Set when this is not a word but a typo and its correction.
+        public string Shown { get { return Typo == null ? Word : Typo.Typed + " \u2192 " + Typo.Meant; } }
+        public string Used { get { return Typo != null ? (Count > 1 ? "typo, corrected " + Count + " times" : "typo, corrected once") : Count > 1 ? "used " + Count + " times" : ""; } }
+        public bool CanEdit { get { return Typo == null; } }
         public bool Viewing { get { return !Edit; } }
         public bool Editing { get { return Edit; } }
         public string EditName { get { return "Edit " + Word; } }
@@ -79,6 +82,7 @@ namespace Endless
         internal readonly ObservableCollection<WordRow> WordRows = new ObservableCollection<WordRow>();
         private string removedWord;
         private int removedCount;
+        private List<KeyValuePair<string, int>> removedTypo; // Null when a word was removed.
         private bool filling;
         private Theme painted;
         internal bool HotkeyTaken, ToggleKeyTaken;
@@ -189,7 +193,8 @@ namespace Endless
             Part<Button>("AddWord").Click += delegate { AddWord(); };
             Part<Button>("Undo").Click += delegate
             {
-                personal.Restore(removedWord, removedCount);
+                if (removedTypo != null) personal.Typos.Restore(removedWord, removedTypo);
+                else personal.Restore(removedWord, removedCount);
                 Tell("\u201C" + removedWord + "\u201D is back.", false);
                 FillWords();
             };
@@ -517,12 +522,25 @@ namespace Endless
                 row.Count = all[word];
                 WordRows.Add(row);
             }
+            List<LearnedTypo> typos = personal.Typos.All();
+            int learned = typos.Count;
+            typos.RemoveAll(delegate(LearnedTypo t) { return (t.Typed + " " + t.Meant).IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0; });
+            typos.Sort(delegate(LearnedTypo a, LearnedTypo b) { return StringComparer.CurrentCultureIgnoreCase.Compare(a.Typed, b.Typed); });
+            foreach (LearnedTypo typo in typos)
+            {
+                WordRow row = new WordRow();
+                row.Typo = typo;
+                row.Word = row.Draft = typo.Typed;
+                row.Count = typo.Count;
+                WordRows.Add(row);
+            }
             TextBlock note = Part<TextBlock>("WordNote");
             if (note.Text.Length == 0 || note.Tag == null)
             {
                 note.Tag = null;
-                note.Text = all.Count == 0 ? "No words yet. Add names, slang or anything else you use often."
-                    : words.Count == 0 ? "Not in your words yet. Press Enter to add it." : words.Count == 1 ? "1 word" : words.Count + " words";
+                note.Text = all.Count == 0 && learned == 0 ? "No words yet. Add names, slang or anything else you use often."
+                    : words.Count == 0 && filter.Length > 0 ? "Not in your words yet. Press Enter to add it."
+                    : (words.Count == 1 ? "1 word" : words.Count + " words") + (typos.Count == 0 ? "" : typos.Count == 1 ? ", 1 typo" : ", " + typos.Count + " typos");
             }
         }
 
@@ -530,6 +548,7 @@ namespace Endless
         {
             TextBlock note = Part<TextBlock>("WordNote");
             if (personal.LastError != null) { text = "Your words could not be saved: " + personal.LastError; personal.LastError = null; }
+            if (personal.Typos.LastError != null) { text = "Your typos could not be saved: " + personal.Typos.LastError; personal.Typos.LastError = null; }
             note.Text = text;
             note.Tag = text.Length > 0 ? "message" : null;
             Part<Button>("Undo").Visibility = undo ? Visibility.Visible : Visibility.Collapsed;
@@ -562,8 +581,14 @@ namespace Endless
             {
                 removedWord = row.Word;
                 removedCount = row.Count;
-                personal.Remove(row.Word);
-                Tell("Deleted \u201C" + row.Word + "\u201D.", true);
+                removedTypo = null;
+                if (row.Typo == null) personal.Remove(row.Word);
+                else
+                {
+                    removedTypo = personal.Typos.Forget(row.Word);
+                    if (removedTypo == null) { FillWords(); return; } // Gone already.
+                }
+                Tell("Deleted \u201C" + row.Shown + "\u201D.", true);
                 FillWords();
             }
             else if (action == "save")

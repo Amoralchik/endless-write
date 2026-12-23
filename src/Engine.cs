@@ -10,6 +10,8 @@ namespace Endless
         /// <summary>True when the word looks wrong as it stands.</summary>
         internal bool Misspelled;
         internal readonly List<string> Words = new List<string>();
+        /// <summary>The same words as they are in the dictionary, without the capitals of the typed word.</summary>
+        internal readonly List<string> Originals = new List<string>();
         /// <summary>The first word is so likely that it is safe to apply without asking.</summary>
         internal bool Certain;
     }
@@ -111,6 +113,8 @@ namespace Endless
             if (personal.Contains(word)) return true;
             if (language.Fixes.ContainsKey(word.ToLowerInvariant())) return false;
             if (language.Vocabulary != null && (language.Vocabulary.Contains(word) || language.Vocabulary.Contains(word.ToLowerInvariant()))) return true;
+            // Windows may have picked the typo up as a word by now.
+            if (personal.Typos.Find(word) != null) return false;
             // Windows accepts anything written in capitals, so check longer words as ordinary ones.
             if (word.Length > 3 && word == word.ToUpperInvariant())
                 word = word.Substring(0, 1) + word.Substring(1).ToLowerInvariant();
@@ -126,7 +130,7 @@ namespace Endless
         /// <param name="code">Null for every language with these letters.</param>
         internal double Commonness(string word, string code)
         {
-            if (personal.Contains(word)) return 7;
+            if (personal.Contains(word) || (code == null && personal.Typos.Find(word) != null)) return 7;
             double best = 0;
             foreach (Language language in languages.Values)
             {
@@ -245,6 +249,7 @@ namespace Endless
                 if (cased == word || language.Fixes.ContainsKey(candidate) || !shown.Add(cased)) continue;
                 if (first == null) first = candidate; else if (second == null) second = candidate;
                 advice.Words.Add(cased);
+                advice.Originals.Add(candidate);
                 if (advice.Words.Count == MaxWords) break;
             }
 
@@ -252,7 +257,27 @@ namespace Endless
             advice.Certain = advice.Misspelled && !suspicious && first != null &&
                 (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f &&
                           (second == null || scores[first] - scores[second] >= 1.3)));
+            if (advice.Misspelled) PreferLearned(advice, word, finished);
             return advice;
+        }
+
+        /// <summary>What the user meant by this typo before goes first.</summary>
+        private void PreferLearned(Advice advice, string word, bool finished)
+        {
+            LearnedTypo learned = personal.Typos.Find(word);
+            if (learned == null) return;
+            string cased = MatchCase(word, learned.Meant);
+            if (cased == word) return;
+            int at = advice.Words.IndexOf(cased);
+            if (at != 0)
+            {
+                if (at < 0 && advice.Words.Count == MaxWords) at = MaxWords - 1;
+                if (at > 0) { advice.Words.RemoveAt(at); advice.Originals.RemoveAt(at); }
+                advice.Words.Insert(0, cased);
+                advice.Originals.Insert(0, learned.Meant);
+                advice.Certain = false;
+            }
+            if (finished && word.Length >= 3 && learned.Sure) advice.Certain = true;
         }
 
         private static bool FarMoreCommonTwin(Vocabulary vocabulary, string word)
@@ -312,8 +337,11 @@ namespace Endless
         internal PersonalWords(string path)
         {
             this.path = path;
+            Typos = new LearnedTypos(path == null ? null : Path.Combine(Path.GetDirectoryName(path), "my-typos.txt"));
             Reload();
         }
+
+        internal readonly LearnedTypos Typos;
 
         /// <summary>A snapshot that is never modified afterwards.</summary>
         internal Dictionary<string, int> Words { get { lock (gate) return words; } }
@@ -359,7 +387,11 @@ namespace Endless
         }
 
         /// <summary>Adds the word, or counts one more use of it.</summary>
-        internal void Add(string word) { Set(word, null, 1); }
+        internal void Add(string word)
+        {
+            Set(word, null, 1);
+            Typos.Forget(word); // It is a word now.
+        }
 
         internal void Remove(string word) { Set(null, word, 0); }
 
@@ -403,6 +435,135 @@ namespace Endless
         }
 
         /// <summary>Set when the words could not be saved.</summary>
+        internal volatile string LastError;
+    }
+
+    /// <summary>What the user meant by a typo. Never modified once it is in use.</summary>
+    internal sealed class LearnedTypo
+    {
+        private const int Enough = 3;
+
+        internal string Typed;
+        internal string Meant;               // The word chosen most often; of equals, the latest.
+        internal int Count, Rival;           // How often it was chosen, and the next best word.
+        /// <summary>Chosen often enough to be applied without asking, if the user wants automatic fixes.</summary>
+        internal bool Sure { get { return Count >= Enough && Count >= 4 * Rival; } }
+    }
+
+    /// <summary>The user's own typos and what they were corrected to. A plain text file.</summary>
+    internal sealed class LearnedTypos
+    {
+        private readonly string path;
+        private readonly object gate = new object();
+        // Latest choice first. The lists are never modified once they are in here.
+        private Dictionary<string, List<KeyValuePair<string, int>>> typos = new Dictionary<string, List<KeyValuePair<string, int>>>(StringComparer.Ordinal);
+
+        internal LearnedTypos(string path)
+        {
+            this.path = path;
+            try
+            {
+                if (path == null || !File.Exists(path)) return;
+                foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    string[] parts = line.Split(new char[] { ' ' }, 3);
+                    int count;
+                    if (parts.Length < 3 || line[0] == '#' || !Int32.TryParse(parts[1], out count) || count < 1 || parts[2].Trim().Length == 0) continue;
+                    List<KeyValuePair<string, int>> choices;
+                    if (!typos.TryGetValue(parts[0], out choices)) typos[parts[0]] = choices = new List<KeyValuePair<string, int>>();
+                    choices.Add(new KeyValuePair<string, int>(parts[2].Trim(), count));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static string Key(string typed) { return typed.Replace('\u2019', '\'').ToLowerInvariant(); }
+
+        /// <returns>Null when this typo was never corrected.</returns>
+        internal LearnedTypo Find(string typed)
+        {
+            string key = Key(typed);
+            lock (gate)
+            {
+                List<KeyValuePair<string, int>> choices;
+                return typos.TryGetValue(key, out choices) ? Best(key, choices) : null;
+            }
+        }
+
+        private static LearnedTypo Best(string typed, List<KeyValuePair<string, int>> choices)
+        {
+            LearnedTypo best = new LearnedTypo();
+            best.Typed = typed;
+            foreach (KeyValuePair<string, int> choice in choices)
+                if (choice.Value > best.Count) { best.Rival = best.Count; best.Count = choice.Value; best.Meant = choice.Key; }
+                else if (choice.Value > best.Rival) best.Rival = choice.Value;
+            return best;
+        }
+
+        internal List<LearnedTypo> All()
+        {
+            List<LearnedTypo> all = new List<LearnedTypo>();
+            lock (gate) foreach (KeyValuePair<string, List<KeyValuePair<string, int>>> pair in typos) all.Add(Best(pair.Key, pair.Value));
+            return all;
+        }
+
+        /// <param name="finished">False when the word was still being typed.</param>
+        internal void Learn(string typed, string meant, bool finished)
+        {
+            string key = Key(typed);
+            if (!PersonalWords.IsWord(key) || key.Length < 2 || key == meant) return;
+            // A beginning that was only completed is no typo, and a short one could become many words.
+            if (!finished && (key.Length < 4 || meant.StartsWith(key, StringComparison.OrdinalIgnoreCase))) return;
+            lock (gate)
+            {
+                List<KeyValuePair<string, int>> old, fresh = new List<KeyValuePair<string, int>>();
+                int count = 1;
+                if (typos.TryGetValue(key, out old))
+                    foreach (KeyValuePair<string, int> choice in old) if (choice.Key == meant) count += choice.Value; else fresh.Add(choice);
+                fresh.Insert(0, new KeyValuePair<string, int>(meant, count));
+                typos[key] = fresh;
+                Save();
+            }
+        }
+
+        /// <returns>What Restore needs to bring it back, or null when there was nothing to forget.</returns>
+        internal List<KeyValuePair<string, int>> Forget(string typed)
+        {
+            string key = Key(typed);
+            lock (gate)
+            {
+                List<KeyValuePair<string, int>> old;
+                if (!typos.TryGetValue(key, out old)) return null;
+                typos.Remove(key);
+                Save();
+                return old;
+            }
+        }
+
+        internal void Restore(string typed, List<KeyValuePair<string, int>> choices)
+        {
+            lock (gate) { typos[Key(typed)] = choices; Save(); }
+        }
+
+        private void Save()
+        {
+            if (path == null) return;
+            try
+            {
+                StringBuilder text = new StringBuilder("# Your typos: what you typed, how often you corrected it, and the word you meant.\r\n");
+                foreach (KeyValuePair<string, List<KeyValuePair<string, int>>> pair in typos)
+                    foreach (KeyValuePair<string, int> choice in pair.Value)
+                        text.Append(pair.Key).Append(' ').Append(choice.Value).Append(' ').Append(choice.Key).Append("\r\n");
+                string temporary = path + ".new";
+                File.WriteAllText(temporary, text.ToString(), Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
+            }
+            catch (IOException error) { LastError = error.Message; }
+            catch (UnauthorizedAccessException error) { LastError = error.Message; }
+        }
+
+        /// <summary>Set when the typos could not be saved.</summary>
         internal volatile string LastError;
     }
 }

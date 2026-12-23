@@ -32,6 +32,8 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Ctrl+Alt+I** | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
+- It learns your typos: once you correct one from the strip, the same word comes first next time. After three times it also
+  counts as an obvious mistake, for automatic fixes if you switched them on.
 - Wrong keyboard layout? `ghbdtn` offers *привет*, and `руддщ` offers *hello*. The strip says so, and taking the word also
   switches the layout. A few words in a row are fixed together.
 - Already pressed space? The fix is still offered, and **Tab** replaces the word behind you.
@@ -71,6 +73,7 @@ language is also added in Windows, because its spell checker is used too.
 <img src="docs/languages.png" width="660" alt="The Languages page, with English, Russian and Ukrainian switched on and more to download">
 
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
+The typos you corrected are listed below them, and can be deleted.
 
 Suggestions are off at first in terminals, code editors and password managers.
 
@@ -85,7 +88,7 @@ and forgets them when you press Enter, click, or change windows. It uses the int
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
 Windows account. The text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
-Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, downloaded languages, and a small log that never contains text.
+Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, downloaded languages, and a small log that never contains text.
 
 ## Limits
 

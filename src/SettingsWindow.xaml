@@ -105,7 +105,7 @@
 
     <DockPanel x:Name="PageWords" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="My words"/>
-      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Never marked as mistakes, and suggested first. Words you take from the suggestions are added by themselves."/>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Never marked as mistakes, and suggested first. Words you take from the suggestions are added by themselves, and so are the typos you correct with them. Their fix then comes first."/>
       <DockPanel DockPanel.Dock="Top" Margin="0,0,8,4">
         <Button x:Name="AddWord" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add word" Margin="8,0,0,0"/>
         <Grid><TextBox x:Name="NewWord" AutomationProperties.Name="Find or add a word"/><TextBlock x:Name="NewWordHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Text="Find or add a word"/></Grid>
@@ -118,9 +118,9 @@
         <Border Style="{StaticResource Row}" Padding="12,4"><Grid>
           <DockPanel Visibility="{Binding Viewing, Converter={StaticResource Show}}">
             <Button DockPanel.Dock="Right" Tag="delete" Style="{StaticResource Quiet}" Content="Delete" AutomationProperties.Name="{Binding DeleteName}"/>
-            <Button DockPanel.Dock="Right" Tag="edit" Style="{StaticResource Quiet}" Content="Edit" AutomationProperties.Name="{Binding EditName}"/>
+            <Button DockPanel.Dock="Right" Tag="edit" Style="{StaticResource Quiet}" Content="Edit" Visibility="{Binding CanEdit, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding EditName}"/>
             <TextBlock DockPanel.Dock="Right" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,16,0" Text="{Binding Used}"/>
-            <TextBlock VerticalAlignment="Center" Text="{Binding Word}"/>
+            <TextBlock VerticalAlignment="Center" Text="{Binding Shown}"/>
           </DockPanel>
           <DockPanel Visibility="{Binding Editing, Converter={StaticResource Show}}">
             <Button DockPanel.Dock="Right" Tag="cancel" Content="Cancel" Margin="8,0,0,0"/>

@@ -231,6 +231,7 @@ namespace Endless
             offer.Word = word;
             offer.Old = word + trailing;
             offer.Words = advice.Words.ToArray();
+            offer.Meant = advice.Originals.ToArray();
             offer.Replacements = new string[offer.Words.Length];
             string ending = trailing.Length > 0 ? trailing : settings.AddSpace ? " " : "";
             for (int i = 0; i < offer.Words.Length; i++) offer.Replacements[i] = offer.Words[i] + ending;
