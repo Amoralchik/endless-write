@@ -43,6 +43,9 @@ Run this before every pull request:
 It does not type anything or use your keyboard, and stops at the first failing part. If you changed `src/Packs.cs`, run
 `.\tests\Run.bat download` as well, which downloads a real language.
 
+GitHub runs the same tests for every pull request. Its computers have the English spell checker of Windows, but not the
+Russian and Ukrainian ones, so a check that needs those has to look for them first.
+
 The engine also asks the Windows spell checker, so results can differ between computers. If a Russian or Ukrainian check
 fails before you changed anything, add that language in Windows settings.
 
