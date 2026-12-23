@@ -20,6 +20,10 @@ namespace Endless
         internal string Trailing;
         /// <summary>The finished word before the one being started ("becuse o|").</summary>
         internal string EarlierWord, EarlierTrailing;
+        /// <summary>This much of the start of Line is the user's own saved text, or before it. Nothing in there needs fixing.</summary>
+        internal int Settled;
+        /// <summary>Whether this text before the caret was all typed by hand.</summary>
+        internal bool Typed(string text) { return text.Length <= Line.Length - Settled; }
         internal bool Finished { get { return Trailing.Length > 0; } }
     }
 
@@ -39,7 +43,7 @@ namespace Endless
 
         private readonly StringBuilder line = new StringBuilder();
         private bool known, afterFocus, insideWord;
-        private int epoch;
+        private int epoch, settled;
 
         internal int Version { get; private set; }
         internal bool Idle { get { return line.Length == 0; } }
@@ -50,6 +54,7 @@ namespace Endless
             known = isKnown;
             afterFocus = fromFocus;
             insideWord = false;
+            settled = 0;
             epoch++;
             Version++;
         }
@@ -66,7 +71,9 @@ namespace Endless
                 c = ' ';
             }
             line.Append(c);
-            if (line.Length > MaxLine) line.Remove(0, line.Length - MaxLine);
+            if (line.Length <= MaxLine) return;
+            settled = Math.Max(0, settled - (line.Length - MaxLine));
+            line.Remove(0, line.Length - MaxLine);
         }
 
         internal void Backspace()
@@ -74,12 +81,17 @@ namespace Endless
             if (line.Length == 0) { Reset(false, false); return; }
             Version++;
             line.Length--;
+            settled = Math.Min(settled, line.Length);
         }
+
+        /// <summary>Everything up to here stays as it is.</summary>
+        internal void Settle() { settled = line.Length; }
 
         internal void Replace(string old, string fresh)
         {
             Version++;
             line.Length = Math.Max(0, line.Length - old.Length);
+            settled = Math.Min(settled, line.Length);
             line.Append(fresh);
         }
 
@@ -108,16 +120,17 @@ namespace Endless
             s.Line = line.ToString();
             s.Trailing = "";
             s.InsideWord = insideWord;
+            s.Settled = settled;
             if (insideWord || s.Line.Length == 0) return s;
 
             System.Text.RegularExpressions.Match match = Current.Match(s.Line);
-            if (match.Success && !MixedCase(match.Groups[1].Value))
+            if (match.Success && Usable(match.Groups[1]))
             {
                 s.Word = match.Groups[1].Value;
                 if (s.Word.Length == 1)
                 {
                     match = Earlier.Match(s.Line);
-                    if (match.Success && !MixedCase(match.Groups[1].Value))
+                    if (match.Success && Usable(match.Groups[1]))
                     {
                         s.EarlierWord = match.Groups[1].Value;
                         s.EarlierTrailing = match.Groups[2].Value;
@@ -126,13 +139,15 @@ namespace Endless
                 return s;
             }
             match = Finished.Match(s.Line);
-            if (match.Success && !MixedCase(match.Groups[1].Value))
+            if (match.Success && Usable(match.Groups[1]))
             {
                 s.Word = match.Groups[1].Value;
                 s.Trailing = match.Groups[2].Value;
             }
             return s;
         }
+
+        private bool Usable(Group word) { return word.Index >= settled && !MixedCase(word.Value); }
 
         /// <summary>camelCase and the like are names, not words.</summary>
         private static bool MixedCase(string word)

@@ -12,6 +12,7 @@ namespace Endless
     internal sealed class Advisor
     {
         private const int Refresh = 400;
+        private const int LongestShown = 44; // Letters of a saved text on the strip.
 
         private readonly string dataFolder;
         private readonly Packs packs;
@@ -19,6 +20,7 @@ namespace Endless
         private readonly Keyboard keyboard;
         private readonly Settings settings;
         private readonly PersonalWords personal;
+        private readonly Shortcuts shortcuts;
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private Snapshot latest;
         private volatile bool showing;
@@ -32,13 +34,14 @@ namespace Endless
         internal event Action<Offer> Published;
         internal event Action<string> Failed;
 
-        internal Advisor(string dataFolder, Packs packs, Keyboard keyboard, Settings settings, PersonalWords personal)
+        internal Advisor(string dataFolder, Packs packs, Keyboard keyboard, Settings settings, PersonalWords personal, Shortcuts shortcuts)
         {
             this.dataFolder = dataFolder;
             this.packs = packs;
             this.keyboard = keyboard;
             this.settings = settings;
             this.personal = personal;
+            this.shortcuts = shortcuts;
             keyboard.Changed += delegate(Snapshot s) { Interlocked.Exchange(ref latest, s); wake.Set(); };
         }
 
@@ -117,9 +120,13 @@ namespace Endless
             // Nothing worth asking the app about.
             Mark mark = snapshot.Known && settings.Punctuate ? Punctuation.Advise(snapshot.Line) : null;
             if (mark == null && snapshot.Known && settings.FixMixups) mark = Mixups.Advise(snapshot.Line, engine.Exists);
+            if (mark != null && !mark.EndsSentence && !snapshot.Typed(mark.Old)) mark = null;
+            bool shortcut = snapshot.Known && snapshot.Word != null && !snapshot.SpellingDone && shortcuts.Find(snapshot.Word) != null;
+            if (shortcut) mark = null;
             Slip slip = null;
-            if (snapshot.Known && settings.FixLayout && !snapshot.InsideWord && !snapshot.SpellingDone && (mark == null || !mark.EndsSentence))
+            if (snapshot.Known && settings.FixLayout && !shortcut && !snapshot.InsideWord && !snapshot.SpellingDone && (mark == null || !mark.EndsSentence))
                 slip = slips.Find(snapshot.Line, Layout.Installed(), Keyboard.CurrentLayout());
+            if (slip != null && !snapshot.Typed(slip.Old + slip.Trailing)) slip = null;
             if (snapshot.Known && snapshot.Word == null && mark == null && slip == null) return null;
             if (!snapshot.Known && snapshot.Line.Length == 0) return null;
 
@@ -241,7 +248,17 @@ namespace Endless
         {
             if (keyboard.LeftAlone(word)) return null;
             personal.Reload();
+            string saved = shortcuts.Find(word);
             Advice advice = engine.Advise(word, trailing.Length > 0, layout, Pairs.Previous(line.Substring(0, Math.Max(0, line.Length - word.Length - trailing.Length))));
+            if (saved != null)
+            {
+                // The words stay within reach, because the shortcut may be the beginning of one.
+                int same = advice.Words.IndexOf(saved);
+                if (same >= 0) { advice.Words.RemoveAt(same); advice.Originals.RemoveAt(same); }
+                advice.Words.Insert(0, saved);
+                advice.Originals.Insert(0, saved);
+                if (advice.Words.Count > Engine.MaxWords) { advice.Words.RemoveAt(Engine.MaxWords); advice.Originals.RemoveAt(Engine.MaxWords); }
+            }
             if (advice.Words.Count == 0) return null;
             Offer offer = new Offer();
             offer.Word = word;
@@ -254,6 +271,11 @@ namespace Endless
             offer.CanAdd = advice.Misspelled && trailing.Length > 0 && word.Length > 2;
             offer.Certain = advice.Certain;
             offer.Misspelled = advice.Misspelled;
+            if (saved == null) return offer;
+            offer.Shortcut = true;
+            offer.CanAdd = false;
+            offer.Certain = Shortcuts.CanUndo(saved); // The user said so.
+            if (saved.Length > LongestShown) offer.Words[0] = saved.Substring(0, LongestShown - 1).TrimEnd() + "\u2026";
             return offer;
         }
     }

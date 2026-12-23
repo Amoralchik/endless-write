@@ -39,6 +39,7 @@
           <RadioButton x:Name="NavTyping" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE765;" Content="Typing" IsChecked="True"/>
           <RadioButton x:Name="NavLanguages" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE774;" Content="Languages"/>
           <RadioButton x:Name="NavWords" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE82D;" Content="My words"/>
+          <RadioButton x:Name="NavShortcuts" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE7C3;" Content="Shortcuts"/>
           <RadioButton x:Name="NavAi" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE945;" Content="AI rewriting"/>
         </StackPanel>
       </DockPanel>
@@ -54,6 +55,8 @@
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF0E9384" Offset="0"/><GradientStop Color="#000E9384" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavWords}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFD0457E" Offset="0"/><GradientStop Color="#00D0457E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavShortcuts}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFC96A12" Offset="0"/><GradientStop Color="#00C96A12" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavAi}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF8F45E0" Offset="0"/><GradientStop Color="#008F45E0" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
         </Style.Triggers></Style></Border.Style>
@@ -130,6 +133,35 @@
             <Button DockPanel.Dock="Right" Tag="cancel" Content="Cancel" Margin="8,0,0,0"/>
             <Button DockPanel.Dock="Right" Tag="save" Content="Save" Style="{StaticResource Primary}" Margin="8,0,0,0"/>
             <TextBox Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding EditName}"/>
+          </DockPanel>
+        </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+    </DockPanel>
+
+    <DockPanel x:Name="PageShortcuts" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Shortcuts"/>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Type the short word anywhere, and your text comes first in the suggestions. If obvious mistakes are fixed when you press space, space puts the text in too, so pick something you never type as a word. The texts are not encrypted: keep passwords out."/>
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,8,4">
+        <Button x:Name="AddShortcut" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add shortcut" Margin="8,0,0,0"/>
+        <Grid DockPanel.Dock="Left" Width="130" Margin="0,0,8,0"><TextBox x:Name="ShortcutName" AutomationProperties.Name="Short word"/><TextBlock x:Name="ShortcutNameHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Text="Short word"/></Grid>
+        <Grid><TextBox x:Name="ShortcutText" AutomationProperties.Name="Text it stands for"/><TextBlock x:Name="ShortcutTextHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Text="Text it stands for"/></Grid>
+      </DockPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="0,6,8,8" MinHeight="34">
+        <Button x:Name="UndoShortcut" DockPanel.Dock="Right" Content="Undo" Visibility="Collapsed"/>
+        <TextBlock x:Name="ShortcutNote" Style="{StaticResource Note}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+      <ItemsControl x:Name="Shortcuts" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <Border Style="{StaticResource Row}" Padding="12,4"><Grid>
+          <DockPanel Visibility="{Binding Viewing, Converter={StaticResource Show}}">
+            <Button DockPanel.Dock="Right" Tag="delete" Style="{StaticResource Quiet}" Content="Delete" AutomationProperties.Name="{Binding DeleteName}"/>
+            <Button DockPanel.Dock="Right" Tag="edit" Style="{StaticResource Quiet}" Content="Edit" AutomationProperties.Name="{Binding EditName}"/>
+            <TextBlock DockPanel.Dock="Left" Width="130" Margin="0,0,8,0" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding Name}"/>
+            <TextBlock VerticalAlignment="Center" Margin="0,0,16,0" TextTrimming="CharacterEllipsis" Text="{Binding Text}" ToolTip="{Binding Text}"/>
+          </DockPanel>
+          <DockPanel Visibility="{Binding Editing, Converter={StaticResource Show}}">
+            <Button DockPanel.Dock="Right" Tag="cancel" Content="Cancel" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" Tag="save" Content="Save" Style="{StaticResource Primary}" Margin="8,0,0,0"/>
+            <TextBox DockPanel.Dock="Left" Width="122" Margin="0,0,8,0" Text="{Binding DraftName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding EditName}"/>
+            <TextBox Text="{Binding DraftText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding EditText}"/>
           </DockPanel>
         </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
