@@ -112,7 +112,7 @@ namespace Endless
 
             active = MakeIcon(true);
             resting = MakeIcon(false);
-            ContextMenuStrip menu = new ContextMenuStrip();
+            ContextMenuStrip menu = new TrayMenu();
             on = Item(menu, "Suggestions on", Toggle);
             on.ShortcutKeyDisplayString = "Ctrl+Alt+O";
             here = Item(menu, "", delegate { settings.SetBlocked(menuApp, !settings.IsBlocked(menuApp)); });
@@ -130,8 +130,10 @@ namespace Endless
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) window.Open(); };
             ThreadPool.RegisterWaitForSingleObject(open, delegate { window.Open(); }, null, -1, false);
             rewriter = new Rewriter(settings, window.ShowAi);
+            window.IsRunning = delegate { return !keyboard.Paused; };
+            window.Toggle = delegate { OnUi(Toggle); };
             hotkey.Pressed = delegate(int id) { if (id == 2) rewriter.Start(); else Toggle(); };
-            if (!Native.RegisterHotKey(hotkey.Handle, 1, 0x4003, 'O')) on.ShortcutKeyDisplayString = "";
+            if (!Native.RegisterHotKey(hotkey.Handle, 1, 0x4003, 'O')) { on.ShortcutKeyDisplayString = ""; window.ToggleKeyTaken = true; }
             if (!Native.RegisterHotKey(hotkey.Handle, 2, 0x4003, 'I')) window.HotkeyTaken = true;
             Log.Write("Started");
 
@@ -182,6 +184,7 @@ namespace Endless
             popup.Dismiss();
             tray.Icon = keyboard.Paused ? resting : active;
             tray.Text = keyboard.Paused ? "Endless Write \u2014 off" : "Endless Write";
+            window.ShowRunning();
         }
 
         internal static bool StartsWithWindows
@@ -207,7 +210,7 @@ namespace Endless
             Bitmap image = new Bitmap(size, size);
             using (Graphics g = Graphics.FromImage(image))
             using (GraphicsPath tile = Popup.Round(new RectangleF(0, 0, size, size), size * 0.24f))
-            using (SolidBrush back = new SolidBrush(on ? Color.FromArgb(58, 91, 219) : Color.FromArgb(110, 112, 118)))
+            using (LinearGradientBrush back = new LinearGradientBrush(new RectangleF(-1, -1, size + 2, size + 2), on ? Color.FromArgb(74, 124, 255) : Color.FromArgb(120, 122, 134), on ? Color.FromArgb(104, 74, 232) : Color.FromArgb(98, 100, 112), 45f))
             using (Pen pen = new Pen(Color.White, size * 0.1f))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;

@@ -1,25 +1,72 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Endless Write" Width="780" Height="740" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI" FontSize="14" Background="{DynamicResource Back}" Foreground="{DynamicResource Text}"
+        Title="Endless Write" Width="880" Height="780" MinWidth="700" MinHeight="480" WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI" FontSize="14" Background="{DynamicResource Base}" Foreground="{DynamicResource Text}"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="40" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0,0,0,1" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <Window.Resources>
     <!--STYLES-->
+    <Style x:Key="Caption" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Width" Value="46"/><Setter Property="IsTabStop" Value="False"/><Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="B" Background="Transparent"><TextBlock Style="{StaticResource Glyph}" FontSize="10" HorizontalAlignment="Center" Text="{TemplateBinding Content}"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/></Trigger>
+          <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsMouseOver" Value="True"/><Condition Property="Tag" Value="close"/></MultiTrigger.Conditions><Setter TargetName="B" Property="Background" Value="#D83A42"/><Setter Property="Foreground" Value="White"/></MultiTrigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
   </Window.Resources>
 
   <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <Border Background="{DynamicResource Side}" Padding="12,20">
-      <StackPanel>
-        <RadioButton x:Name="NavTyping" Style="{StaticResource Nav}" GroupName="Nav" Content="Typing" IsChecked="True"/>
-        <RadioButton x:Name="NavLanguages" Style="{StaticResource Nav}" GroupName="Nav" Content="Languages"/>
-        <RadioButton x:Name="NavWords" Style="{StaticResource Nav}" GroupName="Nav" Content="My words"/>
-        <RadioButton x:Name="NavAi" Style="{StaticResource Nav}" GroupName="Nav" Content="AI rewriting"/>
-      </StackPanel>
+    <Grid.Style><Style TargetType="Grid"><Style.Triggers>
+      <!-- A maximised window reaches past the edges of the screen by its resize border. -->
+      <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized"><Setter Property="Margin" Value="7"/></DataTrigger>
+    </Style.Triggers></Style></Grid.Style>
+    <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition/></Grid.RowDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="228"/><ColumnDefinition/></Grid.ColumnDefinitions>
+
+    <StackPanel Orientation="Horizontal" Margin="16,0,0,0">
+      <Image x:Name="Logo" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,10,0"/><TextBlock Text="Endless Write" FontWeight="Bold" VerticalAlignment="Center"/></StackPanel>
+    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button x:Name="Minimise" Style="{StaticResource Caption}" Content="&#xE921;" AutomationProperties.Name="Minimise"/>
+      <Button x:Name="Maximise" Style="{StaticResource Caption}" Content="&#xE922;" AutomationProperties.Name="Maximise or restore"/>
+      <Button x:Name="CloseWindow" Style="{StaticResource Caption}" Tag="close" Content="&#xE8BB;" AutomationProperties.Name="Close"/>
+    </StackPanel>
+
+    <Border Grid.Row="1" Background="{DynamicResource Back}" CornerRadius="12" Margin="8,0,8,8" Padding="8">
+      <DockPanel>
+        <Border x:Name="RunningPanel" DockPanel.Dock="Bottom" Background="{DynamicResource Field}" CornerRadius="10" Padding="12,10">
+          <CheckBox x:Name="Running" Margin="0" AutomationProperties.Name="Suggestions"><StackPanel><TextBlock x:Name="RunningText" FontWeight="SemiBold"/><TextBlock x:Name="RunningKey" Style="{StaticResource Note}" FontSize="12"/></StackPanel></CheckBox></Border>
+        <StackPanel>
+          <RadioButton x:Name="NavTyping" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE765;" Content="Typing" IsChecked="True"/>
+          <RadioButton x:Name="NavLanguages" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE774;" Content="Languages"/>
+          <RadioButton x:Name="NavWords" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE82D;" Content="My words"/>
+          <RadioButton x:Name="NavAi" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE945;" Content="AI rewriting"/>
+        </StackPanel>
+      </DockPanel>
     </Border>
 
-    <ScrollViewer x:Name="PageTyping" Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False">
-      <StackPanel Margin="28,22,28,20">
+    <!-- Every page has its own colour, like an album. -->
+    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Back}" CornerRadius="12" Margin="0,0,8,8">
+      <Border Height="240" VerticalAlignment="Top" CornerRadius="12,12,0,0" Opacity="{DynamicResource Wash}">
+        <Border.Style><Style TargetType="Border"><Style.Triggers>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavTyping}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF5D5FEF" Offset="0"/><GradientStop Color="#005D5FEF" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavLanguages}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF0E9384" Offset="0"/><GradientStop Color="#000E9384" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavWords}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFD0457E" Offset="0"/><GradientStop Color="#00D0457E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavAi}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF8F45E0" Offset="0"/><GradientStop Color="#008F45E0" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+        </Style.Triggers></Style></Border.Style>
+      </Border>
+    </Border>
+
+    <ScrollViewer x:Name="PageTyping" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,12">
         <TextBlock Style="{StaticResource Heading}" Text="Typing"/>
+        <!-- Drawn by the real strip, so it always shows what the user will see. -->
+        <Border Background="{DynamicResource Base}" CornerRadius="12" Padding="20,14,20,18" Margin="0,10,0,10">
+          <StackPanel><Image x:Name="Preview" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="40,0,0,0"/>
+            <StackPanel Orientation="Horizontal"><TextBlock FontSize="17" Text="See you "/><TextBlock FontSize="17" Text="tommor"/><Rectangle Width="2" Height="21" Fill="{DynamicResource Accent}" Margin="1,2,0,0"/></StackPanel></StackPanel></Border>
         <TextBlock Style="{StaticResource Sub}" Text="Take the highlighted word with" Margin="0,14,0,10"/>
         <WrapPanel x:Name="Keys">
           <RadioButton Style="{StaticResource Key}" GroupName="Key" Tag="tab" Content="Tab"/>
@@ -38,35 +85,38 @@
         <CheckBox x:Name="Punctuate"><StackPanel><TextBlock Text="Help with punctuation"/><TextBlock Style="{StaticResource Note}" Text="Suggests missing commas. Two spaces end the sentence with a full stop or question mark; Backspace brings the spaces back."/></StackPanel></CheckBox>
         <CheckBox x:Name="AddSpace"><TextBlock Text="Add a space after a chosen word"/></CheckBox>
         <CheckBox x:Name="Startup"><TextBlock Text="Start with Windows"/></CheckBox>
-      </StackPanel>
+      </StackPanel></Grid>
     </ScrollViewer>
 
-    <DockPanel x:Name="PageLanguages" Grid.Column="1" Margin="28,22,20,16" Visibility="Collapsed">
+    <DockPanel x:Name="PageLanguages" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Languages"/>
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Each download is about 1 MB, from the free FrequencyWords project on GitHub. Typo fixes are best when the language is also added in Windows; if you add it later, remove and download it again here."/>
-      <ItemsControl x:Name="Languages"><ItemsControl.ItemTemplate><DataTemplate>
-        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,9"><DockPanel>
+      <ItemsControl x:Name="Languages" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <Border Style="{StaticResource Row}"><DockPanel>
+          <Border Width="40" Height="40" CornerRadius="8" Margin="0,0,14,0"><Border.Style><Style TargetType="Border"><Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource Muted}"/>
+            <Style.Triggers><DataTrigger Binding="{Binding InUse}" Value="True"><Setter Property="Background" Value="#0B7A6E"/><Setter Property="TextElement.Foreground" Value="White"/></DataTrigger></Style.Triggers></Style></Border.Style>
+            <TextBlock Text="{Binding Code}" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
           <Button DockPanel.Dock="Right" MinWidth="108" Tag="{Binding}" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}"/><TextBlock Style="{StaticResource Note}" Text="{Binding Status}" Visibility="{Binding HasStatus, Converter={StaticResource Show}}"/></StackPanel>
         </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
 
-    <DockPanel x:Name="PageWords" Grid.Column="1" Margin="28,22,20,16" Visibility="Collapsed">
+    <DockPanel x:Name="PageWords" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="My words"/>
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Never marked as mistakes, and suggested first. Words you take from the suggestions are added by themselves."/>
       <DockPanel DockPanel.Dock="Top" Margin="0,0,8,4">
         <Button x:Name="AddWord" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add word" Margin="8,0,0,0"/>
         <Grid><TextBox x:Name="NewWord" AutomationProperties.Name="Find or add a word"/><TextBlock x:Name="NewWordHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Text="Find or add a word"/></Grid>
       </DockPanel>
-      <DockPanel DockPanel.Dock="Top" Margin="0,2,8,6" MinHeight="34">
+      <DockPanel DockPanel.Dock="Top" Margin="0,6,8,8" MinHeight="34">
         <Button x:Name="Undo" DockPanel.Dock="Right" Content="Undo" Visibility="Collapsed"/>
         <TextBlock x:Name="WordNote" Style="{StaticResource Note}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
-      <ItemsControl x:Name="Words"><ItemsControl.ItemTemplate><DataTemplate>
-        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,7"><Grid>
+      <ItemsControl x:Name="Words" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <Border Style="{StaticResource Row}" Padding="12,4"><Grid>
           <DockPanel Visibility="{Binding Viewing, Converter={StaticResource Show}}">
-            <Button DockPanel.Dock="Right" Tag="delete" Content="Delete" Margin="8,0,0,0" AutomationProperties.Name="{Binding DeleteName}"/>
-            <Button DockPanel.Dock="Right" Tag="edit" Content="Edit" AutomationProperties.Name="{Binding EditName}"/>
+            <Button DockPanel.Dock="Right" Tag="delete" Style="{StaticResource Quiet}" Content="Delete" AutomationProperties.Name="{Binding DeleteName}"/>
+            <Button DockPanel.Dock="Right" Tag="edit" Style="{StaticResource Quiet}" Content="Edit" AutomationProperties.Name="{Binding EditName}"/>
             <TextBlock DockPanel.Dock="Right" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,16,0" Text="{Binding Used}"/>
             <TextBlock VerticalAlignment="Center" Text="{Binding Word}"/>
           </DockPanel>
@@ -78,7 +128,7 @@
         </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
 
-    <DockPanel x:Name="PageAi" Grid.Column="1" Margin="28,22,28,16" Visibility="Collapsed">
+    <DockPanel x:Name="PageAi" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="AI rewriting"/>
       <TextBlock DockPanel.Dock="Top" x:Name="AiIntro" Style="{StaticResource Note}" Margin="0,0,0,14"/>
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="Service" Margin="0,0,0,10"/>
@@ -117,8 +167,8 @@
       </Grid>
       <CheckBox DockPanel.Dock="Top" x:Name="AiQuick" Margin="0,4,8,6"><TextBlock Text="Only models that can answer without thinking first (faster)"/></CheckBox>
       <TextBlock DockPanel.Dock="Top" x:Name="AiListNote" Style="{StaticResource Note}" Margin="0,2,0,4" AutomationProperties.LiveSetting="Polite"/>
-      <ItemsControl x:Name="AiModels"><ItemsControl.ItemTemplate><DataTemplate>
-        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,6"><DockPanel>
+      <ItemsControl x:Name="AiModels" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <Border Style="{StaticResource Row}" Padding="12,6"><DockPanel>
           <Button DockPanel.Dock="Right" MinWidth="84" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
           <StackPanel VerticalAlignment="Center" Margin="0,0,12,0"><TextBlock Text="{Binding Id}"/><TextBlock Style="{StaticResource Note}" Text="{Binding Speed}" Visibility="{Binding HasSpeed, Converter={StaticResource Show}}"/></StackPanel>
         </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>

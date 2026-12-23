@@ -5,6 +5,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace Endless
@@ -36,7 +37,8 @@ namespace Endless
 
         internal static Window Load(string name)
         {
-            Window window = (Window)XamlReader.Parse(Read(name).Replace("<!--STYLES-->", Read("Styles.xaml")));
+            Window window = (Window)XamlReader.Parse(Read(name).Replace("<!--STYLES-->", Read("Styles.xaml"))
+                .Replace("MOTION", SystemParameters.ClientAreaAnimation ? "0:0:0.14" : "0:0:0"));
             Paint(window, Theme.Current());
             return window;
         }
@@ -50,15 +52,26 @@ namespace Endless
         internal static void Paint(Window window, Theme theme)
         {
             bool dark = theme.Back.GetBrightness() < 0.5f;
-            Set(window, "Back", (Color)ColorConverter.ConvertFromString(dark ? "#1F2023" : "#FFFFFF"));
-            Set(window, "Side", (Color)ColorConverter.ConvertFromString(dark ? "#292A2E" : "#F3F4F6"));
-            Set(window, "Field", (Color)ColorConverter.ConvertFromString(dark ? "#303136" : "#F7F8F9"));
-            Set(window, "Line", (Color)ColorConverter.ConvertFromString(dark ? "#45474D" : "#D3D6DB"));
-            Set(window, "Hover", (Color)ColorConverter.ConvertFromString(dark ? "#1AFFFFFF" : "#12000000"));
+            Set(window, "Back", Convert(theme.Back));
+            Set(window, "Base", (Color)ColorConverter.ConvertFromString(dark ? "#101118" : "#E6E7F0"));
+            Set(window, "Field", (Color)ColorConverter.ConvertFromString(dark ? "#292B3A" : "#EEEFF5"));
+            Set(window, "Line", (Color)ColorConverter.ConvertFromString(dark ? "#3A3C4F" : "#D3D5E2"));
+            Set(window, "Off", (Color)ColorConverter.ConvertFromString(dark ? "#62657A" : "#8B8EA3"));
+            Set(window, "Hover", (Color)ColorConverter.ConvertFromString(dark ? "#14FFFFFF" : "#0F000000"));
+            window.Resources["Wash"] = dark ? 0.55 : 0.28;
             Set(window, "Text", Convert(theme.Text));
             Set(window, "Muted", Convert(theme.Muted));
             Set(window, "Accent", Convert(theme.Accent));
             Set(window, "OnAccent", Convert(theme.OnAccent));
+        }
+
+        /// <summary>Shows a picture made with System.Drawing, transparency included.</summary>
+        internal static BitmapSource Picture(System.Drawing.Bitmap image, float scale)
+        {
+            System.Drawing.Rectangle all = new System.Drawing.Rectangle(0, 0, image.Width, image.Height);
+            System.Drawing.Imaging.BitmapData data = image.LockBits(all, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try { return BitmapSource.Create(image.Width, image.Height, 96 * scale, 96 * scale, PixelFormats.Pbgra32, null, data.Scan0, data.Stride * data.Height, data.Stride); }
+            finally { image.UnlockBits(data); }
         }
 
         private static Color Convert(System.Drawing.Color c) { return Color.FromArgb(c.A, c.R, c.G, c.B); }

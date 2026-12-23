@@ -20,6 +20,8 @@ namespace Endless
         private Action mainAction;
         private bool tried;                  // Something was already sent, so other choices may be sent at once too.
 
+        private const int Edge = 20;         // Room for the shadow around the visible window, see Rewriter.xaml.
+
         internal Window Window;
 
         internal Rewriter(Settings settings, Action openSettings)
@@ -106,6 +108,7 @@ namespace Endless
             Part<Button>("Main").Content = main;
             Part<Button>("Main").IsEnabled = action != null;
             mainAction = action;
+            Part<FrameworkElement>("Busy").Visibility = action == null && SystemParameters.ClientAreaAnimation ? Visibility.Visible : Visibility.Hidden;
             Part<Button>("Again").Visibility = Part<Button>("Copy").Visibility = done ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -200,13 +203,13 @@ namespace Endless
             if (handle == IntPtr.Zero || passage.Near.IsEmpty) return;
             HwndSource source = HwndSource.FromHwnd(handle);
             double scale = source.CompositionTarget.TransformToDevice.M11;
-            int width = (int)(Window.Width * scale), height = (int)Math.Ceiling(Window.ActualHeight * scale), gap = (int)(8 * scale);
+            int width = (int)((Window.Width - 2 * Edge) * scale), height = (int)Math.Ceiling((Window.ActualHeight - 2 * Edge) * scale), edge = (int)(Edge * scale), gap = (int)(8 * scale);
             Rectangle area = System.Windows.Forms.Screen.FromPoint(passage.Near.Location).WorkingArea, near = passage.Near;
             int x = Math.Max(area.Left, Math.Min(near.Left - (int)(20 * scale), area.Right - width));
             int y = near.Bottom + gap;
             if (y + height > area.Bottom) y = near.Top - gap - height;
             if (y < area.Top) y = Math.Max(area.Top, area.Bottom - height);
-            Native.SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+            Native.SetWindowPos(handle, IntPtr.Zero, x - edge, y - edge, 0, 0, 0x0001 | 0x0004 | 0x0010);
         }
     }
 }

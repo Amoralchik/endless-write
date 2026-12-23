@@ -11,35 +11,29 @@ namespace Endless
 {
     internal sealed class Theme
     {
+        internal static readonly Color Brand = Color.FromArgb(93, 95, 239);
         internal Color Back, Border, Text, Muted, Accent, OnAccent, Hover;
 
         internal static Theme Current()
         {
             bool light = true;
-            Color accent = Color.FromArgb(0, 120, 215);
             try
             {
                 object value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
                 light = !(value is int) || (int)value != 0;
-                value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null);
-                if (value is int)
-                {
-                    int abgr = (int)value;
-                    accent = Color.FromArgb(abgr & 255, (abgr >> 8) & 255, (abgr >> 16) & 255);
-                }
             }
             catch (System.Security.SecurityException) { }
             catch (System.IO.IOException) { }
-            return Make(light, accent);
+            return Make(light, Brand);
         }
 
         internal static Theme Make(bool light, Color accent)
         {
             Theme t = new Theme();
-            t.Back = light ? Color.FromArgb(252, 252, 252) : Color.FromArgb(36, 37, 41);
-            t.Border = light ? Color.FromArgb(60, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255);
-            t.Text = light ? Color.FromArgb(26, 26, 28) : Color.FromArgb(242, 243, 245);
-            t.Muted = light ? Color.FromArgb(96, 98, 104) : Color.FromArgb(176, 179, 186);
+            t.Back = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(27, 28, 38);
+            t.Border = light ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(48, 255, 255, 255);
+            t.Text = light ? Color.FromArgb(24, 25, 34) : Color.FromArgb(244, 244, 250);
+            t.Muted = light ? Color.FromArgb(88, 91, 110) : Color.FromArgb(178, 180, 198);
             t.Hover = light ? Color.FromArgb(18, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255);
             t.Accent = accent;
             t.OnAccent = 0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B > 150 ? Color.FromArgb(20, 20, 20) : Color.White;
@@ -188,7 +182,7 @@ namespace Endless
         internal static Bitmap Draw(Offer offer, int highlighted, int hovered, bool choosing, string acceptHint, bool arrowsEnter, float scale, Theme theme, List<Rectangle> chips)
         {
             chips.Clear();
-            int shadow = (int)(Shadow * scale), edge = (int)(4 * scale), chipHeight = (int)(30 * scale), side = (int)(12 * scale);
+            int shadow = (int)(Shadow * scale), edge = (int)(5 * scale), chipHeight = (int)(32 * scale), side = (int)(12 * scale);
             StringFormat format = new StringFormat(StringFormat.GenericTypographic);
             format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
             using (Font font = new Font("Segoe UI", 15 * scale, FontStyle.Regular, GraphicsUnit.Pixel))
@@ -221,7 +215,7 @@ namespace Endless
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     RectangleF body = new RectangleF(shadow, shadow, image.Width - 2 * shadow, image.Height - 2 * shadow);
-                    float radius = 9 * scale;
+                    float radius = 13 * scale;
                     for (int i = shadow; i > 0; i--)
                         using (GraphicsPath path = Round(RectangleF.Inflate(new RectangleF(body.X, body.Y + 2 * scale, body.Width, body.Height), i * 0.8f, i * 0.8f), radius + i * 0.8f))
                         using (SolidBrush brush = new SolidBrush(Color.FromArgb(Math.Max(1, (int)(5 / scale)), 0, 0, 0))) g.FillPath(brush, path);
@@ -237,7 +231,7 @@ namespace Endless
                         Rectangle chip = chips[i];
                         bool on = i == highlighted;
                         if (on || i == hovered)
-                            using (GraphicsPath path = Round(chip, 6 * scale))
+                            using (GraphicsPath path = Round(chip, 8 * scale))
                             using (SolidBrush brush = new SolidBrush(on ? theme.Accent : theme.Hover)) g.FillPath(brush, path);
                         Color color = on ? theme.OnAccent : i >= offer.Words.Length ? theme.Muted : theme.Text;
                         Font face = on ? strong : font;
@@ -247,7 +241,7 @@ namespace Endless
                         float keyHeight = 17 * scale;
                         RectangleF key = new RectangleF(chip.X + side + textWidths[i] + 8 * scale, chip.Y + (chip.Height - keyHeight) / 2, hintWidth, keyHeight);
                         using (GraphicsPath path = Round(key, 4 * scale))
-                        using (Pen pen = new Pen(Color.FromArgb(150, theme.OnAccent), Math.Max(1f, scale))) g.DrawPath(pen, path);
+                        using (SolidBrush brush = new SolidBrush(Color.FromArgb(56, theme.OnAccent))) g.FillPath(brush, path);
                         using (SolidBrush brush = new SolidBrush(theme.OnAccent))
                             g.DrawString(hint, small, brush, key.X + 5 * scale, key.Y + (key.Height - small.GetHeight(g)) / 2, format);
                     }
@@ -257,7 +251,7 @@ namespace Endless
                         float w = g.MeasureString(arrows, small, 1000, format).Width + 10 * scale, h = 17 * scale;
                         RectangleF key = new RectangleF(chips[chips.Count - 1].Right + 5 * scale, shadow + edge + (chipHeight - h) / 2, w, h);
                         using (GraphicsPath path = Round(key, 4 * scale))
-                        using (Pen pen = new Pen(Color.FromArgb(110, theme.Muted), Math.Max(1f, scale))) g.DrawPath(pen, path);
+                        using (SolidBrush brush = new SolidBrush(theme.Hover)) g.FillPath(brush, path);
                         using (SolidBrush brush = new SolidBrush(theme.Muted))
                             g.DrawString(arrows, small, brush, key.X + 5 * scale, key.Y + (h - small.GetHeight(g)) / 2, format);
                     }

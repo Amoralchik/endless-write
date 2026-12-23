@@ -11,6 +11,7 @@ namespace Endless { static class SettingsTests {
     [STAThread] static int Main(string[] a) {
         Console.OutputEncoding = System.Text.Encoding.UTF8; folder = Path.Combine(Path.GetTempPath(), "endless-write-ui"); if (Directory.Exists(folder)) Directory.Delete(folder, true); Directory.CreateDirectory(folder); string file = Path.Combine(folder, "settings.txt"), words = Path.Combine(folder, "my-words.txt");
         var settings = new Settings(file); var own = new PersonalWords(words); var packs = new Packs(Path.Combine(folder, "languages")); int changed = 0; w = new SettingsWindow(settings, own, packs, delegate { Interlocked.Increment(ref changed); });
+        bool running = true; w.IsRunning = () => running; w.Toggle = () => { running = !running; w.ShowRunning(); };
         w.Build(); w.Window.WindowStartupLocation = WindowStartupLocation.Manual; w.Window.Left = -6000; w.Window.Top = 0; w.Window.ShowActivated = false; w.Window.ShowInTaskbar = false; w.Window.Show(); Pump(200);
         // keys and switches
         foreach (RadioButton k in P<WrapPanel>("Keys").Children) { k.IsChecked = true; Check(settings.Accept == (string)k.Tag && new Settings(file).Accept == settings.Accept, "key " + k.Tag + " saved"); }
@@ -18,6 +19,9 @@ namespace Endless { static class SettingsTests {
         P<CheckBox>("Arrows").IsChecked = true; P<CheckBox>("Arrows").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Check(new Settings(file).ArrowsChoose, "arrows saved");
         Check(settings.Punctuate, "punctuation on at first"); P<CheckBox>("Punctuate").IsChecked = false; P<CheckBox>("Punctuate").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Check(!new Settings(file).Punctuate, "punctuation saved");
         ((RadioButton)P<WrapPanel>("Keys").Children[1]).IsChecked = true; w.Paint(Theme.Make(false, Theme.Current().Accent)); Shot("typing-dark"); w.Paint(Theme.Make(true, Theme.Current().Accent)); Shot("typing-light");
+        // the panel that turns suggestions on and off
+        Check(P<CheckBox>("Running").IsChecked == true && P<TextBlock>("RunningText").Text == "Suggestions on", "shows that it is on"); P<CheckBox>("Running").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Check(!running, "turns it off"); running = true;
+        Check(P<Image>("Preview").Source != null, "preview drawn");
         // words: create, read, update, delete, undo
         P<RadioButton>("NavWords").IsChecked = true; Pump(50); var box = P<TextBox>("NewWord"); var note = P<TextBlock>("WordNote");
         foreach (string s in "Zorblax Discord кодерство їжак".Split(' ')) { box.Text = s; Click(P<Button>("AddWord")); } Check(w.WordRows.Count == 4 && new PersonalWords(words).Words.Count == 4, "add");

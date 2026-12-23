@@ -24,7 +24,7 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Left / Right** without **Up** | The same, if switched on in Settings, Typing |
 | **Esc** | Hide the strip for this word |
 | Mouse click | Take that word |
-| **Ctrl+Alt+O** | Turn suggestions on or off |
+| **Ctrl+Alt+O** | Turn suggestions on or off, like the switch at the bottom left of the settings |
 | **Ctrl+Alt+I** | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
@@ -103,7 +103,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Rewriter.xaml`, `Rewriter.cs` | The rewriting window |
 | `src/Styles.xaml`, `Ui.cs` | What both windows share |
 | `src/SettingsWindow.xaml`, `SettingsWindow.cs` | The settings window |
-| `src/Popup.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the options |
+| `src/Popup.cs`, `TrayMenu.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the app itself, the options |
 
 ## Credits
 
