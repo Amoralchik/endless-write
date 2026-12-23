@@ -104,7 +104,8 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 ## Word lists
 
 - **A typo is not fixed, or is taken for a real word:** add it to `data/en.fix.txt` as `typed meant`, one per line.
-  Other languages use the same format in a file such as `data/ru.fix.txt`.
+  Russian and Ukrainian have `data/ru.fix.txt` and `data/uk.fix.txt`. Leave out anything that is a real word in some sentence,
+  because these fixes are applied without asking when automatic fixes are on.
 - **A test case for a typo:** add it to `tests/typos.txt` in the same format. The same word twice means it is correct.
 - **A word is missing or should not be there:** `data/en.txt`, `ru.txt` and `uk.txt` are made by `tests/BuildVocabulary.cs`
   from the `_50k` files. Change the rules there rather than the result, or your change is lost at the next rebuild.
