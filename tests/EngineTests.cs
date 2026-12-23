@@ -39,6 +39,9 @@ namespace Endless { static class EngineTests {
         foreach (string w in "і я що ще зробимо сьогодні п'ять".Split(' ')) Check(!e.Advise(w, true, "uk").Misspelled, w + " accepted");
         Check(!e.Advise("привет", true, "ru").Misspelled, "ru ok"); Check(!e.Advise("дякую", true, "uk").Misspelled, "uk ok");
         Check(e.Advise("ы", false, "ru").Words.Count == 0 && e.Advise("", false, "en").Words.Count == 0 && e.Advise("日本", true, "ja").Words.Count == 0, "nothing to say");
+        // Applied without asking only when it is clear. The second word is what was meant, with two mistakes in it.
+        foreach (string p in new[] { "becuse:because:en", "teh:the:en", "recieve:receive:en", "tommorow:tomorrow:en", "alot:a lot:en" }) { string[] q = p.Split(':'); Advice v = e.Advise(q[0], true, q[2]); Check(v.Certain && v.Words[0] == q[1], "clear: " + p + ", got " + Show(v)); }
+        foreach (string p in "outdelves:ourselves:en reblic:republic:en taition:tradition:en sjold:should:en prending:pretending:en decarsed:deceased:en померд:посеред:uk вчіру:вечірку:uk".Split(' ')) { string[] q = p.Split(':'); Advice v = e.Advise(q[0], true, q[2]); Check(!v.Certain, "unclear: " + p + ", got " + Show(v)); }
         // The user's own typos
         LearnedTypos t = own.Typos; Func<string, bool, string> first = (w, end) => { Advice v = e.Advise(w, end, "en"); return (v.Words.Count > 0 ? v.Words[0] : "-") + (v.Certain ? "!" : "") + (v.Words.Count > 3 || v.Words.Count != v.Originals.Count ? " BAD LIST" : ""); };
         string before = first("wrld", true); Check(before.StartsWith("world"), "wrld gives world, got " + before); t.Learn("wrld", "wild", true); Check(first("wrld", true) == "wild", "a chosen word comes first, unsure: " + first("wrld", true)); Check(first("Wrld", true) == "Wild" && first("wrld", false) == "wild", "also in capitals and before the space");

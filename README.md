@@ -67,6 +67,7 @@ Formatting such as bold is lost in rewritten text.
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
 automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, and starting with Windows.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
+Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is left alone until a restart.
 
 **Languages**: English, Russian and Ukrainian are included. 28 more can be downloaded. The language is recognised from
