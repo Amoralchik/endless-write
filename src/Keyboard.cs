@@ -63,6 +63,10 @@ namespace Endless
         /// <summary>Tests replace this to see what would be typed.</summary>
         internal Action<Native.INPUT[]> Inject = delegate(Native.INPUT[] keys) { Native.SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(Native.INPUT))); };
 
+        /// <summary>What has the keyboard focus, and which keys are held. Tests replace these, or they would depend on what the user is doing.</summary>
+        internal Func<IntPtr> Focus = delegate { return Native.Gui().Focus; };
+        internal static Func<int, bool> Down = delegate(int vk) { return (Native.GetAsyncKeyState(vk) & 0x8000) != 0; };
+
         /// <summary>Asks the app being typed in to change its keyboard layout.</summary>
         internal Action<IntPtr> SwitchLayout = delegate(IntPtr layout)
         {
@@ -257,8 +261,6 @@ namespace Endless
             if (handler != null) handler(snapshot);
         }
 
-        private static bool Down(int vk) { return (Native.GetAsyncKeyState(vk) & 0x8000) != 0; }
-
         private IntPtr OnKey(int code, IntPtr message, ref Native.KeyInfo info)
         {
             if (code == 0 && info.Extra != Mine && !Paused)
@@ -281,7 +283,7 @@ namespace Endless
         {
             if (vk == 0x10 || vk == 0x11 || vk == 0x12 || (vk >= 0xA0 && vk <= 0xA5) || vk == 0x14 || vk == 0x90 || vk == 0x91) return false;
 
-            IntPtr focus = Native.Gui().Focus;
+            IntPtr focus = Focus();
             if (focus != lastFocus)
             {
                 lastFocus = focus;
