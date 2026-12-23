@@ -194,6 +194,7 @@ namespace Endless
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
             BuildKeys();
+            BuildUpdates();
             BuildAi();
             BuildShortcuts();
             FillLanguages();
@@ -367,6 +368,49 @@ namespace Endless
             if (recording == 0) return false;
             dispatcher.BeginInvoke((Action)delegate { if (Window != null) Finish(id == 1 ? settings.ToggleKey : settings.RewriteKey); });
             return true;
+        }
+
+        // ---- Updates --------------------------------------------------------------------------------
+
+        private bool updateFound;
+        /// <summary>Tests replace this.</summary>
+        internal Action<string> OpenPage = delegate(string address) { System.Diagnostics.Process.Start(address); };
+
+        private void BuildUpdates()
+        {
+            updateFound = false;
+            Part<TextBlock>("VersionText").Text = "Endless Write " + Updates.Current;
+            Part<Button>("CheckUpdates").Click += delegate { if (updateFound) OpenPage(Updates.Page); else CheckUpdates(); };
+        }
+
+        private void CheckUpdates()
+        {
+            Button button = Part<Button>("CheckUpdates");
+            TextBlock note = Part<TextBlock>("UpdateNote");
+            Window asked = Window;
+            button.IsEnabled = false;
+            note.Text = "Asking GitHub\u2026";
+            Dispatcher ui = asked.Dispatcher;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string text;
+                bool found = false;
+                try
+                {
+                    Version newest = Updates.Newest();
+                    found = newest > Updates.Current;
+                    text = found ? "Version " + newest + " is out. Exit Endless Write before you unpack it over this one; your settings and words are kept." : "You have the newest version.";
+                }
+                catch (InvalidDataException error) { text = error.Message; }
+                ui.BeginInvoke((Action)delegate
+                {
+                    if (Window != asked) return; // Closed in the meantime.
+                    updateFound = found;
+                    button.Content = found ? "Open download page" : "Check for updates";
+                    button.IsEnabled = true;
+                    note.Text = text;
+                });
+            });
         }
 
         // ---- AI rewriting ---------------------------------------------------------------------------
