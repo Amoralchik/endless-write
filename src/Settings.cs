@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Endless
@@ -90,6 +91,7 @@ namespace Endless
         };
 
         private readonly string path;
+        internal string File { get { return path; } }
         private readonly object gate = new object();
         private readonly HashSet<string> blocked = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
 
@@ -103,12 +105,18 @@ namespace Endless
         private readonly HashSet<string> languagesOff = new HashSet<string>(StringComparer.Ordinal);
         internal readonly bool FirstRun;
 
+        internal volatile string AiService = "anthropic";
+        internal volatile string AiAddress = Endless.AiService.Local.Address;
+        internal volatile string AiStyle = "improve", AiTone = "keep";
+        private readonly Dictionary<string, string> aiModels = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> aiKeys = new Dictionary<string, string>(StringComparer.Ordinal); // Encrypted.
+
         internal Settings(string path)
         {
             this.path = path;
-            FirstRun = !File.Exists(path);
+            FirstRun = !System.IO.File.Exists(path);
             if (FirstRun) return;
-            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            foreach (string line in System.IO.File.ReadAllLines(path, Encoding.UTF8))
             {
                 int equals = line.IndexOf('=');
                 if (equals < 0) continue;
@@ -119,6 +127,12 @@ namespace Endless
                 else if (name == "arrows") ArrowsChoose = value == "on";
                 else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
                 else if (name == "accept" && Array.IndexOf(AcceptKey.All, value) >= 0) Accept = value;
+                else if (name == "ai-service") AiService = value;
+                else if (name == "ai-address") AiAddress = value;
+                else if (name == "ai-style") AiStyle = value;
+                else if (name == "ai-tone") AiTone = value;
+                else if (name.StartsWith("ai-model-")) aiModels[name.Substring(9)] = value;
+                else if (name.StartsWith("ai-key-")) aiKeys[name.Substring(7)] = value;
                 else if (name == "language-off") languagesOff.Add(value);
                 else if (name == "block") blocked.Add(value);
                 else if (name == "allow") blocked.Remove(value);
@@ -141,6 +155,40 @@ namespace Endless
             Save();
         }
 
+        /// <summary>The model chosen for a service, or its usual one.</summary>
+        internal string AiModel(AiService service)
+        {
+            string model;
+            lock (gate) return aiModels.TryGetValue(service.Id, out model) && model.Length > 0 ? model : service.Model;
+        }
+
+        internal void SetAiModel(AiService service, string model)
+        {
+            lock (gate) aiModels[service.Id] = model.Trim();
+            Save();
+        }
+
+        /// <summary>Empty when there is none, or when it was saved by another Windows account.</summary>
+        internal string AiKey(AiService service)
+        {
+            string stored;
+            lock (gate) if (!aiKeys.TryGetValue(service.Id, out stored)) return "";
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored), null, DataProtectionScope.CurrentUser)); }
+            catch (CryptographicException) { return ""; }
+            catch (FormatException) { return ""; }
+        }
+
+        internal void SetAiKey(AiService service, string key)
+        {
+            key = key.Trim();
+            lock (gate)
+            {
+                if (key.Length == 0) aiKeys.Remove(service.Id);
+                else aiKeys[service.Id] = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), null, DataProtectionScope.CurrentUser));
+            }
+            Save();
+        }
+
         internal void Save()
         {
             StringBuilder text = new StringBuilder();
@@ -149,14 +197,20 @@ namespace Endless
             text.AppendLine("punctuation=" + (Punctuate ? "on" : "off"));
             text.AppendLine("accept=" + Accept);
             text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
+            text.AppendLine("ai-service=" + AiService);
+            text.AppendLine("ai-address=" + AiAddress);
+            text.AppendLine("ai-style=" + AiStyle);
+            text.AppendLine("ai-tone=" + AiTone);
             lock (gate)
             {
+                foreach (KeyValuePair<string, string> pair in aiModels) text.AppendLine("ai-model-" + pair.Key + "=" + pair.Value);
+                foreach (KeyValuePair<string, string> pair in aiKeys) text.AppendLine("ai-key-" + pair.Key + "=" + pair.Value);
                 foreach (string code in languagesOff) text.AppendLine("language-off=" + code);
                 HashSet<string> defaults = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
                 foreach (string app in blocked) if (!defaults.Contains(app)) text.AppendLine("block=" + app);
                 foreach (string app in defaults) if (!blocked.Contains(app)) text.AppendLine("allow=" + app);
             }
-            try { File.WriteAllText(path, text.ToString(), Encoding.UTF8); }
+            try { System.IO.File.WriteAllText(path, text.ToString(), Encoding.UTF8); }
             catch (IOException error) { Log.Error("settings", error); }
             catch (UnauthorizedAccessException error) { Log.Error("settings", error); }
         }

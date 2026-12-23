@@ -29,7 +29,7 @@ namespace Endless
     /// </summary>
     internal sealed class Keyboard : IDisposable
     {
-        private static readonly UIntPtr Mine = new UIntPtr(0x454E444C); // Marks our own key presses.
+        internal static readonly UIntPtr Mine = new UIntPtr(0x454E444C); // Marks our own key presses.
         private const string ClosingMarks = ".,!?;:)";
 
         private readonly Settings settings;

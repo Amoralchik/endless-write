@@ -1,0 +1,40 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Rewrite with AI" Width="640" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="Manual" FontFamily="Segoe UI" FontSize="14" Background="{DynamicResource Back}" Foreground="{DynamicResource Text}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <!--STYLES-->
+  </Window.Resources>
+  <Border BorderBrush="{DynamicResource Muted}" BorderThickness="1" Padding="20,16,20,18">
+    <StackPanel>
+      <StackPanel x:Name="Choices">
+        <TextBlock Style="{StaticResource Sub}" Text="Writing style" Margin="0,0,0,8"/>
+        <WrapPanel x:Name="Styles">
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="improve" Content="Improve"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="fix" Content="Only fix mistakes"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="simple" Content="Simple"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="business" Content="Business"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="academic" Content="Academic"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="casual" Content="Casual"/>
+        </WrapPanel>
+        <TextBlock Style="{StaticResource Sub}" Text="Tone" Margin="0,6,0,8"/>
+        <WrapPanel x:Name="Tones">
+          <RadioButton Style="{StaticResource Key}" GroupName="Tone" Tag="keep" Content="Keep mine"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Tone" Tag="enthusiastic" Content="Enthusiastic"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Tone" Tag="friendly" Content="Friendly"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Tone" Tag="confident" Content="Confident"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Tone" Tag="diplomatic" Content="Diplomatic"/>
+        </WrapPanel>
+        <TextBlock x:Name="Caption" Style="{StaticResource Sub}" Margin="0,6,0,8"/>
+        <TextBox x:Name="Draft" TextWrapping="Wrap" MinHeight="64" MaxHeight="240" VerticalScrollBarVisibility="Auto" Padding="0,8" AutomationProperties.Name="Text"/>
+      </StackPanel>
+      <TextBlock x:Name="Note" Style="{StaticResource Note}" Margin="0,10,0,14" AutomationProperties.LiveSetting="Polite"/>
+      <DockPanel LastChildFill="False">
+        <Button x:Name="Main" DockPanel.Dock="Right" Style="{StaticResource Primary}" IsDefault="True" MinWidth="104"/>
+        <Button x:Name="Close" DockPanel.Dock="Right" Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+        <Button x:Name="Again" DockPanel.Dock="Left" Content="Try again" Margin="0,0,8,0"/>
+        <Button x:Name="Copy" DockPanel.Dock="Left" Content="Copy"/>
+      </DockPanel>
+    </StackPanel>
+  </Border>
+</Window>

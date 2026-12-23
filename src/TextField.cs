@@ -19,6 +19,7 @@ namespace Endless
         internal Rectangle Caret;            // Empty when unknown.
         internal string Before;              // Up to LookBack characters of the current line; null when unreadable.
         internal bool LetterAfter;
+        internal Rectangle Selected;         // End of the selected text; empty when nothing is selected or it is unknown.
 
         private static int cachedPid;
         private static string cachedName = "";
@@ -121,7 +122,11 @@ namespace Endless
                 Editable = locked is bool && !(bool)locked;
             }
             if (!Editable) return;
-            if (caret.CompareEndpoints(TextPatternRangeEndpoint.Start, caret, TextPatternRangeEndpoint.End) != 0) return;
+            if (caret.CompareEndpoints(TextPatternRangeEndpoint.Start, caret, TextPatternRangeEndpoint.End) != 0)
+            {
+                Selected = First(caret.GetBoundingRectangles(), true);
+                return;
+            }
 
             // Ranges can run past the box into the page around it: always stay inside.
             TextPatternRange all = text.DocumentRange;
