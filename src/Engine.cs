@@ -29,6 +29,8 @@ namespace Endless
             internal Vocabulary Vocabulary;
             internal Pairs Pairs;            // Null unless the user downloaded them.
             internal readonly Dictionary<string, string> Fixes = new Dictionary<string, string>(StringComparer.Ordinal);
+            // What the fixes lead to. The Ukrainian word list has no words with an apostrophe, so "п'ять" would be unknown without a spell checker.
+            internal readonly HashSet<string> Fixed = new HashSet<string>(StringComparer.Ordinal);
         }
 
         private readonly Dictionary<string, Language> languages = new Dictionary<string, Language>();
@@ -62,7 +64,7 @@ namespace Endless
                 foreach (string line in File.ReadAllLines(fixes, Encoding.UTF8))
                 {
                     int space = line.IndexOf(' ');
-                    if (space > 0 && line[0] != '#') language.Fixes[line.Substring(0, space)] = line.Substring(space + 1).Trim();
+                    if (space > 0 && line[0] != '#') { language.Fixes[line.Substring(0, space)] = line.Substring(space + 1).Trim(); language.Fixed.Add(line.Substring(space + 1).Trim()); }
                 }
             if (packs != null && packs.HasPairs(code)) language.Pairs = new Pairs(packs.PairsOf(code));
             language.Script = code == "ru" || code == "uk" ? 'C' : language.Vocabulary != null ? ScriptOf(language.Vocabulary.Sample) : 'L';
@@ -117,6 +119,7 @@ namespace Endless
             if (personal.Contains(word)) return true;
             if (language.Fixes.ContainsKey(word.ToLowerInvariant())) return false;
             if (language.Vocabulary != null && (language.Vocabulary.Contains(word) || language.Vocabulary.Contains(word.ToLowerInvariant()))) return true;
+            if (language.Fixed.Contains(word.ToLowerInvariant())) return true;
             // Windows may have picked the typo up as a word by now.
             if (personal.Typos.Find(word) != null) return false;
             // Windows accepts anything written in capitals, so check longer words as ordinary ones.
