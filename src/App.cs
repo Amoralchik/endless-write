@@ -57,17 +57,18 @@ namespace Endless
 
         private sealed class HotkeyWindow : NativeWindow
         {
-            internal Action Pressed;
+            internal Action<int> Pressed;
             internal HotkeyWindow() { CreateHandle(new CreateParams()); }
             protected override void WndProc(ref Message m)
             {
-                if (m.Msg == Native.WM_HOTKEY) Pressed();
+                if (m.Msg == Native.WM_HOTKEY) Pressed((int)m.WParam);
                 base.WndProc(ref m);
             }
         }
 
         private readonly Packs packs;
         private readonly SettingsWindow window;
+        private readonly Rewriter rewriter;
         private readonly Settings settings;
         private readonly PersonalWords personal;
         private readonly Keyboard keyboard;
@@ -128,8 +129,10 @@ namespace Endless
             tray.Visible = true;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) window.Open(); };
             ThreadPool.RegisterWaitForSingleObject(open, delegate { window.Open(); }, null, -1, false);
-            hotkey.Pressed = Toggle;
+            rewriter = new Rewriter(settings, window.ShowAi);
+            hotkey.Pressed = delegate(int id) { if (id == 2) rewriter.Start(); else Toggle(); };
             if (!Native.RegisterHotKey(hotkey.Handle, 1, 0x4003, 'O')) on.ShortcutKeyDisplayString = "";
+            if (!Native.RegisterHotKey(hotkey.Handle, 2, 0x4003, 'I')) window.HotkeyTaken = true;
             Log.Write("Started");
 
             if (settings.FirstRun)
@@ -221,6 +224,7 @@ namespace Endless
         {
             tray.Visible = false;
             Native.UnregisterHotKey(hotkey.Handle, 1);
+            Native.UnregisterHotKey(hotkey.Handle, 2);
             keyboard.Dispose();
             Log.Write("Stopped");
             base.ExitThreadCore();

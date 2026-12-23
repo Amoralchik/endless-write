@@ -23,6 +23,9 @@ namespace Endless
         internal struct SIZE { internal int W, H; internal SIZE(int w, int h) { W = w; H = h; } }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal struct MSG { internal IntPtr Window; internal uint Id; internal IntPtr W, L; internal uint Time; internal POINT Point; }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal struct GuiThreadInfo
         {
             internal int Size, Flags;
@@ -84,6 +87,10 @@ namespace Endless
         [DllImport("user32.dll")] internal static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] internal static extern IntPtr GetTextTimeout(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text, uint flags, uint timeout, out IntPtr result);
+
+        [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")] internal static extern bool PeekMessage(out MSG message, IntPtr window, uint min, uint max, uint remove);
 
         internal static GuiThreadInfo Gui()
         {

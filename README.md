@@ -1,7 +1,7 @@
 # Endless Write
 
 Phone-style word suggestions and typo fixes for Windows, in any text box, including apps where the
-Windows suggestions do not work, such as Discord. It runs offline.
+Windows suggestions do not work, such as Discord. It runs offline. If you like, AI can also rewrite what you wrote.
 
 ## Start
 
@@ -24,17 +24,35 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Left / Right** without **Up** | The same, if switched on in Settings, Typing |
 | **Esc** | Hide the strip for this word |
 | Mouse click | Take that word |
-| **Ctrl+Alt+O** | Turn everything on or off |
+| **Ctrl+Alt+O** | Turn suggestions on or off |
+| **Ctrl+Alt+I** | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
 - Already pressed space? The fix is still offered, and **Tab** replaces the word behind you.
 - A space is added after a word you take. Typing `,` or `.` next removes it, and an extra space is ignored.
+- Missing commas are suggested too: `думаю что` offers *думаю, что*, and `tried but i` offers *tried, but i*.
+- Two spaces end the sentence: `how are you` becomes *how are you?*, others get a full stop. **Backspace** brings the spaces back.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
+
+## Rewrite with AI
+
+Optional, and off until you set it up in Settings, **AI rewriting**. Choose where the AI runs:
+
+- **Anthropic** or **OpenRouter**: paste an API key from your account there. You pay them for each rewrite.
+- **On this computer**: free, with [Ollama](https://ollama.com), LM Studio or another program with an OpenAI-compatible server.
+
+**Save key** checks the key and stores it encrypted. Search for a model below it, and press **Test** to see that it works and how long it takes.
+Models that always think before they answer can take a minute; the list marks them for OpenRouter. All others are told not to think, which is much faster.
+
+Then press **Ctrl+Alt+I** in a text box. It takes the selected text, or everything in the box when nothing is selected, up to
+10,000 characters. Choose a style (Improve, Only fix mistakes, Simple, Business, Academic, Casual) and a tone, press
+**Enter** to rewrite, look at the result, and press **Enter** again to replace your text. **Esc** leaves it as it was.
+Formatting such as bold is lost in rewritten text.
 
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space, the space after a chosen word, and starting with Windows.
+automatic fixes on space (clear-cut commas included), punctuation, the space after a chosen word, and starting with Windows.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is left alone until a restart.
 
@@ -52,7 +70,11 @@ offers a fix when such a word is one slip away from a common one.
 ## Privacy
 
 The app sees key presses, because that is how it knows the current word. It keeps the last 200 characters in memory only,
-and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub. Password boxes are ignored.
+and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, and for AI rewriting.
+
+AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
+choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
+Windows account. The text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
 Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, downloaded languages, and a small log that never contains text.
 
 ## Limits
@@ -74,7 +96,12 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/TextField.cs` | Reads the caret position and text box type from Windows |
 | `src/Advisor.cs` | Turns each key press into an offer |
 | `src/Engine.cs`, `Vocabulary.cs`, `Typos.cs`, `Speller.cs` | Find and rank words |
+| `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |
+| `src/Ai.cs` | Talks to the AI services |
+| `src/Passage.cs` | Reads and replaces the text to rewrite |
+| `src/Rewriter.xaml`, `Rewriter.cs` | The rewriting window |
+| `src/Styles.xaml`, `Ui.cs` | What both windows share |
 | `src/SettingsWindow.xaml`, `SettingsWindow.cs` | The settings window |
 | `src/Popup.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the options |
 

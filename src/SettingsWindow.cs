@@ -3,13 +3,11 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -52,6 +50,18 @@ namespace Endless
         public string DeleteName { get { return "Delete " + Word; } }
     }
 
+    public sealed class ModelRow
+    {
+        internal AiModel Model;
+        internal bool Chosen, Typed;
+        public string Id { get { return Typed ? "Use \u201C" + Model.Id + "\u201D as typed" : Model.Id; } }
+        public string Speed { get { return Model.AlwaysThinks ? "Always thinks before it answers, so it is slow" : ""; } }
+        public bool HasSpeed { get { return Speed.Length > 0; } }
+        public string Action { get { return Chosen ? "In use" : "Use"; } }
+        public string ActionName { get { return Action + " " + Model.Id; } }
+        public bool Ready { get { return !Chosen; } }
+    }
+
     /// <summary>Settings, languages and personal words. Lives on its own thread so it can never slow typing down.</summary>
     internal sealed class SettingsWindow
     {
@@ -68,6 +78,7 @@ namespace Endless
         private string removedWord;
         private int removedCount;
         private bool filling;
+        internal bool HotkeyTaken;
 
         internal SettingsWindow(Settings settings, PersonalWords personal, Packs packs, Action languagesChanged)
         {
@@ -80,27 +91,7 @@ namespace Endless
         /// <summary>Safe from any thread.</summary>
         internal void Open()
         {
-            lock (gate)
-            {
-                if (dispatcher == null)
-                {
-                    using (ManualResetEvent ready = new ManualResetEvent(false))
-                    {
-                        Thread thread = new Thread(delegate()
-                        {
-                            dispatcher = Dispatcher.CurrentDispatcher;
-                            dispatcher.UnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) { Log.Error("settings window", e.Exception); e.Handled = true; };
-                            ready.Set();
-                            Dispatcher.Run();
-                        });
-                        thread.SetApartmentState(ApartmentState.STA);
-                        thread.IsBackground = true;
-                        thread.Name = "Settings";
-                        thread.Start();
-                        ready.WaitOne();
-                    }
-                }
-            }
+            lock (gate) if (dispatcher == null) dispatcher = Ui.Thread("Settings");
             dispatcher.BeginInvoke((Action)delegate
             {
                 if (Window == null)
@@ -119,12 +110,12 @@ namespace Endless
         /// <summary>Creates the window without showing it.</summary>
         internal void Build()
         {
-            using (Stream xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("SettingsWindow.xaml")) Window = (Window)XamlReader.Load(xaml);
+            Window = Ui.Load("SettingsWindow.xaml");
             Paint(Theme.Current());
             using (System.Drawing.Icon icon = App.MakeIcon(true))
                 Window.Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words" };
+            string[] pages = new string[] { "Typing", "Languages", "Words", "Ai" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -145,8 +136,10 @@ namespace Endless
             Switch("AutoCorrect", settings.AutoCorrect, delegate(bool on) { settings.AutoCorrect = on; settings.Save(); });
             Switch("Arrows", settings.ArrowsChoose, delegate(bool on) { settings.ArrowsChoose = on; settings.Save(); });
             Switch("AddSpace", settings.AddSpace, delegate(bool on) { settings.AddSpace = on; settings.Save(); });
+            Switch("Punctuate", settings.Punctuate, delegate(bool on) { settings.Punctuate = on; settings.Save(); });
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
+            BuildAi();
             FillLanguages();
             Part<ItemsControl>("Languages").ItemsSource = LanguageRows;
             Part<ItemsControl>("Languages").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
@@ -187,19 +180,7 @@ namespace Endless
             };
         }
 
-        internal void Paint(Theme theme)
-        {
-            bool dark = theme.Back.GetBrightness() < 0.5f;
-            Brush(dark ? "#1F2023" : "#FFFFFF", "Back");
-            Brush(dark ? "#292A2E" : "#F3F4F6", "Side");
-            Brush(dark ? "#303136" : "#F7F8F9", "Field");
-            Brush(dark ? "#45474D" : "#D3D6DB", "Line");
-            Brush(dark ? "#1AFFFFFF" : "#12000000", "Hover");
-            Set("Text", theme.Text); Set("Muted", theme.Muted); Set("Accent", theme.Accent); Set("OnAccent", theme.OnAccent);
-        }
-
-        private void Brush(string color, string name) { Window.Resources[name] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)); }
-        private void Set(string name, System.Drawing.Color c) { Window.Resources[name] = new SolidColorBrush(Color.FromArgb(c.A, c.R, c.G, c.B)); }
+        internal void Paint(Theme theme) { Ui.Paint(Window, theme); }
 
         private void Switch(string name, bool on, Action<bool> change)
         {
@@ -225,6 +206,191 @@ namespace Endless
             Part<CheckBox>("Arrows").IsEnabled = !taken;
             Part<TextBlock>("ArrowsNote").Text = taken ? "Not available while Right arrow takes the word."
                 : "While suggestions are visible, press Esc first to move the text cursor instead.";
+        }
+
+        // ---- AI rewriting ---------------------------------------------------------------------------
+
+        private AiService service;
+        private AiModel[] models = new AiModel[0];
+        private string listProblem;
+
+        internal void ShowAi() { Open(); dispatcher.BeginInvoke((Action)delegate { Part<RadioButton>("NavAi").IsChecked = true; }); }
+
+        private void BuildAi()
+        {
+            Part<TextBlock>("AiIntro").Text = HotkeyTaken ? "Another program already uses Ctrl+Alt+I, so rewriting cannot be started. Close that program and restart Endless Write."
+                : "Press Ctrl+Alt+I in any text box to rewrite the selected text, or all of it when nothing is selected. Nothing is sent until you press Rewrite.";
+            foreach (RadioButton choice in Part<WrapPanel>("AiServices").Children)
+            {
+                AiService mine = AiService.Find((string)choice.Tag);
+                choice.IsChecked = mine == AiService.Find(settings.AiService);
+                choice.Checked += delegate { settings.AiService = mine.Id; settings.Save(); FillAi(mine); };
+            }
+            TextBox address = Part<TextBox>("AiAddress"), search = Part<TextBox>("AiSearch");
+            PasswordBox key = Part<PasswordBox>("AiKey");
+            address.TextChanged += delegate { if (!filling) { settings.AiAddress = address.Text.Trim(); settings.Save(); } };
+            address.LostKeyboardFocus += delegate { if (Window != null) LoadModels(); };
+            key.PasswordChanged += delegate
+            {
+                Part<TextBlock>("AiKeyHint").Visibility = key.Password.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+                Part<Button>("AiKeySave").IsEnabled = key.Password.Trim().Length > 0;
+            };
+            key.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Enter && key.Password.Trim().Length > 0) SaveKey(); };
+            Part<Button>("AiKeySave").Click += delegate { SaveKey(); };
+            Part<Button>("AiKeyReplace").Click += delegate { ShowKey(true, ""); key.Focus(); };
+            Part<Button>("AiKeyCancel").Click += delegate { ShowKey(false, ""); };
+            Part<Button>("AiKeyRemove").Click += delegate { settings.SetAiKey(service, ""); ShowKey(true, "The key was removed from this computer."); LoadModels(); };
+            search.TextChanged += delegate
+            {
+                Part<TextBlock>("AiSearchHint").Visibility = search.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+                FilterModels();
+            };
+            Part<CheckBox>("AiQuick").Click += delegate { FilterModels(); };
+            Part<Button>("AiTry").Click += delegate { TryModel(); };
+            Part<ItemsControl>("AiModels").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
+            {
+                ModelRow row = ((FrameworkElement)e.OriginalSource).DataContext as ModelRow;
+                if (row == null) return;
+                settings.SetAiModel(service, row.Model.Id);
+                if (row.Typed) search.Clear();
+                ShowModel();
+                FilterModels();
+            }));
+            // Looking up models needs the internet, so not before this page is opened.
+            Part<RadioButton>("NavAi").Checked += delegate { FillAi(AiService.Find(settings.AiService)); };
+        }
+
+        private void FillAi(AiService chosen)
+        {
+            service = chosen;
+            filling = true;
+            Part<TextBlock>("AiServiceNote").Text = chosen.About;
+            Part<TextBox>("AiAddress").Text = settings.AiAddress;
+            Part<TextBox>("AiSearch").Text = "";
+            filling = false;
+            Part<FrameworkElement>("AiAddressRow").Visibility = chosen == AiService.Local ? Visibility.Visible : Visibility.Collapsed;
+            Part<FrameworkElement>("AiKeyRow").Visibility = chosen == AiService.Local ? Visibility.Collapsed : Visibility.Visible;
+            Part<FrameworkElement>("AiQuick").Visibility = chosen == AiService.OpenRouter ? Visibility.Visible : Visibility.Collapsed;
+            ShowKey(settings.AiKey(chosen).Length == 0, "");
+            LoadModels();
+        }
+
+        // The key itself is never shown again once it is saved.
+        private void ShowKey(bool entry, string note)
+        {
+            string saved = settings.AiKey(service);
+            Part<PasswordBox>("AiKey").Clear();
+            Part<Button>("AiKeySave").IsEnabled = false;
+            Part<FrameworkElement>("AiKeyEntry").Visibility = entry ? Visibility.Visible : Visibility.Collapsed;
+            Part<FrameworkElement>("AiKeySaved").Visibility = entry ? Visibility.Collapsed : Visibility.Visible;
+            Part<Button>("AiKeyCancel").Visibility = saved.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Part<TextBlock>("AiKeyName").Text = "\u2713 Saved" + (saved.Length >= 16 ? ", ends in " + saved.Substring(saved.Length - 4) : "");
+            Part<TextBlock>("AiKeyNote").Text = note.Length > 0 ? note
+                : entry ? "It is checked, then stored encrypted on this computer. It is only ever sent to " + service.Name + "."
+                : "Encrypted by Windows for your account, so other Windows accounts and copies of the file cannot use it.";
+        }
+
+        private void SaveKey()
+        {
+            string key = Part<PasswordBox>("AiKey").Password.Trim();
+            AiService target = service;
+            Button save = Part<Button>("AiKeySave");
+            save.IsEnabled = false;
+            Part<TextBlock>("AiKeyNote").Text = "Checking the key\u2026";
+            Ask(delegate { Ai.CheckKey(target, key); return true; }, delegate(bool ok, AiException problem)
+            {
+                if (problem != null && (problem.Status == 401 || problem.Status == 403))
+                {
+                    save.IsEnabled = true;
+                    Part<TextBlock>("AiKeyNote").Text = target.Name + " did not accept this key, so it was not saved. Check that you copied all of it.";
+                    return;
+                }
+                settings.SetAiKey(target, key);
+                bool stored = new Settings(settings.File).AiKey(target) == key;
+                if (!stored) { save.IsEnabled = true; Part<TextBlock>("AiKeyNote").Text = "The key could not be saved. Check that the disk is not full."; return; }
+                ShowKey(false, problem == null ? "Saved, and " + target.Name + " accepts it. It is encrypted by Windows for your account."
+                    : "Saved, but it could not be checked right now: " + problem.Message);
+                LoadModels();
+            });
+        }
+
+        private void ShowModel()
+        {
+            string id = settings.AiModel(service);
+            AiModel known = Array.Find(models, delegate(AiModel m) { return m.Id == id; });
+            Part<TextBlock>("AiModel").Text = id.Length == 0 ? "None chosen yet" : id;
+            Part<Button>("AiTry").IsEnabled = id.Length > 0;
+            Part<TextBlock>("AiNote").Text = id.Length == 0 ? "Choose one from the list below."
+                : known != null && known.AlwaysThinks ? "This model always thinks before it answers, which can take a minute. Choose one without that remark for quick rewrites." : "";
+        }
+
+        private void LoadModels()
+        {
+            Ai ai = new Ai(settings);
+            models = new AiModel[0];
+            listProblem = "Loading the list\u2026";
+            ShowModel();
+            FilterModels();
+            Ask(delegate { return ai.Models(); }, delegate(AiModel[] found, AiException problem)
+            {
+                models = found ?? new AiModel[0];
+                listProblem = problem != null ? problem.Message : models.Length == 0 ? "No models there yet. Download one in Ollama or LM Studio first." : null;
+                ShowModel();
+                FilterModels();
+            });
+        }
+
+        private void FilterModels()
+        {
+            string[] parts = Part<TextBox>("AiSearch").Text.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            string typed = Part<TextBox>("AiSearch").Text.Trim(), chosen = settings.AiModel(service);
+            bool quick = service == AiService.OpenRouter && Part<CheckBox>("AiQuick").IsChecked == true, exact = false;
+            List<ModelRow> rows = new List<ModelRow>();
+            foreach (AiModel model in models)
+            {
+                exact |= model.Id == typed;
+                if (quick && model.AlwaysThinks) continue;
+                if (!Array.TrueForAll(parts, delegate(string part) { return model.Id.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0; })) continue;
+                rows.Add(new ModelRow { Model = model, Chosen = model.Id == chosen });
+            }
+            int count = rows.Count;
+            // New or private models may be missing from the list.
+            if (typed.Length > 0 && typed.IndexOf(' ') < 0 && !exact) rows.Add(new ModelRow { Model = new AiModel { Id = typed }, Typed = true, Chosen = typed == chosen });
+            Part<ItemsControl>("AiModels").ItemsSource = rows;
+            Part<TextBlock>("AiSearchHint").Text = models.Length > 0 ? "Search " + models.Length + " models" : "Search models, or type a name";
+            Part<TextBlock>("AiListNote").Text = listProblem ?? (count == 0 ? "No model matches." : count == 1 ? "1 model" : count + " models");
+        }
+
+        private void TryModel()
+        {
+            Ai ai = new Ai(settings);
+            TextBlock note = Part<TextBlock>("AiNote");
+            Button test = Part<Button>("AiTry");
+            test.IsEnabled = false;
+            note.Text = "Testing " + ai.ModelName + "\u2026";
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            Ask(delegate { return ai.Rewrite("i recieve it tommorow", "fix", "keep", delegate { }); }, delegate(string text, AiException problem)
+            {
+                test.IsEnabled = true;
+                note.Text = problem != null ? problem.Message
+                    : "It works, and took " + (clock.ElapsedMilliseconds / 1000.0).ToString("0.0") + " seconds. \u201Ci recieve it tommorow\u201D became \u201C" + text + "\u201D.";
+            });
+        }
+
+        /// <summary>Asks in the background. The answer is dropped if another service was chosen or the window closed meanwhile.</summary>
+        private void Ask<T>(Func<T> question, Action<T, AiException> answer)
+        {
+            AiService asked = service;
+            Window window = Window;
+            Dispatcher ui = Dispatcher.CurrentDispatcher;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                T result = default(T);
+                AiException problem = null;
+                try { result = question(); }
+                catch (AiException error) { problem = error; }
+                ui.BeginInvoke((Action)delegate { if (asked == service && window == Window) answer(result, problem); });
+            });
         }
 
         // ---- Languages ----------------------------------------------------------------------------

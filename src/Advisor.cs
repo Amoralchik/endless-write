@@ -111,7 +111,8 @@ namespace Endless
         private Offer Consider(Snapshot snapshot)
         {
             // Nothing worth asking the app about.
-            if (snapshot.Known && snapshot.Word == null) return null;
+            Mark mark = snapshot.Known && settings.Punctuate ? Punctuation.Advise(snapshot.Line) : null;
+            if (snapshot.Known && snapshot.Word == null && mark == null) return null;
             if (!snapshot.Known && snapshot.Line.Length == 0) return null;
 
             string app = TextField.ForegroundApp();
@@ -141,12 +142,14 @@ namespace Endless
 
             Offer offer = null;
             string layout = Keyboard.LayoutLanguage();
-            if (snapshot.Finished) offer = Make(snapshot.Word, snapshot.Trailing, layout);
+            if (mark != null && mark.EndsSentence) offer = Make(mark);
+            else if (snapshot.Word == null || snapshot.SpellingDone) offer = Make(mark);
+            else if (snapshot.Finished) offer = Make(snapshot.Word, snapshot.Trailing, layout) ?? Make(mark);
             else
             {
                 // A mistake just left behind matters more than the first letter of the next word.
                 if (snapshot.EarlierWord != null) offer = Make(snapshot.EarlierWord, snapshot.EarlierTrailing, layout);
-                if (offer == null) offer = Make(snapshot.Word, "", layout);
+                if (offer == null) offer = Make(mark) ?? Make(snapshot.Word, "", layout);
             }
             Log.Trace("engine done");
             if (offer == null) return null;
@@ -157,16 +160,18 @@ namespace Endless
             for (int attempt = 0; field.Before != null && !Ends(field.Before, offer.Old); attempt++)
             {
                 if (snapshot.Version != keyboard.Version) return null;
+                if (attempt == 6 && mark != null && mark.EndsSentence) return null; // Some editors hide the second space.
                 if (attempt == 6) { keyboard.Distrust(snapshot.Version); return null; }
                 Thread.Sleep(25);
                 field = TextField.Inspect();
                 if (field.Password || !field.Editable) return null;
             }
+            if (mark != null && mark.EndsSentence) { keyboard.Correct(offer); return null; }
             step = "caret";
             if (field.Caret.IsEmpty) return null;
             offer.Caret = field.Caret;
 
-            if (offer.Certain && settings.AutoCorrect && snapshot.Finished) keyboard.Correct(offer);
+            if (offer.Certain && settings.AutoCorrect && offer.Old.EndsWith(" ")) keyboard.Correct(offer);
             return offer;
         }
 
@@ -176,6 +181,19 @@ namespace Endless
             before = before.Replace('\u2019', '\'');
             text = text.Replace('\u2019', '\'');
             return before.EndsWith(text, StringComparison.Ordinal);
+        }
+
+        private Offer Make(Mark mark)
+        {
+            if (mark == null || keyboard.LeftAlone(mark.Key)) return null;
+            Offer offer = new Offer();
+            offer.Word = mark.Key;
+            offer.Old = mark.Old;
+            offer.Words = new string[] { mark.Shown };
+            offer.Replacements = new string[] { mark.Fresh };
+            offer.Certain = mark.Certain;
+            offer.Punctuation = true;
+            return offer;
         }
 
         private Offer Make(string word, string trailing, string layout)
