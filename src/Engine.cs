@@ -293,6 +293,7 @@ namespace Endless
                 (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f && (known != null || Usual(language, first)) &&
                           (second == null || scores[first] - scores[second] >= (costs[first] <= LikelySlip ? 1.6 : 3.2))));
             if (advice.Misspelled) PreferLearned(advice, word, finished);
+            if (personal.Kept.Contains(word)) advice.Certain = false;
             return advice;
         }
 
@@ -416,10 +417,12 @@ namespace Endless
         {
             this.path = path;
             Typos = new LearnedTypos(path == null ? null : Path.Combine(Path.GetDirectoryName(path), "my-typos.txt"));
+            Kept = new KeptWords(path == null ? null : Path.Combine(Path.GetDirectoryName(path), "my-kept.txt"));
             Reload();
         }
 
         internal readonly LearnedTypos Typos;
+        internal readonly KeptWords Kept;
 
         /// <summary>A snapshot that is never modified afterwards.</summary>
         internal Dictionary<string, int> Words { get { lock (gate) return words; } }
@@ -514,6 +517,73 @@ namespace Endless
 
         /// <summary>Set when the words could not be saved.</summary>
         internal volatile string LastError;
+    }
+
+    /// <summary>
+    /// Words the user brought back after an automatic fix. Still offered a fix, but never changed without asking.
+    /// A plain text file.
+    /// </summary>
+    internal sealed class KeptWords
+    {
+        private readonly string path;
+        private readonly object gate = new object();
+        // Replaced as a whole, never modified.
+        private volatile HashSet<string> words = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Set when the words could not be saved.</summary>
+        internal volatile string LastError;
+        /// <summary>This word may be fixed again.</summary>
+        internal event Action<string> Removed;
+
+        internal KeptWords(string path)
+        {
+            this.path = path;
+            try
+            {
+                if (path == null || !File.Exists(path)) return;
+                HashSet<string> found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) if (PersonalWords.IsWord(line.Trim())) found.Add(line.Trim());
+                words = found;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static string Key(string word) { return word.Replace('\u2019', '\'').ToLowerInvariant(); }
+
+        internal bool Contains(string word) { return words.Contains(Key(word)); }
+
+        internal List<string> All() { return new List<string>(words); }
+
+        internal void Add(string word)
+        {
+            string key = Key(word);
+            if (!PersonalWords.IsWord(key)) return;
+            lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Add(key)) Save(next); }
+        }
+
+        internal void Remove(string word)
+        {
+            lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Remove(Key(word))) Save(next); }
+            Action<string> handler = Removed;
+            if (handler != null) handler(word);
+        }
+
+        private void Save(HashSet<string> next)
+        {
+            words = next;
+            if (path == null) return;
+            try
+            {
+                StringBuilder text = new StringBuilder("# Words you brought back after an automatic fix: one per line. They are never changed without asking.\r\n");
+                foreach (string word in next) text.Append(word).Append("\r\n");
+                string temporary = path + ".new";
+                File.WriteAllText(temporary, text.ToString(), Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
+            }
+            catch (IOException error) { LastError = error.Message; }
+            catch (UnauthorizedAccessException error) { LastError = error.Message; }
+        }
     }
 
     /// <summary>What the user meant by a typo. Never modified once it is in use.</summary>

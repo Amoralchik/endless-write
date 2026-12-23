@@ -54,9 +54,10 @@ namespace Endless
         public string Word { get; internal set; }
         public string Draft { get; set; }
         internal LearnedTypo Typo;           // Set when this is not a word but a typo and its correction.
+        internal bool Kept;                  // Set when this is a word that is never fixed without asking.
         public string Shown { get { return Typo == null ? Word : Typo.Typed + " \u2192 " + Typo.Meant; } }
-        public string Used { get { return Typo != null ? (Count > 1 ? "typo, corrected " + Count + " times" : "typo, corrected once") : Count > 1 ? "used " + Count + " times" : ""; } }
-        public bool CanEdit { get { return Typo == null; } }
+        public string Used { get { return Kept ? "never fixed by itself" : Typo != null ? (Count > 1 ? "typo, corrected " + Count + " times" : "typo, corrected once") : Count > 1 ? "used " + Count + " times" : ""; } }
+        public bool CanEdit { get { return Typo == null && !Kept; } }
         public bool Viewing { get { return !Edit; } }
         public bool Editing { get { return Edit; } }
         public string EditName { get { return "Edit " + Word; } }
@@ -108,6 +109,7 @@ namespace Endless
         private string removedWord;
         private int removedCount;
         private List<KeyValuePair<string, int>> removedTypo; // Null when a word was removed.
+        private bool removedKept;
         private bool filling;
         private Theme painted;
         internal bool HotkeyTaken, ToggleKeyTaken;
@@ -224,7 +226,8 @@ namespace Endless
             Part<Button>("AddWord").Click += delegate { AddWord(); };
             Part<Button>("Undo").Click += delegate
             {
-                if (removedTypo != null) personal.Typos.Restore(removedWord, removedTypo);
+                if (removedKept) personal.Kept.Add(removedWord);
+                else if (removedTypo != null) personal.Typos.Restore(removedWord, removedTypo);
                 else personal.Restore(removedWord, removedCount);
                 Tell("\u201C" + removedWord + "\u201D is back.", false);
                 FillWords();
@@ -742,13 +745,24 @@ namespace Endless
                 row.Count = typo.Count;
                 WordRows.Add(row);
             }
+            List<string> kept = personal.Kept.All();
+            learned += kept.Count;
+            kept.RemoveAll(delegate(string word) { return word.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0; });
+            kept.Sort(StringComparer.CurrentCultureIgnoreCase);
+            foreach (string word in kept)
+            {
+                WordRow row = new WordRow();
+                row.Kept = true;
+                row.Word = row.Draft = word;
+                WordRows.Add(row);
+            }
             TextBlock note = Part<TextBlock>("WordNote");
             if (note.Text.Length == 0 || note.Tag == null)
             {
                 note.Tag = null;
                 note.Text = all.Count == 0 && learned == 0 ? "No words yet. Add names, slang or anything else you use often."
                     : words.Count == 0 && filter.Length > 0 ? "Not in your words yet. Press Enter to add it."
-                    : (words.Count == 1 ? "1 word" : words.Count + " words") + (typos.Count == 0 ? "" : typos.Count == 1 ? ", 1 typo" : ", " + typos.Count + " typos");
+                    : (words.Count == 1 ? "1 word" : words.Count + " words") + (typos.Count == 0 ? "" : typos.Count == 1 ? ", 1 typo" : ", " + typos.Count + " typos") + (kept.Count == 0 ? "" : ", " + kept.Count + " never fixed by itself");
             }
         }
 
@@ -757,6 +771,7 @@ namespace Endless
             TextBlock note = Part<TextBlock>("WordNote");
             if (personal.LastError != null) { text = "Your words could not be saved: " + personal.LastError; personal.LastError = null; }
             if (personal.Typos.LastError != null) { text = "Your typos could not be saved: " + personal.Typos.LastError; personal.Typos.LastError = null; }
+            if (personal.Kept.LastError != null) { text = "Your words could not be saved: " + personal.Kept.LastError; personal.Kept.LastError = null; }
             note.Text = text;
             note.Tag = text.Length > 0 ? "message" : null;
             Part<Button>("Undo").Visibility = undo ? Visibility.Visible : Visibility.Collapsed;
@@ -790,7 +805,9 @@ namespace Endless
                 removedWord = row.Word;
                 removedCount = row.Count;
                 removedTypo = null;
-                if (row.Typo == null) personal.Remove(row.Word);
+                removedKept = row.Kept;
+                if (row.Kept) personal.Kept.Remove(row.Word);
+                else if (row.Typo == null) personal.Remove(row.Word);
                 else
                 {
                     removedTypo = personal.Typos.Forget(row.Word);
