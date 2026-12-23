@@ -69,6 +69,7 @@ Formatting such as bold is lost in rewritten text.
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
 automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
 for example when another program already uses it.
+**Check for updates**, at the end of that page, asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is never fixed by itself again.
@@ -98,7 +99,7 @@ offers a fix when such a word is one slip away from a common one.
 ## Privacy
 
 The app sees key presses, because that is how it knows the current word. It keeps the last 200 characters in memory only,
-and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, and for AI rewriting.
+and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, when you press **Check for updates**, and for AI rewriting.
 
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
@@ -132,6 +133,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |
+| `src/Updates.cs` | Looks for a newer version, when asked |
 | `src/Ai.cs` | Talks to the AI services |
 | `src/Passage.cs` | Reads and replaces the text to rewrite |
 | `src/Rewriter.xaml`, `Rewriter.cs` | The rewriting window |
