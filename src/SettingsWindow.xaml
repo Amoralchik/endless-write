@@ -41,6 +41,7 @@
           <RadioButton x:Name="NavWords" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE82D;" Content="My words"/>
           <RadioButton x:Name="NavShortcuts" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE7C3;" Content="Shortcuts"/>
           <RadioButton x:Name="NavAi" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE945;" Content="AI rewriting"/>
+          <RadioButton x:Name="NavAbout" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE946;" Content="About"/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -57,6 +58,8 @@
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFD0457E" Offset="0"/><GradientStop Color="#00D0457E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavShortcuts}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFC96A12" Offset="0"/><GradientStop Color="#00C96A12" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavAbout}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF2F7DD1" Offset="0"/><GradientStop Color="#002F7DD1" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavAi}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF8F45E0" Offset="0"/><GradientStop Color="#008F45E0" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
         </Style.Triggers></Style></Border.Style>
@@ -99,9 +102,6 @@
         <DockPanel Margin="0,4"><Button x:Name="RewriteKey" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="Change the keys for rewriting" AutomationProperties.HelpText="{Binding Content, RelativeSource={RelativeSource Self}}"/>
           <StackPanel VerticalAlignment="Center"><TextBlock Text="Rewrite with AI"/><TextBlock x:Name="RewriteKeyTaken" Style="{StaticResource Note}" Margin="0,0,16,0"/></StackPanel></DockPanel>
         <TextBlock x:Name="HotKeyNote" Style="{StaticResource Note}" MinHeight="22" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
-        <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,16"/>
-        <DockPanel><Button x:Name="CheckUpdates" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" Content="Check for updates"/>
-          <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock x:Name="VersionText"/><TextBlock x:Name="UpdateNote" Style="{StaticResource Note}" Text="Asks GitHub only when you press the button." AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
       </StackPanel></Grid>
     </ScrollViewer>
 
@@ -175,6 +175,26 @@
           </DockPanel>
         </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
+
+    <ScrollViewer x:Name="PageAbout" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,20">
+        <TextBlock Style="{StaticResource Heading}" Text="About"/>
+        <DockPanel Margin="0,10,0,0"><Button x:Name="CheckUpdates" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" Content="Check for updates"/>
+          <Image x:Name="AboutLogo" DockPanel.Dock="Left" Width="44" Height="44" Margin="0,0,14,0"/>
+          <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock x:Name="VersionText" Style="{StaticResource Sub}"/><TextBlock x:Name="UpdateNote" Style="{StaticResource Note}" Text="Asks GitHub only when you press the button." AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
+        <WrapPanel x:Name="AboutLinks" Margin="0,18,0,0">
+          <Button Tag="" Content="Project on GitHub" Margin="0,0,8,8"/><Button Tag="/issues" Content="Report a problem" Margin="0,0,8,8"/><Button Tag="/releases" Content="All versions" Margin="0,0,8,8"/></WrapPanel>
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,20"/>
+        <TextBlock Style="{StaticResource Sub}" Text="What changed"/>
+        <StackPanel x:Name="Changes"/>
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
+        <TextBlock Style="{StaticResource Sub}" Text="Licence" Margin="0,0,0,4"/>
+        <TextBlock Style="{StaticResource Note}" Text="Endless Write is free and open source under the MIT licence. The word lists come from FrequencyWords by Hermit Dave and are shared under CC BY-SA 4.0. Optional next words are made on your computer from the OpenSubtitles collection of OPUS."/>
+        <WrapPanel Margin="0,12,0,0"><Button x:Name="ShowLicence" Content="Show the MIT licence" Margin="0,0,8,8"/>
+          <Button x:Name="ListLicence" Tag="https://creativecommons.org/licenses/by-sa/4.0/" Content="CC BY-SA 4.0" Margin="0,0,8,8"/><Button x:Name="ListSource" Tag="https://github.com/hermitdave/FrequencyWords" Content="FrequencyWords" Margin="0,0,8,8"/></WrapPanel>
+        <TextBlock x:Name="Licence" Style="{StaticResource Note}" Margin="0,8,0,0" Visibility="Collapsed"/>
+      </StackPanel></Grid>
+    </ScrollViewer>
 
     <DockPanel x:Name="PageAi" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="AI rewriting"/>
