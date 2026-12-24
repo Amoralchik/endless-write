@@ -21,6 +21,8 @@ namespace Endless
         private readonly Settings settings;
         private readonly PersonalWords personal;
         private readonly Shortcuts shortcuts;
+        private readonly Predictor predictor;
+        private const int Patience = 60;     // Milliseconds the strip may wait for the local model.
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private Snapshot latest;
         private volatile bool showing;
@@ -44,7 +46,7 @@ namespace Endless
         internal event Action<Offer> Published;
         internal event Action<string> Failed;
 
-        internal Advisor(string dataFolder, Packs packs, Keyboard keyboard, Settings settings, PersonalWords personal, Shortcuts shortcuts)
+        internal Advisor(string dataFolder, Packs packs, Keyboard keyboard, Settings settings, PersonalWords personal, Shortcuts shortcuts, Predictor predictor)
         {
             this.dataFolder = dataFolder;
             this.packs = packs;
@@ -52,6 +54,7 @@ namespace Endless
             this.settings = settings;
             this.personal = personal;
             this.shortcuts = shortcuts;
+            this.predictor = predictor;
             keyboard.Changed += delegate(Snapshot s) { Interlocked.Exchange(ref latest, s); wake.Set(); };
         }
 
@@ -194,6 +197,9 @@ namespace Endless
                 return null;
             }
 
+            // Starts on the next word now, so that the answer is there when its letters come.
+            if (snapshot.Finished && !snapshot.InsideWord) predictor.Ask(snapshot.Line, 0);
+
             Offer offer = slip == null ? null : Make(slip);
             string layout = Keyboard.LayoutLanguage();
             if (offer != null) { }
@@ -273,7 +279,7 @@ namespace Endless
         {
             if (snapshot.Trailing != " ") return null;
             string previous = Pairs.Previous(snapshot.Line);
-            List<string> words = previous == null ? new List<string>() : engine.Next(previous, layout);
+            List<string> words = previous == null ? new List<string>() : engine.Next(previous, layout, delegate { return predictor.Ask(snapshot.Line, Patience); });
             if (words.Count == 0) return null;
             Offer offer = new Offer();
             offer.Next = true;
@@ -288,7 +294,9 @@ namespace Endless
             if (keyboard.LeftAlone(word)) return null;
             personal.Reload();
             string saved = shortcuts.Find(word);
-            Advice advice = engine.Advise(word, trailing.Length > 0, layout, Pairs.Previous(line.Substring(0, Math.Max(0, line.Length - word.Length - trailing.Length))));
+            string before = line.Substring(0, Math.Max(0, line.Length - word.Length - trailing.Length));
+            // The answer for a finished word is old. Asking again would only hold up the one for the next word.
+            Advice advice = engine.Advise(word, trailing.Length > 0, layout, Pairs.Previous(before), delegate { return trailing.Length > 0 ? predictor.Known(before) : predictor.Ask(before, Patience); });
             if (saved != null)
             {
                 // The words stay within reach, because the shortcut may be the beginning of one.

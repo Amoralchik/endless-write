@@ -2,6 +2,10 @@
 
 The app shows this list on the last page of its settings.
 
+## 1.4
+
+- Local model: a small AI model on your computer can pick the words that fit your sentence. Optional, offline, and set up in Settings, Local model. It needs llama.cpp.
+
 ## 1.3
 
 - Fix a whole message: press Ctrl+Alt+F before you send, look at the corrections, and press Enter. It works offline.

@@ -115,6 +115,7 @@ namespace Endless
         private readonly Shortcuts shortcuts;
         private readonly Packs packs;
         private readonly Action languagesChanged;
+        private readonly Predictor predictor; // Null in most tests.
         private readonly object gate = new object();
         private Dispatcher dispatcher;
 
@@ -139,13 +140,19 @@ namespace Endless
         internal Func<bool> IsRunning;
         internal Action Toggle;
 
-        internal SettingsWindow(Settings settings, PersonalWords personal, Shortcuts shortcuts, Packs packs, Action languagesChanged)
+        internal SettingsWindow(Settings settings, PersonalWords personal, Shortcuts shortcuts, Packs packs, Action languagesChanged, Predictor predictor = null)
         {
             this.settings = settings;
             this.personal = personal;
             this.shortcuts = shortcuts;
             this.packs = packs;
             this.languagesChanged = languagesChanged;
+            this.predictor = predictor;
+            if (predictor != null) predictor.Changed += delegate
+            {
+                Window open = Window;
+                if (open != null) open.Dispatcher.BeginInvoke((Action)delegate { if (Window != null) FillModel(); });
+            };
         }
 
         /// <summary>Safe from any thread.</summary>
@@ -188,7 +195,7 @@ namespace Endless
             FillRunning();
             Paint(Theme.Current());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words", "Typos", "Shortcuts", "Ai", "Styles", "Look", "About" };
+            string[] pages = new string[] { "Typing", "Languages", "Model", "Words", "Typos", "Shortcuts", "Ai", "Styles", "Look", "About" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -197,6 +204,7 @@ namespace Endless
                     foreach (string other in pages) Part<FrameworkElement>("Page" + other).Visibility = other == mine ? Visibility.Visible : Visibility.Collapsed;
                     if (mine == "Words") { personal.Reload(); FillWords(); }
                     practice = null;
+                    if (mine == "Model") FillModel();
                     if (mine == "Typos") FillTypos();
                     if (mine == "Shortcuts") { shortcuts.Reload(); TellShortcut("", false); FillShortcuts(); }
                     if (mine == "Styles") { settings.OwnStyles.Reload(); TellStyle("", false); FillStyles(); }
@@ -228,6 +236,7 @@ namespace Endless
             BuildShortcuts();
             BuildTypos();
             BuildStyles();
+            BuildModel();
             FillLanguages();
             Part<ItemsControl>("Languages").ItemsSource = LanguageRows;
             Part<ItemsControl>("Languages").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
@@ -965,6 +974,118 @@ namespace Endless
         }
 
         // ---- Languages ----------------------------------------------------------------------------
+
+        // ---- Local model -------------------------------------------------------------------------
+
+        private int modelPercent = -1;       // While it is being downloaded, also with the window closed.
+        private volatile bool stopModel;
+        private string modelMessage = "", runtimeMessage = "";
+
+        /// <summary>Tests replace this. Returns null when nothing was chosen.</summary>
+        internal Func<Window, string> AskRuntime = delegate(Window owner)
+        {
+            Microsoft.Win32.OpenFileDialog dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose llama-server.exe", Filter = "llama.cpp|llama-server.exe;llama.exe" };
+            return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+        };
+
+        private void BuildModel()
+        {
+            Part<FrameworkElement>("NavModel").Visibility = predictor == null ? Visibility.Collapsed : Visibility.Visible;
+            if (predictor == null) return;
+            Part<Button>("RuntimeGet").Click += delegate { OpenPage(Predictor.RuntimePage); };
+            Part<Button>("ModelTerms").Click += delegate { OpenPage(Predictor.ModelTerms); };
+            Part<Button>("RuntimeChoose").Click += delegate
+            {
+                string path = AskRuntime(Window);
+                if (path == null) return;
+                bool good = Predictor.IsRuntime(path);
+                runtimeMessage = good ? "" : "That is not llama.cpp. Choose the file llama-server.exe.";
+                if (good)
+                {
+                    settings.LlamaPath = path;
+                    settings.Save();
+                    if (settings.LocalModel) predictor.Apply();
+                }
+                FillModel();
+            };
+            Part<Button>("ModelAction").Click += delegate { ActModel(); };
+            Part<CheckBox>("UseModel").Click += delegate
+            {
+                settings.LocalModel = Part<CheckBox>("UseModel").IsChecked == true;
+                settings.Save();
+                predictor.Apply();
+                FillModel();
+            };
+            FillModel();
+        }
+
+        private void FillModel()
+        {
+            if (predictor == null) return;
+            const string Yes = "\uE73E", No = "\uE783";
+            string runtime = Predictor.FindRuntime(settings.LlamaPath);
+            bool model = predictor.HasModel;
+            Part<TextBlock>("RuntimeMark").Text = runtime != null ? Yes : No;
+            Part<TextBlock>("RuntimeText").Text = runtime != null ? "llama.cpp found" : "llama.cpp not found";
+            Part<TextBlock>("RuntimeNote").Text = runtimeMessage.Length > 0 ? runtimeMessage : runtime ??
+                "The free program that runs the model. Install it with \u201Cwinget install llama.cpp\u201D, or download the Windows CPU version, unpack it and choose llama-server.exe.";
+            Part<Button>("RuntimeGet").Visibility = runtime != null ? Visibility.Collapsed : Visibility.Visible;
+
+            string size = (Predictor.ModelBytes + 500000) / 1000000 + " MB";
+            Part<TextBlock>("ModelMark").Text = model ? Yes : No;
+            Part<TextBlock>("ModelText").Text = Predictor.ModelName + (model ? " is downloaded" : "");
+            Part<TextBlock>("ModelNote").Text = modelMessage.Length > 0 ? modelMessage : modelPercent >= 0 ? "Downloading, " + modelPercent + "%. You can go on typing." :
+                model ? size + " on your disk." : "The recommended model. Downloads " + size + " from Hugging Face. By downloading it you accept its terms, see below.";
+            Part<Button>("ModelAction").Content = modelPercent >= 0 ? "Stop" : model ? "Remove" : "Download";
+            System.Windows.Automation.AutomationProperties.SetName(Part<Button>("ModelAction"), modelPercent >= 0 ? "Stop the download" : model ? "Remove the model" : "Download the model");
+
+            string state = predictor.State;
+            CheckBox use = Part<CheckBox>("UseModel");
+            use.IsChecked = settings.LocalModel;
+            use.IsEnabled = settings.LocalModel || (runtime != null && model);
+            Part<TextBlock>("UseModelNote").Text =
+                !settings.LocalModel ? (use.IsEnabled ? "Uses about 550 MB of memory while it is on, and only the processor." : "Needs llama.cpp and the model above.") :
+                state == Predictor.Ready ? "It is running. Uses about 550 MB of memory." :
+                state == Predictor.Starting ? "Starting\u2026" :
+                runtime == null || !model ? "Needs llama.cpp and the model above. Until then, suggestions work as before." :
+                "It could not start. Your llama.cpp may be too old: get a newer one, or choose another. Suggestions work as before.";
+        }
+
+        private void ActModel()
+        {
+            modelMessage = "";
+            if (modelPercent >= 0) stopModel = true;
+            else if (predictor.HasModel)
+            {
+                settings.LocalModel = false;
+                settings.Save();
+                try { predictor.RemoveModel(); }
+                catch (IOException) { modelMessage = "Could not remove it. Try again in a moment."; }
+                catch (UnauthorizedAccessException) { modelMessage = "Could not remove it. Try again in a moment."; }
+            }
+            else
+            {
+                modelPercent = 0;
+                stopModel = false;
+                Dispatcher ui = Dispatcher.CurrentDispatcher;
+                Action show = delegate { if (Window != null) FillModel(); };
+                Thread download = new Thread(delegate()
+                {
+                    string message = "";
+                    try { predictor.Download(delegate(int percent) { ui.BeginInvoke((Action)delegate { if (modelPercent >= 0) modelPercent = percent; show(); }); }, delegate { return stopModel; }); }
+                    catch (InvalidDataException error) { message = error.Message; }
+                    catch (Exception error)
+                    {
+                        Log.Error("model download", error);
+                        message = "Could not save the model. Check that the disk is not full.";
+                    }
+                    ui.BeginInvoke((Action)delegate { modelPercent = -1; modelMessage = message; show(); });
+                });
+                download.IsBackground = true;
+                download.Start();
+            }
+            FillModel();
+        }
 
         private void FillLanguages()
         {

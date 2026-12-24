@@ -38,6 +38,7 @@
         <StackPanel>
           <RadioButton x:Name="NavTyping" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE765;" Content="Typing" IsChecked="True"/>
           <RadioButton x:Name="NavLanguages" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE774;" Content="Languages"/>
+          <RadioButton x:Name="NavModel" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE950;" Content="Local model"/>
           <RadioButton x:Name="NavWords" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE82D;" Content="My words"/>
           <RadioButton x:Name="NavTypos" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE9D9;" Content="My typos"/>
           <RadioButton x:Name="NavShortcuts" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE7C3;" Content="Shortcuts"/>
@@ -244,6 +245,23 @@
           <TextBlock VerticalAlignment="Center" Margin="0,0,16,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding Text}"/>
         </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
+
+    <ScrollViewer x:Name="PageModel" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,20">
+        <TextBlock Style="{StaticResource Heading}" Text="Local model"/>
+        <TextBlock Style="{StaticResource Note}" Text="A small AI model on this computer reads the sentence so far and picks the words that fit best. It works offline, and what you type never leaves this computer. It helps most in English, somewhat in Russian and a little in Ukrainian. Other languages stay as they are."/>
+        <DockPanel Margin="0,24,0,0"><Button x:Name="RuntimeChoose" DockPanel.Dock="Right" Content="Choose&#x2026;" VerticalAlignment="Center" Margin="8,0,0,0" AutomationProperties.Name="Choose llama.cpp"/>
+          <Button x:Name="RuntimeGet" DockPanel.Dock="Right" Content="Get llama.cpp" VerticalAlignment="Center"/>
+          <TextBlock x:Name="RuntimeMark" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="18" Width="32" VerticalAlignment="Center"/>
+          <StackPanel Margin="0,0,16,0"><TextBlock x:Name="RuntimeText" Style="{StaticResource Sub}"/><TextBlock x:Name="RuntimeNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
+        <DockPanel Margin="0,20,0,0"><Button x:Name="ModelAction" DockPanel.Dock="Right" MinWidth="108" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ModelMark" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="18" Width="32" VerticalAlignment="Center"/>
+          <StackPanel Margin="0,0,16,0"><TextBlock x:Name="ModelText" Style="{StaticResource Sub}"/><TextBlock x:Name="ModelNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,22,0,14"/>
+        <CheckBox x:Name="UseModel"><StackPanel><TextBlock Text="Use the local model for suggestions"/><TextBlock x:Name="UseModelNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/></StackPanel></CheckBox>
+        <WrapPanel Margin="0,18,0,0"><Button x:Name="ModelTerms" Content="Terms of the Gemma model" Margin="0,0,8,8"/></WrapPanel>
+      </StackPanel></Grid>
+    </ScrollViewer>
 
     <ScrollViewer x:Name="PageLook" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,12">

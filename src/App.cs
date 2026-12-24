@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Endless Write")]
 [assembly: AssemblyProduct("Endless Write")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace Endless
 {
@@ -75,6 +75,7 @@ namespace Endless
         private readonly Shortcuts shortcuts;
         private readonly Keyboard keyboard;
         private readonly Advisor advisor;
+        private readonly Predictor predictor;
         private readonly Popup popup = new Popup();
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly Icon active, resting;
@@ -101,7 +102,8 @@ namespace Endless
             keyboard.Undone += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Typos.Forget(word); personal.Kept.Add(word); }); };
             personal.Kept.Removed += keyboard.FixAgain;
             keyboard.Added += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Add(word); }); };
-            advisor = new Advisor(data, packs, keyboard, settings, personal, shortcuts);
+            predictor = new Predictor(settings, folder);
+            advisor = new Advisor(data, packs, keyboard, settings, personal, shortcuts, predictor);
             advisor.Published += delegate(Offer offer) { OnUi(delegate { Present(offer); }); };
             popup.Clicked += delegate(Offer offer, int index) { keyboard.Click(offer, index); };
             advisor.Failed += delegate(string message)
@@ -124,7 +126,7 @@ namespace Endless
             on = Item(menu, "Suggestions on", Toggle);
             here = Item(menu, "", delegate { settings.SetBlocked(menuApp, !settings.IsBlocked(menuApp)); });
             menu.Items.Add(new ToolStripSeparator());
-            window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages);
+            window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages, predictor);
             Item(menu, "Settings\u2026", window.Open).Font = new Font(menu.Font, FontStyle.Bold);
             builtIn = Item(menu, "Windows suggestions are on too: open their setting\u2026", delegate { Process.Start("ms-settings:typing"); });
             Item(menu, "Exit", ExitThread);
@@ -145,6 +147,7 @@ namespace Endless
             window.KeysRestored = delegate { popup.Invoke((Action)RegisterAll); };
             window.ChangeKey = delegate(int id, HotKey key) { return (bool)popup.Invoke((Func<bool>)delegate { return ChangeKey(id, key); }); };
             Log.Write("Started");
+            predictor.Apply();
 
             if (settings.FirstRun)
             {
@@ -262,6 +265,7 @@ namespace Endless
             tray.Visible = false;
             for (int id = 1; id <= HotKey.Jobs; id++) Native.UnregisterHotKey(hotkey.Handle, id);
             keyboard.Dispose();
+            predictor.Dispose();
             Log.Write("Stopped");
             base.ExitThreadCore();
         }

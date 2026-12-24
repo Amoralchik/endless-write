@@ -8,6 +8,8 @@ They are licensed under **CC BY-SA 4.0**, https://creativecommons.org/licenses/b
 - `en.txt`, `ru.txt` and `uk.txt` are modified versions made by `tests/BuildVocabulary.cs`: misspelled and foreign words
   removed, capitals restored, counts scaled, and in English some contractions and chat words added.
   They are shared under the same licence, CC BY-SA 4.0.
+- The optional local model, Gemma 3 270M by Google, is not part of this project. The app downloads it from https://huggingface.co/ggml-org/gemma-3-270m-GGUF
+  under the Gemma Terms of Use, https://ai.google.dev/gemma/terms.
 - Languages downloaded in the app come from the same place under the same licence.
 
 `en.fix.txt`, `ru.fix.txt` and `uk.fix.txt` were written for this project. The app reads only the short names (`en.txt`); the `_50k` files are for rebuilding them.

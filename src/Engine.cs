@@ -17,6 +17,42 @@ namespace Endless
     }
 
     /// <summary>Turns the word being typed into a few good suggestions. Not thread safe.</summary>
+    /// <summary>How well words fit after the sentence so far, according to the local model.</summary>
+    internal sealed class Fit
+    {
+        private readonly Dictionary<int, double> chances;
+        private readonly Func<List<string>, Dictionary<string, int>> firsts;
+        private readonly double least = 0;
+
+        /// <summary>Beginnings of words, and short whole words, with the logarithm of their chance.</summary>
+        internal readonly List<KeyValuePair<string, double>> Words;
+
+        /// <param name="chances">Logarithm of the chance of each piece the model can continue with.</param>
+        /// <param name="firsts">Finds the number of the first piece of words. Null when it cannot.</param>
+        internal Fit(Dictionary<int, double> chances, List<KeyValuePair<string, double>> words, Func<List<string>, Dictionary<string, int>> firsts)
+        {
+            this.chances = chances;
+            this.firsts = firsts;
+            Words = words;
+            foreach (double chance in chances.Values) least = Math.Min(least, chance);
+        }
+
+        /// <summary>The logarithm of the chance of each word, judged by its first piece. Null when unknown.</summary>
+        internal Dictionary<string, double> Of(List<string> words)
+        {
+            Dictionary<string, int> numbers = firsts(words);
+            if (numbers == null) return null;
+            Dictionary<string, double> found = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (string word in words)
+            {
+                int number;
+                double chance;
+                found[word] = numbers.TryGetValue(word, out number) && chances.TryGetValue(number, out chance) ? chance : least - 0.5;
+            }
+            return found;
+        }
+    }
+
     internal sealed class Engine
     {
         internal const int MaxWords = 3;
@@ -172,7 +208,8 @@ namespace Endless
         /// <param name="finished">The word was followed by a space, so only corrections make sense.</param>
         /// <param name="layout">Two-letter language of the active keyboard layout.</param>
         /// <param name="previous">The word before, see Pairs.Previous. Null when it says nothing.</param>
-        internal Advice Advise(string word, bool finished, string layout, string previous = null)
+        /// <param name="fit">Asked for the opinion of the local model once there are words to choose from. May return null.</param>
+        internal Advice Advise(string word, bool finished, string layout, string previous = null, Func<Fit> fit = null)
         {
             Advice advice = new Advice();
             word = word.Replace('\u2019', '\'');
@@ -278,13 +315,18 @@ namespace Endless
                 int byScore = scores[b].CompareTo(scores[a]);
                 return byScore != 0 ? byScore : String.CompareOrdinal(a, b);
             });
-            HashSet<string> shown = new HashSet<string>(StringComparer.Ordinal);
             string first = null, second = null;
+            foreach (string candidate in order)
+            {
+                if (language.Fixes.ContainsKey(candidate) || MatchCase(word, candidate) == word || (first != null && MatchCase(word, candidate) == MatchCase(word, first))) continue;
+                if (first == null) first = candidate; else { second = candidate; break; }
+            }
+            if (fit != null && order.Count > 1 && Judged(language.Code)) Reorder(order, scores, word, advice.Misspelled ? 0.3 : 0.5, fit());
+            HashSet<string> shown = new HashSet<string>(StringComparer.Ordinal);
             foreach (string candidate in order)
             {
                 string cased = MatchCase(word, candidate);
                 if (cased == word || language.Fixes.ContainsKey(candidate) || !shown.Add(cased)) continue;
-                if (first == null) first = candidate; else if (second == null) second = candidate;
                 advice.Words.Add(cased);
                 advice.Originals.Add(candidate);
                 if (advice.Words.Count == MaxWords) break;
@@ -295,6 +337,8 @@ namespace Endless
             advice.Certain = advice.Misspelled && !suspicious && first != null &&
                 (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f && (known != null || Usual(language, first)) &&
                           (second == null || scores[first] - scores[second] >= (costs[first] <= LikelySlip ? 1.6 : 3.2))));
+            // The model may put another word first, but it never makes a fix certain.
+            if (advice.Words.Count > 0 && first != null && advice.Originals[0] != first) advice.Certain = false;
             if (advice.Misspelled) PreferLearned(advice, word, finished);
             if (personal.Kept.Contains(word)) advice.Certain = false;
             return advice;
@@ -311,13 +355,43 @@ namespace Endless
 
         private const double OnItsOwn = 0.2;
 
+        // Languages in which the model was measured to help, with whole chat sentences. In Ukrainian its next words were no better.
+        private static bool Judged(string code) { return code == "en" || code == "ru" || code == "uk"; }
+        private static bool JudgedNext(string code) { return code == "en" || code == "ru"; }
+
+        /// <summary>Lets the model choose among the best words, never add one.</summary>
+        private static void Reorder(List<string> order, Dictionary<string, double> scores, string word, double weight, Fit fit)
+        {
+            if (fit == null) return;
+            List<string> best = order.GetRange(0, Math.Min(12, order.Count));
+            Dictionary<string, double> chances = fit.Of(best.ConvertAll<string>(delegate(string candidate) { return MatchCase(word, candidate); }));
+            if (chances == null) return;
+            Dictionary<string, double> mixed = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (string candidate in best) mixed[candidate] = scores[candidate] + weight * chances[MatchCase(word, candidate)];
+            best.Sort(delegate(string a, string b)
+            {
+                int byScore = mixed[b].CompareTo(mixed[a]);
+                return byScore != 0 ? byScore : String.CompareOrdinal(a, b);
+            });
+            for (int i = 0; i < best.Count; i++) order[i] = best[i];
+        }
+
         // Fine when typed, but not to be suggested out of the blue.
         private static readonly string[] Rude = "fuck shit bitch cunt nigg whore slut \u0431\u043b\u044f \u0445\u0443\u0439 \u0445\u0443\u0435 \u0445\u0443\u0451 \u043f\u0438\u0437\u0434 \u0435\u0431\u0430 \u0441\u0443\u043a\u0430".Split(' ');
 
         /// <summary>Words likely to come after this one; empty without a good guess.</summary>
-        internal List<string> Next(string previous, string layout)
+        internal List<string> Next(string previous, string layout, Func<Fit> fit = null)
         {
             List<string> found = new List<string>();
+            Fit opinion = fit == null || previous.Length == 0 ? null : fit();
+            if (opinion != null)
+                foreach (Language language in Candidates(previous, layout))
+                {
+                    if (!JudgedNext(language.Code) || language.Vocabulary == null) break;
+                    found = Next(language, previous, opinion);
+                    if (found.Count > 0) return found;
+                    break;
+                }
             if (previous.Length == 0) return found;
             foreach (Language language in Candidates(previous, layout))
             {
@@ -333,6 +407,44 @@ namespace Endless
             }
             return found;
         }
+
+        /// <summary>The usual followers and the short words the model expects, by both opinions.</summary>
+        private static List<string> Next(Language language, string previous, Fit fit)
+        {
+            Dictionary<string, double> scores = new Dictionary<string, double>(StringComparer.Ordinal);
+            Dictionary<string, double> shares = new Dictionary<string, double>(StringComparer.Ordinal);
+            List<KeyValuePair<string, double>> followers = language.Pairs == null ? null : language.Pairs.After(previous);
+            if (followers != null) foreach (KeyValuePair<string, double> follower in followers) { if (shares.Count == 25) break; shares[follower.Key] = follower.Value; }
+            Dictionary<string, double> chances = fit.Of(new List<string>(shares.Keys));
+            if (chances == null) return new List<string>();
+            foreach (KeyValuePair<string, double> likely in fit.Words)
+                if (likely.Value > -2 && !chances.ContainsKey(likely.Key) && language.Vocabulary.FrequencyOf(likely.Key) >= 4) chances[likely.Key] = likely.Value;
+            foreach (KeyValuePair<string, double> word in chances)
+            {
+                double share;
+                shares.TryGetValue(word.Key, out share);
+                scores[word.Key] = word.Value + NextShare * Math.Log10(share + 0.002);
+            }
+            List<string> order = new List<string>(scores.Keys);
+            order.Sort(delegate(string a, string b)
+            {
+                int byScore = scores[b].CompareTo(scores[a]);
+                return byScore != 0 ? byScore : String.CompareOrdinal(a, b);
+            });
+            List<string> found = new List<string>();
+            foreach (string word in order)
+            {
+                if (found.Count == MaxWords) break;
+                double share;
+                shares.TryGetValue(word, out share);
+                if (chances[word] < -1.7 && share < 0.03) continue;
+                string lower = word.ToLowerInvariant();
+                if (!Array.Exists(Rude, delegate(string rude) { return lower.StartsWith(rude, StringComparison.Ordinal); })) found.Add(word);
+            }
+            return found;
+        }
+
+        private const double NextShare = 0.2;
 
         /// <summary>Cost of the usual slips: a letter doubled, left out, swapped or hit next to the right one.</summary>
         private const float LikelySlip = 0.8f;
