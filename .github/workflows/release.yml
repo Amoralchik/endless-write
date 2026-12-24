@@ -1,0 +1,56 @@
+name: Release
+
+# Pushing a tag such as v1.3 builds the zip here, from the public source, and puts it in a draft release.
+# The attestation is GitHub's signed record of which commit the zip was built from.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: write # the draft release
+      id-token: write # signs the attestation
+      attestations: write # saves it
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # Fixed commits, because these run with the right to publish.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: cmd
+        run: .\Build.bat --quiet
+      - name: Test
+        shell: cmd
+        run: .\tests\Run.bat
+      - name: Check the version
+        shell: bash
+        run: |
+          built=$(powershell -NoProfile -Command "(Get-Item EndlessWrite.exe).VersionInfo.FileVersion" | tr -d '\r')
+          case "$built" in
+            "${TAG#v}.0"|"${TAG#v}.0.0") ;;
+            *) echo "::error::The tag is $TAG, but the app says $built."; exit 1 ;;
+          esac
+      - name: Pack
+        shell: bash
+        run: |
+          git archive --format=zip --prefix=EndlessWrite/ --add-file=EndlessWrite.exe -o "EndlessWrite-${TAG#v}.zip" HEAD \
+            CHANGELOG.md LICENSE README.md docs data/ATTRIBUTION.md data/{en,ru,uk}.txt data/{en,ru,uk}.fix.txt
+          sha256sum EndlessWrite.exe EndlessWrite-*.zip
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            EndlessWrite-*.zip
+            EndlessWrite.exe
+      - name: Draft the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" EndlessWrite-*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Endless Write ${TAG#v}" --generate-notes

@@ -8,11 +8,41 @@ Windows suggestions do not work, such as Discord. It runs offline. If you like, 
 ## Start
 
 Download the zip from [Releases](https://github.com/Amoralchik/endless-write/releases/latest) and unpack all of it into a
-folder that will stay there. It needs 64-bit Windows 10 or 11 and nothing else. Windows may warn that the publisher is
-unknown, because the app is not signed. To build it yourself instead, download the source and double-click `Build.bat`.
+folder that will stay there. It needs 64-bit Windows 10 or 11 and nothing else. Windows may warn you about it:
+[why, and what you can do](#can-i-trust-it).
 
 Double-click **`EndlessWrite.exe`**. A blue-violet icon <img src="docs/logo.svg" width="16" height="16" alt=""> appears near the clock. Click it for the settings, or right-click it
 to pause, or to turn suggestions on or off for the app you last typed in. Starting it a second time also opens the settings.
+
+## Can I trust it?
+
+A program that sees your key presses should have to answer that. [Privacy](#privacy) says what happens to them. You do not
+have to take its word for it:
+
+**Build it yourself.** This takes a minute and installs nothing, because the compiler is already part of Windows.
+
+1. Download the [source as a zip](https://github.com/Amoralchik/endless-write/archive/refs/heads/main.zip).
+2. Right-click the zip, choose **Properties**, tick **Unblock** if it is there, and press **OK**. Windows marks files from the
+   internet, and this removes the mark from the zip you chose to open.
+3. Right-click it again, choose **Extract All**, and pick a folder that will stay there.
+4. Open that folder and double-click `Build.bat`. When it says *Built EndlessWrite.exe*, double-click `EndlessWrite.exe` next to it.
+
+`Build.bat` is a short text file: right-click it and choose **Edit** to read it first.
+
+**Or check the download.** Releases after 1.2 are built by GitHub from the source here, not on the author's computer, and
+GitHub signs a record of it. With the [GitHub command line](https://cli.github.com) you can check that a zip is that one:
+
+```powershell
+gh attestation verify EndlessWrite-1.3.zip --repo Amoralchik/endless-write
+```
+
+This proves which source the zip was made from. It does not say that the source is good; for that, read it or ask someone who can.
+Key presses arrive in `src/Keyboard.cs`, and only `src/Packs.cs`, `src/Updates.cs` and `src/Ai.cs` connect to the internet.
+
+**About the blue window, "Windows protected your PC".** Windows shows it for programs that are not signed and that few people have
+downloaded yet. It does not mean that something bad was found. If you are happy with where your copy came from, choose **More info**, then
+**Run anyway**. If you are not, build it yourself. If Smart App Control is on in Windows 11, it may block the app with no such
+choice. Do not switch it off just for this app.
 
 ## Use
 

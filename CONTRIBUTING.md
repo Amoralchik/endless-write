@@ -20,8 +20,10 @@ through anything from that folder before you attach it: your own words and setti
 You need 64-bit Windows 10 or 11. There is nothing to install: the C# compiler is part of Windows.
 
 ```powershell
-.\Build.bat
+.\Build.bat --quiet
 ```
+
+Without `--quiet` it waits for a key at the end, for people who double-click it.
 
 This makes `EndlessWrite.exe` in the main folder. If the app was running, exit it and start it again to use the new version.
 
@@ -124,6 +126,15 @@ the rebuild uses that dictionary.
 2. Keep each pull request to one change, with its tests.
 3. Start the commit message with a short line saying what the change does, such as `Suggest missing commas`.
 4. Say what you tested, and in which apps if it affects typing.
+
+## Release
+
+1. Put the new version in `src/App.cs`, `src/app.manifest` and `CHANGELOG.md`, and merge that.
+2. Tag that commit on `main` and push the tag, for example `git tag v1.3` and `git push origin v1.3`.
+3. GitHub builds and tests it, signs a record of the build, and makes a draft release. Edit its notes and publish it.
+
+Do not replace the zip with one built on your own computer: the README promises that it comes from GitHub, and the check
+described there would fail.
 
 ## Licence
 
