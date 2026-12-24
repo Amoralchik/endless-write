@@ -37,7 +37,7 @@ gh attestation verify EndlessWrite-1.3.zip --repo Amoralchik/endless-write
 ```
 
 This proves which source the zip was made from. It does not say that the source is good; for that, read it or ask someone who can.
-Key presses arrive in `src/Keyboard.cs`, and only `src/Packs.cs`, `src/Updates.cs` and `src/Ai.cs` connect to the internet.
+Key presses arrive in `src/Keyboard.cs`, and only `src/Packs.cs`, `src/Updates.cs`, `src/Ai.cs` and, to download the local model, `src/Predictor.cs` connect to the internet.
 
 **About the blue window, "Windows protected your PC".** Windows shows it for programs that are not signed and that few people have
 downloaded yet. It does not mean that something bad was found. If you are happy with where your copy came from, choose **More info**, then
@@ -139,6 +139,12 @@ only a list of a few MB saying which words follow each other, and uses it to pic
 
 <img src="docs/languages.png" width="660" alt="The Languages page, with English, Russian and Ukrainian switched on and more to download">
 
+**Local model**: optional, and off until you set it up. A small AI model (Gemma 3 270M) reads the sentence so far and picks the suggestions that fit it.
+It needs [llama.cpp](https://github.com/ggml-org/llama.cpp), a free program. The page says whether you have it, lets you choose another copy, and downloads the model (292 MB).
+In a test with 40 chat sentences for each language, the right next word was among the three suggestions 44% of the time instead of 23% in English, and 22% instead of 20% in Russian. After two letters the right
+word came first 40% instead of 34% in English, 38% instead of 31% in Russian, and 35% instead of 33% in Ukrainian. Next words in Ukrainian and all other languages do not use it.
+It runs on the processor, and uses about 550 MB of memory while it is on. It never makes an automatic fix by itself.
+
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
 The typos you corrected are listed below them, and can be deleted. So are the words you brought back after an automatic fix.
 
@@ -157,7 +163,9 @@ offers a fix when such a word is one slip away from a common one.
 ## Privacy
 
 The app sees key presses, because that is how it knows the current word. It keeps the last 200 characters in memory only,
-and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, when you press **Check for updates**, and for AI rewriting.
+and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, when you download the local model from Hugging Face, when you press **Check for updates**, and for AI rewriting.
+
+The local model gets the text before the caret, up to those 200 characters. It runs in llama.cpp on this computer, which only accepts questions from this app.
 
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
@@ -187,6 +195,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Shortcuts.cs` | Short words that stand for a longer text |
 | `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
+| `src/Predictor.cs` | Runs the local model and asks which words fit |
 | `src/HotKey.cs` | The key combinations that work in every app |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |

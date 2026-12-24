@@ -13,7 +13,7 @@ namespace Endless
         internal bool BuiltIn { get { return Code == "en" || Code == "ru" || Code == "uk"; } }
     }
 
-    /// <summary>Languages that can be added. The only code that uses the network, and only when asked to.</summary>
+    /// <summary>Languages that can be added. Uses the network only when asked to.</summary>
     internal sealed class Packs
     {
         private const string Source = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/{0}/{0}_50k.txt";
