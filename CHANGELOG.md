@@ -5,6 +5,7 @@ The app shows this list on the last page of its settings.
 ## 1.4
 
 - Local model: a small AI model on your computer can pick the words that fit your sentence. Optional, offline, and set up in Settings, Local model. It needs llama.cpp.
+- AI rewriting on this computer: choose from a list of the models you already have, or download one. The app starts and closes it by itself, and no address is needed.
 
 ## 1.3
 

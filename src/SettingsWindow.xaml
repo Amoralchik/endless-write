@@ -58,6 +58,8 @@
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF5D5FEF" Offset="0"/><GradientStop Color="#005D5FEF" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavLanguages}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF0E9384" Offset="0"/><GradientStop Color="#000E9384" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavModel}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF1593B8" Offset="0"/><GradientStop Color="#001593B8" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavWords}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFD0457E" Offset="0"/><GradientStop Color="#00D0457E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavTypos}" Value="True"><Setter Property="Background"><Setter.Value>
@@ -320,8 +322,6 @@
         <RadioButton Style="{StaticResource Key}" GroupName="AiService" Tag="local" Content="On this computer"/>
       </WrapPanel>
       <TextBlock DockPanel.Dock="Top" x:Name="AiServiceNote" Style="{StaticResource Note}" Margin="0,0,0,12"/>
-      <StackPanel DockPanel.Dock="Top" x:Name="AiAddressRow" Margin="0,0,0,12">
-        <TextBlock Text="Address" Margin="0,0,0,4"/><TextBox x:Name="AiAddress" AutomationProperties.Name="Address"/></StackPanel>
       <StackPanel DockPanel.Dock="Top" x:Name="AiKeyRow" Margin="0,0,0,14">
         <TextBlock Style="{StaticResource Sub}" Text="API key" Margin="0,0,0,6"/>
         <DockPanel x:Name="AiKeySaved" MinHeight="34">
@@ -347,13 +347,25 @@
         <Path Data="M 6,1 A 5,5 0 1 1 5.99,1 M 9.7,9.7 L 14,14" Stroke="{DynamicResource Muted}" StrokeThickness="1.6" Width="15" Height="15" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
         <TextBlock x:Name="AiSearchHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="36,0,12,0" Text="Search models"/>
       </Grid>
+      <WrapPanel DockPanel.Dock="Top" x:Name="AiLocalTools" Margin="0,4,0,0">
+        <Button x:Name="AiSetUp" Style="{StaticResource Primary}" Content="Set up llama.cpp" Margin="0,0,8,8"/>
+        <Button x:Name="AiPickFile" Content="Choose a file&#x2026;" Margin="0,0,8,8" AutomationProperties.Name="Choose a model file"/>
+        <Button x:Name="AiOtherServer" Content="Another server&#x2026;" Margin="0,0,8,8"/>
+        <Button x:Name="AiRefresh" Content="Look again" Margin="0,0,8,8" AutomationProperties.Name="Look for models again"/>
+      </WrapPanel>
+      <DockPanel DockPanel.Dock="Top" x:Name="AiAddressRow" Margin="0,0,0,8">
+        <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Note}" Margin="0,4,0,0" Text="Ollama, LM Studio and llama.cpp are found by themselves while they run. For another program with an OpenAI-compatible server, type its address. Your text goes to that address."/>
+        <Button x:Name="AiAddressSave" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Connect" Margin="8,0,0,0"/>
+        <TextBox x:Name="AiAddress" AutomationProperties.Name="Address of the server"/></DockPanel>
       <CheckBox DockPanel.Dock="Top" x:Name="AiQuick" Margin="0,4,8,6"><TextBlock Text="Only models that can answer without thinking first (faster)"/></CheckBox>
       <TextBlock DockPanel.Dock="Top" x:Name="AiListNote" Style="{StaticResource Note}" Margin="0,2,0,4" AutomationProperties.LiveSetting="Polite"/>
       <ItemsControl x:Name="AiModels" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{Binding Head}" Margin="12,14,0,6" Visibility="{Binding HasHead, Converter={StaticResource Show}}"/>
         <Border Style="{StaticResource Row}" Padding="12,6"><DockPanel>
-          <Button DockPanel.Dock="Right" MinWidth="84" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
+          <Button DockPanel.Dock="Right" MinWidth="84" Tag="use" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
+          <Button DockPanel.Dock="Right" Tag="delete" Style="{StaticResource Quiet}" Content="Delete" Visibility="{Binding CanDelete, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding DeleteName}"/>
           <StackPanel VerticalAlignment="Center" Margin="0,0,12,0"><TextBlock Text="{Binding Id}"/><TextBlock Style="{StaticResource Note}" Text="{Binding Speed}" Visibility="{Binding HasSpeed, Converter={StaticResource Show}}"/></StackPanel>
-        </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+        </DockPanel></Border></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
   </Grid>
 </Window>

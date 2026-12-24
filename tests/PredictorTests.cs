@@ -22,7 +22,7 @@ namespace Endless { static class PredictorTests {
             var o = Encoding.UTF8.GetBytes(said); c.Response.OutputStream.Write(o, 0, o.Length); c.Response.Close(); } }
 
     static int Real(string folder) {
-        var settings = new Settings(Path.Combine(folder, "settings.txt")); settings.LocalModel = true; using (var p = new Predictor(settings, folder)) { p.Apply(); for (int i = 0; i < 600 && p.State == Predictor.Starting; i++) Thread.Sleep(100); Check(p.State == Predictor.Ready, "real: " + p.State + " with " + Predictor.FindRuntime(""));
+        var settings = new Settings(Path.Combine(folder, "settings.txt")); settings.LocalModel = true; using (var p = new Predictor(settings, folder)) { p.Apply(); for (int i = 0; i < 600 && p.State == Predictor.Starting; i++) Thread.Sleep(100); Check(p.State == Predictor.Ready, "real: " + p.State + " with " + Llama.FindRuntime(""));
             var fit = p.Ask("Please send me the", 5000); var of = fit == null ? null : fit.Of(new List<string> { "link", "drink" }); Check(of != null && of["link"] > of["drink"], "real: link fits better than drink"); }
         Console.WriteLine(failures == 0 ? "PASS real model" : failures + " FAILED"); return failures; }
 
@@ -32,7 +32,7 @@ namespace Endless { static class PredictorTests {
         string file = Path.Combine(folder, "settings.txt"), fake = Path.Combine(folder, "llama-server.exe"), other = Path.Combine(folder, "notes.exe"); File.Copy(Assembly.GetExecutingAssembly().Location, fake); File.WriteAllText(other, "x");
         var settings = new Settings(file); settings.Save(); var predictor = new Predictor(settings, folder); var own = new PersonalWords(null); var packs = new Packs(Path.Combine(folder, "languages"), a[0]);
         // finding it
-        Check(Predictor.FindRuntime(fake) == fake && !Predictor.IsRuntime(other) && !Predictor.IsRuntime(null) && !Predictor.IsRuntime(Path.Combine(folder, "llama.exe")), "only llama.cpp counts"); Environment.SetEnvironmentVariable("PATH", "|bad|;;relative;\"" + folder + "\""); Check(Predictor.FindRuntime("") == fake && Predictor.FindRuntime(@"C:\gone\llama-server.exe") == fake, "found on the path: " + Predictor.FindRuntime(""));
+        Check(Llama.FindRuntime(fake) == fake && !Llama.IsRuntime(other) && !Llama.IsRuntime(null) && !Llama.IsRuntime(Path.Combine(folder, "llama.exe")), "only llama.cpp counts"); Environment.SetEnvironmentVariable("PATH", "|bad|;;relative;\"" + folder + "\""); Check(Llama.FindRuntime("") == fake && Llama.FindRuntime(@"C:\gone\llama-server.exe") == fake, "found on the path: " + Llama.FindRuntime(""));
         // a backup may not choose a program
         settings.LlamaPath = fake; settings.LocalModel = true; Check(!settings.Lines(false).Exists(l => l.Contains("llama") || l.Contains("local-model")), "not in a backup"); settings.Apply(new List<string> { "llama-path=" + other, "local-model=off" }); Check(settings.LlamaPath == fake && settings.LocalModel && new Settings(file).LlamaPath == fake && new Settings(file).LocalModel, "not from a backup"); settings.LocalModel = false; settings.LlamaPath = ""; settings.Save();
         // the page

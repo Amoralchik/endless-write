@@ -123,6 +123,10 @@ namespace Endless
 
         internal volatile string AiService = "anthropic";
         internal volatile string AiAddress = Endless.AiService.Local.Address;
+        /// <summary>The model file the app runs itself for rewriting. Empty when a server at AiAddress is used.</summary>
+        internal volatile string AiFile = "";
+        /// <summary>A server the user typed, looked at besides the usual ones.</summary>
+        internal volatile string AiOther = "";
         internal volatile string AiStyle = "improve", AiTone = "keep";
         private readonly Dictionary<string, string> aiModels = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> aiKeys = new Dictionary<string, string>(StringComparer.Ordinal); // Encrypted.
@@ -147,10 +151,10 @@ namespace Endless
                 string name = line.Substring(0, equals).Trim();
                 if (name.StartsWith("ai-key-", StringComparison.Ordinal)) return false;
                 // A backup must not choose a program to run.
-                if (name == "llama-path" || name == "local-model") return false;
+                if (name == "llama-path" || name == "local-model" || name == "ai-file") return false;
                 // The window says "on this computer" for this address, so a file from elsewhere may not point it to another one.
                 Uri uri;
-                return name != "ai-address" || (Uri.TryCreate(Ai.FullAddress(line.Substring(equals + 1)), UriKind.Absolute, out uri) && uri.IsLoopback);
+                return (name != "ai-address" && name != "ai-other") || (Uri.TryCreate(Ai.FullAddress(line.Substring(equals + 1)), UriKind.Absolute, out uri) && uri.IsLoopback);
             });
             lock (gate)
             {
@@ -188,6 +192,8 @@ namespace Endless
                 else if (name == "check-key") CheckKey = HotKey.Parse(value) ?? HotKey.Check;
                 else if (name == "ai-service") AiService = value;
                 else if (name == "ai-address") AiAddress = value;
+                else if (name == "ai-file") AiFile = value;
+                else if (name == "ai-other") AiOther = value;
                 else if (name == "ai-style") AiStyle = value;
                 else if (name == "ai-tone") AiTone = value;
                 else if (name.StartsWith("ai-model-")) aiModels[name.Substring(9)] = value;
@@ -196,6 +202,8 @@ namespace Endless
                 else if (name == "block") blocked.Add(value);
                 else if (name == "allow") blocked.Remove(value);
             }
+            // Older versions had only one address.
+            if (AiOther.Length == 0 && !LocalModels.IsUsual(AiAddress)) AiOther = AiAddress;
             if (ToggleKey.Same(RewriteKey)) { ToggleKey = HotKey.Toggle; RewriteKey = HotKey.Rewrite; }
             // Somebody may have chosen the usual keys for something else before there was anything to check with.
             for (char other = 'F'; CheckKey.Same(ToggleKey) || CheckKey.Same(RewriteKey); other++) CheckKey = HotKey.From(HotKey.Ctrl | HotKey.Alt, other);
@@ -237,6 +245,14 @@ namespace Endless
         {
             lock (gate) aiModels[service.Id] = model.Trim();
             Save();
+        }
+
+        /// <summary>Chooses what rewrites on this computer: a file, or a model of the server at an address.</summary>
+        internal void SetLocal(string file, string address, string model)
+        {
+            AiFile = file;
+            if (file.Length == 0) AiAddress = address;
+            SetAiModel(Endless.AiService.Local, file.Length > 0 ? "" : model);
         }
 
         /// <summary>Empty when there is none, or when it was saved by another Windows account.</summary>
@@ -285,6 +301,8 @@ namespace Endless
             text.AppendLine("check-key=" + CheckKey);
             text.AppendLine("ai-service=" + AiService);
             text.AppendLine("ai-address=" + AiAddress);
+            if (AiOther.Length > 0) text.AppendLine("ai-other=" + AiOther);
+            if (keys && AiFile.Length > 0) text.AppendLine("ai-file=" + AiFile);
             text.AppendLine("ai-style=" + AiStyle);
             text.AppendLine("ai-tone=" + AiTone);
             lock (gate)
