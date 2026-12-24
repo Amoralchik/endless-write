@@ -61,6 +61,7 @@ fails before you changed anything, add that language in Windows settings.
 | Mixed-up words | `tests/MixupsTests.cs` |
 | Next words and the word before | `tests/PairsTests.cs` |
 | The local model | `tests/PredictorTests.cs` (add `MODEL_FOLDER` to try a real one) |
+| Models for rewriting on this computer | `tests/LocalModelsTests.cs` (add `MODEL_FILE` to rewrite with a real one) |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |
 | Practising typos | `tests/PracticeTests.cs` |

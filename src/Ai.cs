@@ -27,7 +27,7 @@ namespace Endless
         internal static readonly AiService Local = new AiService
         {
             Id = "local", Name = "this computer", Address = "http://localhost:11434/v1", Model = "",
-            About = "Free and private: works with Ollama, LM Studio (http://localhost:1234/v1) and other programs that offer an OpenAI-compatible server. Your text goes only to the address below."
+            About = "Free and private. Choose a model below: the app starts it when you rewrite, and closes it when it is no longer needed."
         };
         internal static readonly AiService[] All = new AiService[] { Anthropic, OpenRouter, Local };
 
@@ -120,7 +120,10 @@ namespace Endless
         private static volatile AiModel[] catalogue;
 
         private readonly AiService service;
-        private readonly string address, model, key;
+        private readonly string model, file; // The file is null unless the app runs the model itself.
+        private string address, key;
+        /// <summary>Runs model files. Null in most tests.</summary>
+        internal static ModelServer Server;
         private readonly OwnStyles own;      // Null while only a key is checked.
         private volatile HttpWebRequest current;
         private volatile bool cancelled;
@@ -130,9 +133,23 @@ namespace Endless
             service = AiService.Find(settings.AiService);
             own = settings.OwnStyles;
             address = service == AiService.Local ? FullAddress(settings.AiAddress) : service.Address;
-            model = settings.AiModel(service);
+            file = service == AiService.Local && settings.AiFile.Length > 0 ? settings.AiFile : null;
+            model = file != null ? Path.GetFileNameWithoutExtension(file) : settings.AiModel(service);
             key = service == AiService.Local ? "" : settings.AiKey(service);
         }
+
+        /// <summary>For looking at what a server on this computer has.</summary>
+        private Ai(string address)
+        {
+            service = AiService.Local;
+            this.address = FullAddress(address);
+            key = model = "";
+            patience = 4000;
+        }
+
+        internal static AiModel[] ModelsAt(string address) { return new Ai(address).Models(); }
+
+        private readonly int patience = 20000; // Milliseconds for questions without a text.
 
         private Ai(AiService service, string key)
         {
@@ -148,6 +165,8 @@ namespace Endless
             get
             {
                 if (service != AiService.Local && key.Length == 0) return "Add your " + service.Name + " key first.";
+                if (file != null && !File.Exists(file)) return "The model file is no longer there. Choose another model first.";
+                if (file != null && (Server == null || !Server.Possible)) return "Set up llama.cpp on the page Local model first.";
                 return model.Length == 0 ? "Choose a model first." : null;
             }
         }
@@ -182,6 +201,9 @@ namespace Endless
             return Uri.TryCreate(address, UriKind.Absolute, out uri) && uri.AbsolutePath == "/" ? address + "/v1" : address;
         }
 
+        /// <summary>Loads a model file already, because that takes a while. Sends no text.</summary>
+        internal void Warm() { if (file != null && Missing == null) Server.Warm(file); }
+
         internal void Cancel()
         {
             cancelled = true;
@@ -211,6 +233,14 @@ namespace Endless
         internal string Rewrite(string text, string style, string tone, Action<string> progress)
         {
             if (Missing != null) throw new AiException(Missing);
+            if (file == null) return Send(text, style, tone, progress);
+            Server.Begin(file, delegate { return cancelled; }, out address, out key);
+            try { return Send(text, style, tone, progress); }
+            finally { Server.Done(); }
+        }
+
+        private string Send(string text, string style, string tone, Action<string> progress)
+        {
             string trimmed = text.Trim();
             Dictionary<string, object> body = new Dictionary<string, object>();
             body["model"] = model;
@@ -233,6 +263,15 @@ namespace Endless
             {
                 path = "/chat/completions";
                 body["messages"] = new object[] { Message("system", system), user };
+                if (file != null)
+                {
+                    // Otherwise some models think out loud, right in the answer.
+                    body["chat_template_kwargs"] = Pair("enable_thinking", false);
+                    body["max_tokens"] = 1000 + 2 * trimmed.Length;
+                    body["temperature"] = 0.2;
+                    // Small models forget what was said before a text, and like to answer in English.
+                    if (mine == null) user["content"] += "\n" + Reminder(trimmed);
+                }
                 if (service == AiService.OpenRouter)
                 {
                     body["max_tokens"] = MaxTokens;
@@ -288,11 +327,20 @@ namespace Endless
             Log.Write("Rewrite with " + model + ": first words after " + started + " ms, done after " + clock.ElapsedMilliseconds + " ms");
 
             if (ending == "refusal" || ending == "content_filter") throw new AiException("The AI declined to rewrite this text.");
+            if (ending == "length" && file != null) throw new AiException("The model wrote far too much instead of a rewritten text. Try again, or choose another model in Settings, AI rewriting.");
             if (ending == "max_tokens" || ending == "length") throw new AiException("The answer was cut short. Select a smaller piece of text and try again.");
             if (ending == null) throw new AiException("The connection was lost before the answer was complete. Try again.");
             string result = Tidy(answer.ToString()).TrimEnd();
             if (result.Length == 0) throw new AiException("The AI sent back an empty answer. Try again, or choose another model.");
             return result;
+        }
+
+        /// <summary>Names the language only where the letters leave no doubt.</summary>
+        internal static string Reminder(string text)
+        {
+            string language = Regex.IsMatch(text, "[\u0456\u0457\u0454\u0491]", RegexOptions.IgnoreCase) && !Regex.IsMatch(text, "[\u044B\u044D\u0451\u044A\u045E]", RegexOptions.IgnoreCase) ? "Ukrainian"
+                : Regex.IsMatch(text, "[\u044B\u044D\u0451]", RegexOptions.IgnoreCase) && !Regex.IsMatch(text, "[\u0456\u045E]", RegexOptions.IgnoreCase) ? "Russian" : null;
+            return "Reply with the edited text only, " + (language != null ? "in " + language + ", the language of the text" : "in the same language as the text above. Do not translate it") + ". Keep every name, @mention, link and emoji.";
         }
 
         internal static bool CanFallBack(string model)
@@ -388,7 +436,7 @@ namespace Endless
                 request.AllowAutoRedirect = false; // Never carry the key or the text to another address.
                 request.ServicePoint.Expect100Continue = false;
                 // A model on this computer may first have to be loaded from disk.
-                request.Timeout = request.ReadWriteTimeout = body == null ? 20000 : 180000;
+                request.Timeout = request.ReadWriteTimeout = body == null ? patience : 180000;
                 if (service == AiService.Anthropic)
                 {
                     request.Headers["x-api-key"] = key;
@@ -439,7 +487,7 @@ namespace Endless
         private string Unreachable(WebExceptionStatus status)
         {
             if (status == WebExceptionStatus.Timeout) return "No answer in time. Try again.";
-            return service == AiService.Local ? "Nothing answers at " + address + ". Is Ollama or LM Studio running, with its server on?"
+            return service == AiService.Local ? (file != null ? "The model stopped. Try again, or choose a smaller one in Settings, AI rewriting." : "Nothing answers at " + address + ". Start that program, or choose another model in Settings, AI rewriting.")
                 : "Could not reach " + service.Name + ". Check your internet connection and try again.";
         }
 

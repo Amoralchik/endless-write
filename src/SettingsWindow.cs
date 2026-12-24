@@ -99,12 +99,20 @@ namespace Endless
     {
         internal AiModel Model;
         internal bool Chosen, Typed;
+        internal LocalModel Local;           // Set for models on this computer.
+        internal string Detail;
+        internal int Percent = -1;           // While it is being downloaded.
+        /// <summary>The title of a group, on its first row.</summary>
+        public string Head { get; internal set; }
+        public bool HasHead { get { return Head != null; } }
         public string Id { get { return Typed ? "Use \u201C" + Model.Id + "\u201D as typed" : Model.Id; } }
-        public string Speed { get { return Model.AlwaysThinks ? "Always thinks before it answers, so it is slow" : ""; } }
+        public string Speed { get { return Detail ?? (Model.AlwaysThinks ? "Always thinks before it answers, so it is slow" : ""); } }
         public bool HasSpeed { get { return Speed.Length > 0; } }
-        public string Action { get { return Chosen ? "In use" : "Use"; } }
+        public string Action { get { return Percent >= 0 ? "Stop, " + Percent + "%" : Local != null && Local.Download != null ? "Download" : Chosen ? "In use" : "Use"; } }
         public string ActionName { get { return Action + " " + Model.Id; } }
         public bool Ready { get { return !Chosen; } }
+        public bool CanDelete { get { return Local != null && Local.Own; } }
+        public string DeleteName { get { return "Delete " + Model.Id; } }
     }
 
     /// <summary>Settings, languages and personal words. Lives on its own thread so it can never slow typing down.</summary>
@@ -116,6 +124,7 @@ namespace Endless
         private readonly Packs packs;
         private readonly Action languagesChanged;
         private readonly Predictor predictor; // Null in most tests.
+        private readonly string modelFolder;
         private readonly object gate = new object();
         private Dispatcher dispatcher;
 
@@ -140,7 +149,7 @@ namespace Endless
         internal Func<bool> IsRunning;
         internal Action Toggle;
 
-        internal SettingsWindow(Settings settings, PersonalWords personal, Shortcuts shortcuts, Packs packs, Action languagesChanged, Predictor predictor = null)
+        internal SettingsWindow(Settings settings, PersonalWords personal, Shortcuts shortcuts, Packs packs, Action languagesChanged, Predictor predictor = null, string modelFolder = null)
         {
             this.settings = settings;
             this.personal = personal;
@@ -148,6 +157,7 @@ namespace Endless
             this.packs = packs;
             this.languagesChanged = languagesChanged;
             this.predictor = predictor;
+            this.modelFolder = modelFolder;
             if (predictor != null) predictor.Changed += delegate
             {
                 Window open = Window;
@@ -635,8 +645,18 @@ namespace Endless
             }
             TextBox address = Part<TextBox>("AiAddress"), search = Part<TextBox>("AiSearch");
             PasswordBox key = Part<PasswordBox>("AiKey");
-            address.TextChanged += delegate { if (!filling) { settings.AiAddress = address.Text.Trim(); settings.Save(); } };
-            address.LostKeyboardFocus += delegate { if (Window != null) LoadModels(); };
+            Action connect = delegate { settings.AiOther = address.Text.Trim(); settings.Save(); LoadModels(); };
+            address.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) connect(); };
+            Part<Button>("AiAddressSave").Click += delegate { connect(); };
+            Part<Button>("AiOtherServer").Click += delegate
+            {
+                FrameworkElement row = Part<FrameworkElement>("AiAddressRow");
+                row.Visibility = row.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+                if (row.Visibility == Visibility.Visible) address.Focus();
+            };
+            Part<Button>("AiRefresh").Click += delegate { LoadModels(); };
+            Part<Button>("AiSetUp").Click += delegate { Part<RadioButton>("NavModel").IsChecked = true; };
+            Part<Button>("AiPickFile").Click += delegate { PickFile(); };
             key.PasswordChanged += delegate
             {
                 Part<TextBlock>("AiKeyHint").Visibility = key.Password.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -658,6 +678,7 @@ namespace Endless
             {
                 ModelRow row = ((FrameworkElement)e.OriginalSource).DataContext as ModelRow;
                 if (row == null) return;
+                if (row.Local != null) { ActLocal(row, (string)((FrameworkElement)e.OriginalSource).Tag); return; }
                 settings.SetAiModel(service, row.Model.Id);
                 if (row.Typed) search.Clear();
                 ShowModel();
@@ -672,10 +693,11 @@ namespace Endless
             service = chosen;
             filling = true;
             Part<TextBlock>("AiServiceNote").Text = chosen.About;
-            Part<TextBox>("AiAddress").Text = settings.AiAddress;
+            Part<TextBox>("AiAddress").Text = settings.AiOther;
             Part<TextBox>("AiSearch").Text = "";
             filling = false;
-            Part<FrameworkElement>("AiAddressRow").Visibility = chosen == AiService.Local ? Visibility.Visible : Visibility.Collapsed;
+            Part<FrameworkElement>("AiAddressRow").Visibility = Visibility.Collapsed;
+            Part<FrameworkElement>("AiLocalTools").Visibility = chosen == AiService.Local ? Visibility.Visible : Visibility.Collapsed;
             Part<FrameworkElement>("AiKeyRow").Visibility = chosen == AiService.Local ? Visibility.Collapsed : Visibility.Visible;
             Part<FrameworkElement>("AiQuick").Visibility = chosen == AiService.OpenRouter ? Visibility.Visible : Visibility.Collapsed;
             ShowKey(settings.AiKey(chosen).Length == 0, "");
@@ -723,6 +745,7 @@ namespace Endless
 
         private void ShowModel()
         {
+            if (service == AiService.Local) { ShowLocal(); return; }
             string id = settings.AiModel(service);
             AiModel known = Array.Find(models, delegate(AiModel m) { return m.Id == id; });
             Part<TextBlock>("AiModel").Text = id.Length == 0 ? "None chosen yet" : id;
@@ -733,6 +756,7 @@ namespace Endless
 
         private void LoadModels()
         {
+            if (service == AiService.Local) { LoadLocal(); return; }
             Ai ai = new Ai(settings);
             models = new AiModel[0];
             listProblem = "Loading the list\u2026";
@@ -741,7 +765,7 @@ namespace Endless
             Ask(delegate { return ai.Models(); }, delegate(AiModel[] found, AiException problem)
             {
                 models = found ?? new AiModel[0];
-                listProblem = problem != null ? problem.Message : models.Length == 0 ? "No models there yet. Download one in Ollama or LM Studio first." : null;
+                listProblem = problem != null ? problem.Message : models.Length == 0 ? "The service has no models." : null;
                 ShowModel();
                 FilterModels();
             });
@@ -749,6 +773,7 @@ namespace Endless
 
         private void FilterModels()
         {
+            if (service == AiService.Local) { FilterLocal(); return; }
             string[] parts = Part<TextBox>("AiSearch").Text.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             string typed = Part<TextBox>("AiSearch").Text.Trim(), chosen = settings.AiModel(service);
             bool quick = service == AiService.OpenRouter && Part<CheckBox>("AiQuick").IsChecked == true, exact = false;
@@ -765,7 +790,169 @@ namespace Endless
             if (typed.Length > 0 && typed.IndexOf(' ') < 0 && !exact) rows.Add(new ModelRow { Model = new AiModel { Id = typed }, Typed = true, Chosen = typed == chosen });
             Part<ItemsControl>("AiModels").ItemsSource = rows;
             Part<TextBlock>("AiSearchHint").Text = models.Length > 0 ? "Search " + models.Length + " models" : "Search models, or type a name";
+            Part<TextBlock>("AiListNote").Visibility = Visibility.Visible;
             Part<TextBlock>("AiListNote").Text = listProblem ?? (count == 0 ? "No model matches." : count == 1 ? "1 model" : count + " models");
+        }
+
+        // ---- Models on this computer ----------------------------------------------------------------
+
+        private List<LocalModel> locals = new List<LocalModel>();
+        private bool looking;
+        private string localMessage = "";
+        private LocalModel fetching;         // Being downloaded, also with the window closed.
+        private int fetched;
+        private volatile bool stopFetching;
+
+        /// <summary>Tests replace this. Returns null when nothing was chosen.</summary>
+        internal Func<Window, string> AskModel = delegate(Window owner)
+        {
+            Microsoft.Win32.OpenFileDialog dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose a model", Filter = "Models for llama.cpp|*.gguf" };
+            return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+        };
+
+        private void ShowLocal()
+        {
+            Ai ai = new Ai(settings);
+            string missing = ai.Missing;
+            Part<TextBlock>("AiModel").Text = ai.ModelName.Length == 0 ? "None chosen yet" : ai.ModelName;
+            Part<Button>("AiTry").IsEnabled = missing == null;
+            Part<TextBlock>("AiNote").Text = localMessage.Length > 0 ? localMessage : ai.ModelName.Length == 0 ? "Choose one from the list below." : missing ?? "";
+            Part<Button>("AiSetUp").Visibility = Llama.FindRuntime(settings.LlamaPath) == null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void LoadLocal()
+        {
+            string other = settings.AiOther, used = settings.AiAddress, file = settings.AiFile;
+            looking = true;
+            localMessage = "";
+            ShowLocal();
+            FilterLocal();
+            Ask(delegate
+            {
+                List<LocalModel> all = LocalModels.Running(other, used);
+                all.AddRange(LocalModels.Installed(modelFolder ?? "", file));
+                return all;
+            }, delegate(List<LocalModel> found, AiException problem)
+            {
+                locals = found ?? new List<LocalModel>();
+                looking = false;
+                ShowLocal();
+                FilterLocal();
+            });
+        }
+
+        private bool InUse(LocalModel model)
+        {
+            if (model.File != null) return String.Equals(settings.AiFile, model.File, StringComparison.OrdinalIgnoreCase);
+            return settings.AiFile.Length == 0 && settings.AiModel(AiService.Local) == model.Name && LocalModels.Plain(settings.AiAddress) == LocalModels.Plain(model.Address);
+        }
+
+        private void FilterLocal()
+        {
+            string[] parts = Part<TextBox>("AiSearch").Text.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            List<LocalModel> all = new List<LocalModel>(locals);
+            foreach (LocalModel offer in LocalModels.Offers)
+                if (modelFolder != null && !locals.Exists(delegate(LocalModel model) { return model.File != null && Path.GetFileName(model.File).Equals(offer.File, StringComparison.OrdinalIgnoreCase); })) all.Add(offer);
+            List<ModelRow> rows = new List<ModelRow>();
+            string last = null;
+            foreach (LocalModel model in all)
+            {
+                string size = model.Size > 0 ? (model.Size / 1e9).ToString("0.0") + " GB" : "";
+                string searched = model.Name + " " + model.Source;
+                if (!Array.TrueForAll(parts, delegate(string part) { return searched.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0; })) continue;
+                string head = model.Download != null ? "To download" : model.File != null ? "On your disk" : "Running now";
+                ModelRow row = new ModelRow { Model = new AiModel { Id = model.Name }, Local = model, Chosen = model.Download == null && InUse(model), Head = head == last ? null : head };
+                row.Detail = model.Download != null ? size + " from Hugging Face, " + model.About : model.File != null ? (size.Length > 0 ? size + ", " : "") + model.Source : "In " + model.Source;
+                if (model == fetching) row.Percent = fetched;
+                last = head;
+                rows.Add(row);
+            }
+            Part<ItemsControl>("AiModels").ItemsSource = rows;
+            Part<TextBlock>("AiSearchHint").Text = "Search models on this computer";
+            Part<TextBlock>("AiListNote").Text = looking ? "Looking for models\u2026" : rows.Count == 0 ? (parts.Length > 0 ? "No model matches." : "No models found. Choose a file, or start Ollama or LM Studio and look again.") : "";
+            Part<TextBlock>("AiListNote").Visibility = Part<TextBlock>("AiListNote").Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void PickFile()
+        {
+            string file = AskModel(Window);
+            if (file == null) return;
+            long size;
+            if (!LocalModels.CanChat(file, out size))
+            {
+                localMessage = "That file cannot rewrite text. Choose a GGUF model made for chatting, often marked \u201Cit\u201D or \u201Cinstruct\u201D.";
+                ShowLocal();
+                return;
+            }
+            settings.SetLocal(file, "", "");
+            LoadLocal();
+        }
+
+        private void ActLocal(ModelRow row, string action)
+        {
+            LocalModel model = row.Local;
+            localMessage = "";
+            if (action == "delete") DeleteLocal(model);
+            else if (model.Download != null)
+            {
+                if (model == fetching) stopFetching = true;
+                else if (fetching == null) Fetch(model);
+            }
+            else settings.SetLocal(model.File ?? "", model.Address ?? "", model.Name);
+            ShowLocal();
+            FilterLocal();
+        }
+
+        private void DeleteLocal(LocalModel model)
+        {
+            if (InUse(model))
+            {
+                if (Ai.Server != null) Ai.Server.Stop();
+                settings.SetLocal("", settings.AiAddress, "");
+            }
+            try
+            {
+                File.Delete(model.File);
+                locals.Remove(model);
+            }
+            catch (IOException) { localMessage = "Could not delete it. Try again in a moment."; }
+            catch (UnauthorizedAccessException) { localMessage = "Could not delete it. Try again in a moment."; }
+        }
+
+        private void Fetch(LocalModel offer)
+        {
+            fetching = offer;
+            fetched = 0;
+            stopFetching = false;
+            string target = Path.Combine(modelFolder, offer.File);
+            Dispatcher ui = Dispatcher.CurrentDispatcher;
+            Action show = delegate { if (Window != null && service == AiService.Local) { ShowLocal(); FilterLocal(); } };
+            Thread download = new Thread(delegate()
+            {
+                string message = "";
+                bool done = false;
+                try { done = Llama.Fetch(offer.Download, target, offer.Size, offer.Hash, delegate(int percent) { ui.BeginInvoke((Action)delegate { fetched = percent; show(); }); }, delegate { return stopFetching; }); }
+                catch (InvalidDataException error) { message = error.Message; }
+                catch (Exception error)
+                {
+                    Log.Error("model download", error);
+                    message = "Could not save the model. Check that the disk is not full.";
+                }
+                ui.BeginInvoke((Action)delegate
+                {
+                    fetching = null;
+                    localMessage = message;
+                    if (done)
+                    {
+                        locals.Add(new LocalModel { Name = Path.GetFileNameWithoutExtension(target), Source = "Downloaded here", File = target, Size = offer.Size, Own = true });
+                        // It was downloaded to be used, unless another one was chosen before.
+                        if (settings.AiFile.Length == 0 && settings.AiModel(AiService.Local).Length == 0) settings.SetLocal(target, "", "");
+                    }
+                    show();
+                });
+            });
+            download.IsBackground = true;
+            download.Start();
         }
 
         private void TryModel()
@@ -774,7 +961,7 @@ namespace Endless
             TextBlock note = Part<TextBlock>("AiNote");
             Button test = Part<Button>("AiTry");
             test.IsEnabled = false;
-            note.Text = "Testing " + ai.ModelName + "\u2026";
+            note.Text = "Testing " + ai.ModelName + "\u2026" + (service == AiService.Local ? " The first time, the model has to be loaded, which can take a minute." : "");
             System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
             Ask(delegate { return ai.Rewrite("i recieve it tommorow", "fix", "keep", delegate { }); }, delegate(string text, AiException problem)
             {
@@ -796,6 +983,11 @@ namespace Endless
                 AiException problem = null;
                 try { result = question(); }
                 catch (AiException error) { problem = error; }
+                catch (Exception error)
+                {
+                    Log.Error("settings", error);
+                    problem = new AiException("Something went wrong. Try again.");
+                }
                 ui.BeginInvoke((Action)delegate { if (asked == service && window == Window) answer(result, problem); });
             });
         }
@@ -998,7 +1190,7 @@ namespace Endless
             {
                 string path = AskRuntime(Window);
                 if (path == null) return;
-                bool good = Predictor.IsRuntime(path);
+                bool good = Llama.IsRuntime(path);
                 runtimeMessage = good ? "" : "That is not llama.cpp. Choose the file llama-server.exe.";
                 if (good)
                 {
@@ -1023,7 +1215,7 @@ namespace Endless
         {
             if (predictor == null) return;
             const string Yes = "\uE73E", No = "\uE783";
-            string runtime = Predictor.FindRuntime(settings.LlamaPath);
+            string runtime = Llama.FindRuntime(settings.LlamaPath);
             bool model = predictor.HasModel;
             Part<TextBlock>("RuntimeMark").Text = runtime != null ? Yes : No;
             Part<TextBlock>("RuntimeText").Text = runtime != null ? "llama.cpp found" : "llama.cpp not found";

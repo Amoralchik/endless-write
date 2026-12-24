@@ -103,6 +103,7 @@ namespace Endless
             personal.Kept.Removed += keyboard.FixAgain;
             keyboard.Added += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { personal.Add(word); }); };
             predictor = new Predictor(settings, folder);
+            Ai.Server = new ModelServer(settings);
             advisor = new Advisor(data, packs, keyboard, settings, personal, shortcuts, predictor);
             advisor.Published += delegate(Offer offer) { OnUi(delegate { Present(offer); }); };
             popup.Clicked += delegate(Offer offer, int index) { keyboard.Click(offer, index); };
@@ -126,7 +127,7 @@ namespace Endless
             on = Item(menu, "Suggestions on", Toggle);
             here = Item(menu, "", delegate { settings.SetBlocked(menuApp, !settings.IsBlocked(menuApp)); });
             menu.Items.Add(new ToolStripSeparator());
-            window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages, predictor);
+            window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages, predictor, Path.Combine(folder, "model"));
             Item(menu, "Settings\u2026", window.Open).Font = new Font(menu.Font, FontStyle.Bold);
             builtIn = Item(menu, "Windows suggestions are on too: open their setting\u2026", delegate { Process.Start("ms-settings:typing"); });
             Item(menu, "Exit", ExitThread);
@@ -266,6 +267,7 @@ namespace Endless
             for (int id = 1; id <= HotKey.Jobs; id++) Native.UnregisterHotKey(hotkey.Handle, id);
             keyboard.Dispose();
             predictor.Dispose();
+            Ai.Server.Dispose();
             Log.Write("Stopped");
             base.ExitThreadCore();
         }

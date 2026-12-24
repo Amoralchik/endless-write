@@ -74,7 +74,11 @@ namespace Endless
             string missing = new Ai(settings).Missing;
             if (passage.Problem != null) ShowMessage(passage.Problem, "OK", Dismiss);
             else if (missing != null) ShowMessage("AI rewriting is not set up yet. " + missing, "Open settings", delegate { Window.Close(); openSettings(); });
-            else ShowOriginal("This will be sent to " + new Ai(settings).Destination + ".");
+            else
+            {
+                ShowOriginal("This will be sent to " + new Ai(settings).Destination + ".");
+                new Ai(settings).Warm();
+            }
         }
 
         /// <summary>The user's own styles come after the built-in ones, and a button to make more at the end.</summary>
