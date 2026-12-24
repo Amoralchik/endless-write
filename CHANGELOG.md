@@ -1,6 +1,15 @@
 # What changed
 
-The app shows this list on its About page.
+The app shows this list on the last page of its settings.
+
+## 1.3
+
+- Fix a whole message: press Ctrl+Alt+F before you send, look at the corrections, and press Enter. It works offline.
+- My AI styles: tell the AI in your own words how to rewrite a text, such as `Translate to English and keep it casual`.
+- LARP: a new AI style that writes hype posts for X.
+- My typos: see which mistakes you make most, and practise those words for a minute.
+- Backup: save your words, typos, shortcuts, AI styles and settings in one file, and restore them on another computer.
+- Look: choose light or dark, and the colour of the highlighted word, switches and buttons.
 
 ## 1.2
 

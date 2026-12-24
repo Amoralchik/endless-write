@@ -8,11 +8,41 @@ Windows suggestions do not work, such as Discord. It runs offline. If you like, 
 ## Start
 
 Download the zip from [Releases](https://github.com/Amoralchik/endless-write/releases/latest) and unpack all of it into a
-folder that will stay there. It needs 64-bit Windows 10 or 11 and nothing else. Windows may warn that the publisher is
-unknown, because the app is not signed. To build it yourself instead, download the source and double-click `Build.bat`.
+folder that will stay there. It needs 64-bit Windows 10 or 11 and nothing else. Windows may warn you about it:
+[why, and what you can do](#can-i-trust-it).
 
 Double-click **`EndlessWrite.exe`**. A blue-violet icon <img src="docs/logo.svg" width="16" height="16" alt=""> appears near the clock. Click it for the settings, or right-click it
 to pause, or to turn suggestions on or off for the app you last typed in. Starting it a second time also opens the settings.
+
+## Can I trust it?
+
+A program that sees your key presses should have to answer that. [Privacy](#privacy) says what happens to them. You do not
+have to take its word for it:
+
+**Build it yourself.** This takes a minute and installs nothing, because the compiler is already part of Windows.
+
+1. Download the [source as a zip](https://github.com/Amoralchik/endless-write/archive/refs/heads/main.zip).
+2. Right-click the zip, choose **Properties**, tick **Unblock** if it is there, and press **OK**. Windows marks files from the
+   internet, and this removes the mark from the zip you chose to open.
+3. Right-click it again, choose **Extract All**, and pick a folder that will stay there.
+4. Open that folder and double-click `Build.bat`. When it says *Built EndlessWrite.exe*, double-click `EndlessWrite.exe` next to it.
+
+`Build.bat` is a short text file: right-click it and choose **Edit** to read it first.
+
+**Or check the download.** Releases after 1.2 are built by GitHub from the source here, not on the author's computer, and
+GitHub signs a record of it. With the [GitHub command line](https://cli.github.com) you can check that a zip is that one:
+
+```powershell
+gh attestation verify EndlessWrite-1.3.zip --repo Amoralchik/endless-write
+```
+
+This proves which source the zip was made from. It does not say that the source is good; for that, read it or ask someone who can.
+Key presses arrive in `src/Keyboard.cs`, and only `src/Packs.cs`, `src/Updates.cs` and `src/Ai.cs` connect to the internet.
+
+**About the blue window, "Windows protected your PC".** Windows shows it for programs that are not signed and that few people have
+downloaded yet. It does not mean that something bad was found. If you are happy with where your copy came from, choose **More info**, then
+**Run anyway**. If you are not, build it yourself. If Smart App Control is on in Windows 11, it may block the app with no such
+choice. Do not switch it off just for this app.
 
 ## Use
 
@@ -29,11 +59,12 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Esc** | Hide the strip for this word |
 | Mouse click | Take that word |
 | **Ctrl+Alt+O** (can be changed) | Turn suggestions on or off, like the switch at the bottom left of the settings |
+| **Ctrl+Alt+F** (can be changed) | Fix the whole message, see [below](#fix-a-whole-message) |
 | **Ctrl+Alt+I** (can be changed) | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
 - It can look at the word before: after *good*, `mo` offers *morning*. After a space it suggests the next word. For this, press **Add next words** for your languages in Settings, Languages.
-- It learns your typos: once you correct one from the strip, the same word comes first next time. After three times it also
+- It learns your typos: once you correct one from the strip or with Fix my message, the same word comes first next time. After three times it also
   counts as an obvious mistake, for automatic fixes if you switched them on.
 - Wrong keyboard layout? `ghbdtn` offers *привет*, and `руддщ` offers *hello*. The strip says so, and taking the word also
   switches the layout. A few words in a row are fixed together.
@@ -47,6 +78,19 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
   The text then comes first on the strip whenever you type the short word.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
 
+## Fix a whole message
+
+Typed fast and only looked up at the end? Press **Ctrl+Alt+F** before you send. It checks the selected text, or everything in the
+box when nothing is selected, and shows it in a small window:
+
+- What is clearly wrong is already corrected, with your own word crossed out next to it: typos, mixed-up words, missing commas and text
+  typed on the wrong keyboard layout.
+- What may be right is only underlined, such as slang. Names it does not know are left alone.
+- Click a marked word, or go to it with **Tab** and press **Enter**, to choose something else, keep your own, or add it to your words.
+
+**Enter** puts the corrected text in place of yours, and **Esc** leaves it as it was. Nothing leaves your computer, and links, code and @mentions
+are not touched. Like with rewriting, formatting such as bold is lost. It follows the switches for punctuation, mixed-up words and keyboard layouts in Settings, Typing.
+
 ## Rewrite with AI
 
 Optional, and off until you set it up in Settings, **AI rewriting**. Choose where the AI runs:
@@ -58,9 +102,14 @@ Optional, and off until you set it up in Settings, **AI rewriting**. Choose wher
 Models that always think before they answer can take a minute; the list marks them for OpenRouter. All others are told not to think, which is much faster.
 
 Then press **Ctrl+Alt+I** in a text box. It takes the selected text, or everything in the box when nothing is selected, up to
-10,000 characters. Choose a style (Improve, Only fix mistakes, Simple, Business, Academic, Casual) and a tone, press
+10,000 characters. Choose a style (Improve, Only fix mistakes, Simple, Business, Academic, Casual, LARP) and a tone, press
 **Enter** to rewrite, look at the result, and press **Enter** again to replace your text. **Esc** leaves it as it was.
 Formatting such as bold is lost in rewritten text.
+
+**LARP** writes hype for X: a big product launch for something you made, or a must-see post about something you found.
+
+**Your own styles**: in Settings, **My AI styles**, write what the AI should do in your own words, such as *Translate to English and keep it casual*.
+It then appears next to the other styles. There are examples to start from. Your instruction comes before the usual rules, so it may also ask for another language or a joke.
 
 <img src="docs/rewrite.png" width="680" alt="The rewriting window with a choice of styles and tones, and the rewritten text">
 
@@ -72,7 +121,10 @@ for example when another program already uses it.
 
 **Look**: light, dark or the same as Windows, and the colour of the highlighted word, switches and buttons: one of eight, or your Windows colour. The suggestions, both windows and the menu all follow it.
 
-**About**: the version, what changed in it, links to this project, and the licences. **Check for updates** there asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
+**Backup and about**: **Back up** saves your words, typos, shortcuts, AI styles and settings in one file, and **Restore** brings them back, for example on a new computer.
+Restoring adds to what you have and deletes nothing. Settings are taken from the backup, and so are shortcuts and styles with the same name. A copy of how it was before is kept in the folder of your settings.
+The file is not encrypted. API keys and downloaded languages are not in it, so add those again. An address for a local AI is only restored if it is on this computer.
+The page also has the version, what changed in it, links to this project, and the licences. **Check for updates** there asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is never fixed by itself again.
@@ -90,6 +142,9 @@ only a list of a few MB saying which words follow each other, and uses it to pic
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
 The typos you corrected are listed below them, and can be deleted. So are the words you brought back after an automatic fix.
 
+**My typos**: the mistakes you make most, and how often you fixed each one. Automatic fixes are not counted. **Practise** starts a round of about a minute with your six most frequent ones: type each word once
+while you see it, and later from memory.
+
 **Shortcuts**: short words, letters only, and the text each stands for, up to 300 characters. If automatic fixes are on, space
 puts the text in by itself, and **Backspace** right after it brings the short word back. Texts with emoji always wait for you to take them. A text is one line, because Enter would send your
 message in a chat; pasted lines are joined with commas. The app never corrects a text it put in.
@@ -106,8 +161,8 @@ and forgets them when you press Enter, click, or change windows. It uses the int
 
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
-Windows account. The text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
-Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, the words you brought back after an automatic fix, your shortcuts with their texts, downloaded languages, and a small log that never contains text.
+Windows account. For fixing and rewriting, the text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
+Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected, with how often, the words you brought back after an automatic fix, your shortcuts with their texts, your own AI styles, downloaded languages, and a small log that never contains text.
 None of this is encrypted except the API keys, so do not make a shortcut for a password.
 
 ## Limits
@@ -132,17 +187,22 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Shortcuts.cs` | Short words that stand for a longer text |
 | `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
-| `src/HotKey.cs` | The two key combinations that work in every app |
+| `src/HotKey.cs` | The key combinations that work in every app |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |
+| `src/Practice.cs` | A round of practice with the user's own typos |
+| `src/Backup.cs` | Saves and restores everything the user collected |
 | `src/Updates.cs` | Looks for a newer version, when asked |
 | `src/Ai.cs` | Talks to the AI services |
-| `src/Passage.cs` | Reads and replaces the text to rewrite |
+| `src/OwnStyles.cs` | The user's own instructions for the AI |
+| `src/Passage.cs` | Reads and replaces the text to fix or rewrite |
+| `src/Proofreader.cs` | Finds the mistakes in a whole text |
+| `src/Checker.xaml`, `Checker.cs` | The window that fixes a whole message |
 | `src/Rewriter.xaml`, `Rewriter.cs` | The rewriting window |
-| `src/Styles.xaml`, `Ui.cs` | What both windows share |
+| `src/Styles.xaml`, `Ui.cs` | What the windows share |
 | `src/SettingsWindow.xaml`, `SettingsWindow.cs` | The settings window |
-| `CHANGELOG.md` | What changed; shown on the About page |
+| `CHANGELOG.md` | What changed; shown on the last page of the settings |
 | `docs` | The logo and the pictures on this page |
 | `src/Popup.cs`, `TrayMenu.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the app itself, the options |
 

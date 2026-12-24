@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Endless Write")]
 [assembly: AssemblyProduct("Endless Write")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace Endless
 {
@@ -69,6 +69,7 @@ namespace Endless
         private readonly Packs packs;
         private readonly SettingsWindow window;
         private readonly Rewriter rewriter;
+        private readonly Checker checker;
         private readonly Settings settings;
         private readonly PersonalWords personal;
         private readonly Shortcuts shortcuts;
@@ -135,14 +136,14 @@ namespace Endless
             tray.Visible = true;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) window.Open(); };
             ThreadPool.RegisterWaitForSingleObject(open, delegate { window.Open(); }, null, -1, false);
-            rewriter = new Rewriter(settings, window.ShowAi);
+            rewriter = new Rewriter(settings, window.ShowAi, window.ShowStyles);
+            checker = new Checker(settings, personal, advisor.Check);
             window.IsRunning = delegate { return !keyboard.Paused; };
             window.Toggle = delegate { OnUi(Toggle); };
-            hotkey.Pressed = delegate(int id) { if (window.Recorded(id)) return; if (id == 2) rewriter.Start(); else Toggle(); };
-            window.ToggleKeyTaken = !Register(1, settings.ToggleKey);
-            window.RewriteKeyTaken = !Register(2, settings.RewriteKey);
+            hotkey.Pressed = delegate(int id) { if (window.Recorded(id)) return; if (id == 2) rewriter.Start(); else if (id == 3) checker.Start(); else Toggle(); };
+            RegisterAll();
+            window.KeysRestored = delegate { popup.Invoke((Action)RegisterAll); };
             window.ChangeKey = delegate(int id, HotKey key) { return (bool)popup.Invoke((Func<bool>)delegate { return ChangeKey(id, key); }); };
-            ShowToggleKey();
             Log.Write("Started");
 
             if (settings.FirstRun)
@@ -154,6 +155,13 @@ namespace Endless
 
         private bool Register(int id, HotKey key) { return Native.RegisterHotKey(hotkey.Handle, id, key.Modifiers | HotKey.NoRepeat, key.Vk); }
 
+        private void RegisterAll()
+        {
+            for (int id = 1; id <= HotKey.Jobs; id++) Native.UnregisterHotKey(hotkey.Handle, id);
+            for (int id = 1; id <= HotKey.Jobs; id++) window.KeyTaken[id] = !Register(id, settings.Key(id));
+            ShowToggleKey();
+        }
+
         /// <summary>Keeps the old keys when another program has the new ones.</summary>
         private bool ChangeKey(int id, HotKey key)
         {
@@ -161,16 +169,14 @@ namespace Endless
             bool worked = Register(id, key);
             if (worked)
             {
-                if (id == 1) settings.ToggleKey = key; else settings.RewriteKey = key;
-                settings.Save();
+                settings.SetKey(id, key);
             }
-            bool taken = !worked && !Register(id, id == 1 ? settings.ToggleKey : settings.RewriteKey);
-            if (id == 1) window.ToggleKeyTaken = taken; else window.RewriteKeyTaken = taken;
+            window.KeyTaken[id] = !worked && !Register(id, settings.Key(id));
             ShowToggleKey();
             return worked;
         }
 
-        private void ShowToggleKey() { on.ShortcutKeyDisplayString = window.ToggleKeyTaken ? "" : settings.ToggleKey.ToString(); }
+        private void ShowToggleKey() { on.ShortcutKeyDisplayString = window.KeyTaken[1] ? "" : settings.ToggleKey.ToString(); }
 
         private void OnUi(Action action)
         {
@@ -254,8 +260,7 @@ namespace Endless
         protected override void ExitThreadCore()
         {
             tray.Visible = false;
-            Native.UnregisterHotKey(hotkey.Handle, 1);
-            Native.UnregisterHotKey(hotkey.Handle, 2);
+            for (int id = 1; id <= HotKey.Jobs; id++) Native.UnregisterHotKey(hotkey.Handle, id);
             keyboard.Dispose();
             Log.Write("Stopped");
             base.ExitThreadCore();

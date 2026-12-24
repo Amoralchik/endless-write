@@ -12,7 +12,7 @@ namespace Endless
     internal sealed class Rewriter
     {
         private readonly Settings settings;
-        private readonly Action openSettings;
+        private readonly Action openSettings, openStyles;
         private readonly object gate = new object();
         private Dispatcher dispatcher;
         private Ai running;
@@ -20,14 +20,13 @@ namespace Endless
         private Action mainAction;
         private bool tried;                  // Something was already sent, so other choices may be sent at once too.
 
-        private const int Edge = 20;         // Room for the shadow around the visible window, see Rewriter.xaml.
-
         internal Window Window;
 
-        internal Rewriter(Settings settings, Action openSettings)
+        internal Rewriter(Settings settings, Action openSettings, Action openStyles)
         {
             this.settings = settings;
             this.openSettings = openSettings;
+            this.openStyles = openStyles;
         }
 
         /// <summary>Safe from any thread.</summary>
@@ -38,7 +37,7 @@ namespace Endless
             {
                 if (Window != null) { Window.Activate(); return; }
                 // Leave the text alone when there is nowhere to send it yet.
-                Passage taken = new Ai(settings).Missing != null ? Passage.Nothing() : Passage.Take(settings);
+                Passage taken = new Ai(settings).Missing != null ? Passage.Nothing() : Passage.Take(settings, settings.RewriteKey);
                 if (taken == null) return;
                 Ai.Prepare(settings);
                 Build(taken);
@@ -57,8 +56,8 @@ namespace Endless
             passage = taken;
             tried = false;
             Window = Ui.Load("Rewriter.xaml");
-            Window.SourceInitialized += delegate { Place(); };
-            Window.SizeChanged += delegate { Place(); };
+            Window.SourceInitialized += delegate { Ui.Place(Window, passage.Near); };
+            Window.SizeChanged += delegate { Ui.Place(Window, passage.Near); };
             Window.Closing += delegate { Stop(); };
             Window.Closed += delegate { Window = null; };
             Part<Button>("Main").Click += delegate { mainAction(); };
@@ -68,6 +67,7 @@ namespace Endless
             {
                 Part<TextBlock>("Note").Text = Passage.Put(Part<TextBox>("Draft").Text, false) ? "Copied." : "Could not copy. Another program is using the clipboard.";
             };
+            AddOwnStyles();
             Choose("Styles", settings.AiStyle, delegate(string choice) { settings.AiStyle = choice; });
             Choose("Tones", settings.AiTone, delegate(string choice) { settings.AiTone = choice; });
 
@@ -77,11 +77,32 @@ namespace Endless
             else ShowOriginal("This will be sent to " + new Ai(settings).Destination + ".");
         }
 
+        /// <summary>The user's own styles come after the built-in ones, and a button to make more at the end.</summary>
+        private void AddOwnStyles()
+        {
+            WrapPanel panel = Part<WrapPanel>("Styles");
+            settings.OwnStyles.Reload();
+            foreach (OwnStyle style in settings.OwnStyles.All)
+            {
+                RadioButton button = new RadioButton();
+                button.Style = (Style)Window.FindResource("Key");
+                button.GroupName = "Style";
+                button.Tag = style.Id;
+                TextBlock name = new TextBlock(); // As plain text, an underscore would disappear.
+                name.Text = style.Name;
+                button.Content = name;
+                System.Windows.Automation.AutomationProperties.SetName(button, style.Name);
+                button.ToolTip = style.Text.Length > 200 ? style.Text.Substring(0, 200) + "\u2026" : style.Text;
+                panel.Children.Insert(panel.Children.Count - 1, button);
+            }
+            Part<Button>("NewStyle").Click += delegate { Dismiss(); openStyles(); };
+        }
+
         private void Choose(string panel, string selected, Action<string> change)
         {
             RadioButton first = null;
             bool found = false;
-            foreach (RadioButton button in Part<WrapPanel>(panel).Children)
+            foreach (RadioButton button in System.Linq.Enumerable.OfType<RadioButton>(Part<WrapPanel>(panel).Children))
             {
                 string choice = (string)button.Tag;
                 if (first == null) first = button;
@@ -194,22 +215,6 @@ namespace Endless
             Passage left = passage;
             Window.Close();
             left.Leave();
-        }
-
-        /// <summary>Below the text when it fits there, else above, always completely on the screen. In real pixels.</summary>
-        private void Place()
-        {
-            IntPtr handle = new WindowInteropHelper(Window).Handle;
-            if (handle == IntPtr.Zero || passage.Near.IsEmpty) return;
-            HwndSource source = HwndSource.FromHwnd(handle);
-            double scale = source.CompositionTarget.TransformToDevice.M11;
-            int width = (int)((Window.Width - 2 * Edge) * scale), height = (int)Math.Ceiling((Window.ActualHeight - 2 * Edge) * scale), edge = (int)(Edge * scale), gap = (int)(8 * scale);
-            Rectangle area = System.Windows.Forms.Screen.FromPoint(passage.Near.Location).WorkingArea, near = passage.Near;
-            int x = Math.Max(area.Left, Math.Min(near.Left - (int)(20 * scale), area.Right - width));
-            int y = near.Bottom + gap;
-            if (y + height > area.Bottom) y = near.Top - gap - height;
-            if (y < area.Top) y = Math.Max(area.Top, area.Bottom - height);
-            Native.SetWindowPos(handle, IntPtr.Zero, x - edge, y - edge, 0, 0, 0x0001 | 0x0004 | 0x0010);
         }
     }
 }

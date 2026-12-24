@@ -112,8 +112,10 @@ namespace Endless
         internal volatile string Theme = Endless.Theme.Windows, Colour = Endless.Theme.Violet;
         private readonly HashSet<string> languagesOff = new HashSet<string>(StringComparer.Ordinal);
         internal readonly bool FirstRun;
-        /// <summary>Keys that turn suggestions on or off, and that start rewriting.</summary>
-        internal volatile HotKey ToggleKey = HotKey.Toggle, RewriteKey = HotKey.Rewrite;
+        /// <summary>Keys that turn suggestions on or off, that start rewriting, and that check a message.</summary>
+        internal volatile HotKey ToggleKey = HotKey.Toggle, RewriteKey = HotKey.Rewrite, CheckKey = HotKey.Check;
+        /// <summary>The user's own instructions for the AI.</summary>
+        internal readonly OwnStyles OwnStyles;
 
         internal volatile string AiService = "anthropic";
         internal volatile string AiAddress = Endless.AiService.Local.Address;
@@ -124,9 +126,39 @@ namespace Endless
         internal Settings(string path)
         {
             this.path = path;
+            OwnStyles = new OwnStyles(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)), "my-styles.json"));
             FirstRun = !System.IO.File.Exists(path);
             if (FirstRun) return;
-            foreach (string line in System.IO.File.ReadAllLines(path, Encoding.UTF8))
+            Read(System.IO.File.ReadAllLines(path, Encoding.UTF8));
+        }
+
+        /// <summary>Takes over the settings of a backup, except for the API keys, which it does not have.</summary>
+        internal void Apply(List<string> lines)
+        {
+            if (lines.Count == 0) return;
+            List<string> safe = lines.FindAll(delegate(string line)
+            {
+                int equals = line.IndexOf('=');
+                if (equals < 0 || line.IndexOfAny(new char[] { '\r', '\n' }) >= 0) return false;
+                string name = line.Substring(0, equals).Trim();
+                if (name.StartsWith("ai-key-", StringComparison.Ordinal)) return false;
+                // The window says "on this computer" for this address, so a file from elsewhere may not point it to another one.
+                Uri uri;
+                return name != "ai-address" || (Uri.TryCreate(Ai.FullAddress(line.Substring(equals + 1)), UriKind.Absolute, out uri) && uri.IsLoopback);
+            });
+            lock (gate)
+            {
+                blocked.Clear();
+                blocked.UnionWith(DefaultBlocked);
+                languagesOff.Clear();
+                Read(safe);
+            }
+            Save();
+        }
+
+        private void Read(IEnumerable<string> lines)
+        {
+            foreach (string line in lines)
             {
                 int equals = line.IndexOf('=');
                 if (equals < 0) continue;
@@ -145,6 +177,7 @@ namespace Endless
                 else if (name == "colour" && (value == Endless.Theme.Windows || Endless.Theme.Colours.ContainsKey(value))) Colour = value;
                 else if (name == "toggle-key") ToggleKey = HotKey.Parse(value) ?? HotKey.Toggle;
                 else if (name == "rewrite-key") RewriteKey = HotKey.Parse(value) ?? HotKey.Rewrite;
+                else if (name == "check-key") CheckKey = HotKey.Parse(value) ?? HotKey.Check;
                 else if (name == "ai-service") AiService = value;
                 else if (name == "ai-address") AiAddress = value;
                 else if (name == "ai-style") AiStyle = value;
@@ -156,6 +189,17 @@ namespace Endless
                 else if (name == "allow") blocked.Remove(value);
             }
             if (ToggleKey.Same(RewriteKey)) { ToggleKey = HotKey.Toggle; RewriteKey = HotKey.Rewrite; }
+            // Somebody may have chosen the usual keys for something else before there was anything to check with.
+            for (char other = 'F'; CheckKey.Same(ToggleKey) || CheckKey.Same(RewriteKey); other++) CheckKey = HotKey.From(HotKey.Ctrl | HotKey.Alt, other);
+        }
+
+        /// <param name="job">See HotKey.Jobs.</param>
+        internal HotKey Key(int job) { return job == 1 ? ToggleKey : job == 2 ? RewriteKey : CheckKey; }
+
+        internal void SetKey(int job, HotKey key)
+        {
+            if (job == 1) ToggleKey = key; else if (job == 2) RewriteKey = key; else CheckKey = key;
+            Save();
         }
 
         internal bool IsBlocked(string app) { lock (gate) return blocked.Contains(app); }
@@ -208,7 +252,8 @@ namespace Endless
             Save();
         }
 
-        internal void Save()
+        /// <param name="keys">Whether to include the encrypted API keys. Another computer could not read them.</param>
+        internal List<string> Lines(bool keys)
         {
             StringBuilder text = new StringBuilder();
             text.AppendLine("autocorrect=" + (AutoCorrect ? "on" : "off"));
@@ -224,6 +269,7 @@ namespace Endless
             text.AppendLine("colour=" + Colour);
             text.AppendLine("toggle-key=" + ToggleKey);
             text.AppendLine("rewrite-key=" + RewriteKey);
+            text.AppendLine("check-key=" + CheckKey);
             text.AppendLine("ai-service=" + AiService);
             text.AppendLine("ai-address=" + AiAddress);
             text.AppendLine("ai-style=" + AiStyle);
@@ -231,13 +277,18 @@ namespace Endless
             lock (gate)
             {
                 foreach (KeyValuePair<string, string> pair in aiModels) text.AppendLine("ai-model-" + pair.Key + "=" + pair.Value);
-                foreach (KeyValuePair<string, string> pair in aiKeys) text.AppendLine("ai-key-" + pair.Key + "=" + pair.Value);
+                if (keys) foreach (KeyValuePair<string, string> pair in aiKeys) text.AppendLine("ai-key-" + pair.Key + "=" + pair.Value);
                 foreach (string code in languagesOff) text.AppendLine("language-off=" + code);
                 HashSet<string> defaults = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
                 foreach (string app in blocked) if (!defaults.Contains(app)) text.AppendLine("block=" + app);
                 foreach (string app in defaults) if (!blocked.Contains(app)) text.AppendLine("allow=" + app);
             }
-            try { System.IO.File.WriteAllText(path, text.ToString(), Encoding.UTF8); }
+            return new List<string>(text.ToString().Split(new string[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        internal void Save()
+        {
+            try { System.IO.File.WriteAllLines(path, Lines(true).ToArray(), Encoding.UTF8); }
             catch (IOException error) { Log.Error("settings", error); }
             catch (UnauthorizedAccessException error) { Log.Error("settings", error); }
         }

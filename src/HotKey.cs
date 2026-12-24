@@ -7,7 +7,10 @@ namespace Endless
     {
         internal const uint Alt = 1, Ctrl = 2, Shift = 4, NoRepeat = 0x4000;
         internal const string Rule = "Hold at least two of Ctrl, Alt and Shift, and press a letter, a digit, or F1 to F11.";
-        internal static readonly HotKey Toggle = new HotKey(Ctrl | Alt, 'O'), Rewrite = new HotKey(Ctrl | Alt, 'I');
+        internal static readonly HotKey Toggle = new HotKey(Ctrl | Alt, 'O'), Rewrite = new HotKey(Ctrl | Alt, 'I'), Check = new HotKey(Ctrl | Alt, 'F');
+
+        /// <summary>1 turns suggestions on or off, 2 rewrites, 3 checks a message.</summary>
+        internal const int Jobs = 3;
 
         internal readonly uint Modifiers, Vk;
 

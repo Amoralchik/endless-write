@@ -20,8 +20,10 @@ through anything from that folder before you attach it: your own words and setti
 You need 64-bit Windows 10 or 11. There is nothing to install: the C# compiler is part of Windows.
 
 ```powershell
-.\Build.bat
+.\Build.bat --quiet
 ```
+
+Without `--quiet` it waits for a key at the end, for people who double-click it.
 
 This makes `EndlessWrite.exe` in the main folder. If the app was running, exit it and start it again to use the new version.
 
@@ -60,7 +62,10 @@ fails before you changed anything, add that language in Windows settings.
 | Next words and the word before | `tests/PairsTests.cs` |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |
+| Practising typos | `tests/PracticeTests.cs` |
+| Backup and restore | `tests/BackupTests.cs` |
 | The settings window | `tests/SettingsTests.cs` |
+| Fixing a whole message | `tests/ProofreaderTests.cs`, and `tests/CheckerTests.cs` for its window |
 | AI rewriting | `tests/AiTests.cs` (uses a pretend service, so no key is needed) |
 
 `tests/HeldOut.cs` measures accuracy on random typing mistakes. Compare its numbers before and after a change to how
@@ -88,13 +93,13 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 - New `.cs` files in `src` are compiled automatically. A new `.xaml` file must be added to `Build.bat`, and to
   `tests/Run.bat` if a test needs it.
 - Save files as UTF-8.
-- Update the README when something changes for the user, and add a line to `CHANGELOG.md`, which the app shows on its About page.
+- Update the README when something changes for the user, and add a line to `CHANGELOG.md`, which the app shows on its last settings page.
   A new version also needs its number in `src/App.cs` and `src/app.manifest`; the tests check that all three agree.
 
 ### Promises to keep
 
 - **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked,
-  the typos they corrected with a suggestion, single words they brought back after a fix, and the shortcuts they made.
+  the typos they corrected themselves, single words they brought back after a fix, and the shortcuts they made.
 - **Offline by default.** The internet is used only when the user downloads a language or its next words, checks for updates, or uses AI rewriting. Text is sent
   only after they press Rewrite.
 - **Password boxes are ignored.**
@@ -121,6 +126,15 @@ the rebuild uses that dictionary.
 2. Keep each pull request to one change, with its tests.
 3. Start the commit message with a short line saying what the change does, such as `Suggest missing commas`.
 4. Say what you tested, and in which apps if it affects typing.
+
+## Release
+
+1. Put the new version in `src/App.cs`, `src/app.manifest` and `CHANGELOG.md`, and merge that.
+2. Tag that commit on `main` and push the tag, for example `git tag v1.3` and `git push origin v1.3`.
+3. GitHub builds and tests it, signs a record of the build, and makes a draft release. Edit its notes and publish it.
+
+Do not replace the zip with one built on your own computer: the README promises that it comes from GitHub, and the check
+described there would fail.
 
 ## Licence
 

@@ -115,22 +115,40 @@ namespace Endless
                 Dictionary<string, string> next = new Dictionary<string, string>(texts, StringComparer.Ordinal);
                 if (gone != null) next.Remove(Key(gone));
                 if (name != null) next[Key(name)] = OneLine(text);
-                if (path != null)
-                {
-                    try
-                    {
-                        StringBuilder all = new StringBuilder("# Your shortcuts: a short word, then the text it stands for.\r\n");
-                        foreach (KeyValuePair<string, string> pair in next) all.Append(pair.Key).Append(' ').Append(pair.Value).Append("\r\n");
-                        string temporary = path + ".new";
-                        File.WriteAllText(temporary, all.ToString(), Encoding.UTF8);
-                        if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
-                        loaded = File.GetLastWriteTimeUtc(path);
-                    }
-                    catch (IOException error) { LastError = error.Message; return; }
-                    catch (UnauthorizedAccessException error) { LastError = error.Message; return; }
-                }
-                texts = next;
+                Write(next);
             }
+        }
+
+        /// <summary>Adds many at once. They replace the ones with the same name.</summary>
+        internal void Merge(Dictionary<string, string> more)
+        {
+            lock (gate)
+            {
+                if (!Reload()) return;
+                Dictionary<string, string> next = new Dictionary<string, string>(texts, StringComparer.Ordinal);
+                foreach (KeyValuePair<string, string> pair in more) next[pair.Key] = pair.Value;
+                Write(next);
+            }
+        }
+
+        /// <summary>Inside the lock.</summary>
+        private void Write(Dictionary<string, string> next)
+        {
+            if (path != null)
+            {
+                try
+                {
+                    StringBuilder all = new StringBuilder("# Your shortcuts: a short word, then the text it stands for.\r\n");
+                    foreach (KeyValuePair<string, string> pair in next) all.Append(pair.Key).Append(' ').Append(pair.Value).Append("\r\n");
+                    string temporary = path + ".new";
+                    File.WriteAllText(temporary, all.ToString(), Encoding.UTF8);
+                    if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
+                    loaded = File.GetLastWriteTimeUtc(path);
+                }
+                catch (IOException error) { LastError = error.Message; return; }
+                catch (UnauthorizedAccessException error) { LastError = error.Message; return; }
+            }
+            texts = next;
         }
     }
 }

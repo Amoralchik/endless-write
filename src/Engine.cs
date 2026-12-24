@@ -502,20 +502,43 @@ namespace Endless
                     next.TryGetValue(word, out count);
                     next[word] = Math.Max(1, count + before + more);
                 }
-                words = next;
-                if (path == null) return;
-                try
-                {
-                    StringBuilder text = new StringBuilder("# Your words: one per line, then how often you used it.\r\n");
-                    foreach (KeyValuePair<string, int> pair in next) text.Append(pair.Key).Append(' ').Append(pair.Value).Append("\r\n");
-                    string temporary = path + ".new";
-                    File.WriteAllText(temporary, text.ToString(), Encoding.UTF8);
-                    if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
-                    loaded = File.GetLastWriteTimeUtc(path);
-                }
-                catch (IOException error) { LastError = error.Message; }
-                catch (UnauthorizedAccessException error) { LastError = error.Message; }
+                Save(next);
             }
+        }
+
+        /// <summary>Adds many words at once. A word that is there already keeps its higher count.</summary>
+        internal void Merge(Dictionary<string, int> more)
+        {
+            lock (gate)
+            {
+                Reload();
+                Dictionary<string, int> next = new Dictionary<string, int>(words, StringComparer.Ordinal);
+                foreach (KeyValuePair<string, int> pair in more)
+                {
+                    int count;
+                    next.TryGetValue(pair.Key, out count);
+                    next[pair.Key] = Math.Max(count, pair.Value);
+                }
+                Save(next);
+            }
+        }
+
+        /// <summary>Inside the lock.</summary>
+        private void Save(Dictionary<string, int> next)
+        {
+            words = next;
+            if (path == null) return;
+            try
+            {
+                StringBuilder text = new StringBuilder("# Your words: one per line, then how often you used it.\r\n");
+                foreach (KeyValuePair<string, int> pair in next) text.Append(pair.Key).Append(' ').Append(pair.Value).Append("\r\n");
+                string temporary = path + ".new";
+                File.WriteAllText(temporary, text.ToString(), Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
+                loaded = File.GetLastWriteTimeUtc(path);
+            }
+            catch (IOException error) { LastError = error.Message; }
+            catch (UnauthorizedAccessException error) { LastError = error.Message; }
         }
 
         /// <summary>Set when the words could not be saved.</summary>
@@ -570,6 +593,16 @@ namespace Endless
             lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Remove(Key(word))) Save(next); }
             Action<string> handler = Removed;
             if (handler != null) handler(word);
+        }
+
+        internal void Merge(List<string> more)
+        {
+            lock (gate)
+            {
+                HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
+                foreach (string word in more) next.Add(Key(word));
+                Save(next);
+            }
         }
 
         private void Save(HashSet<string> next)
@@ -657,6 +690,35 @@ namespace Endless
             List<LearnedTypo> all = new List<LearnedTypo>();
             lock (gate) foreach (KeyValuePair<string, List<KeyValuePair<string, int>>> pair in typos) all.Add(Best(pair.Key, pair.Value));
             return all;
+        }
+
+        /// <summary>Every choice for every typo, not only the best ones.</summary>
+        internal List<LearnedTypo> Every()
+        {
+            List<LearnedTypo> every = new List<LearnedTypo>();
+            lock (gate)
+                foreach (KeyValuePair<string, List<KeyValuePair<string, int>>> pair in typos)
+                    foreach (KeyValuePair<string, int> choice in pair.Value) every.Add(new LearnedTypo { Typed = pair.Key, Meant = choice.Key, Count = choice.Value });
+            return every;
+        }
+
+        /// <summary>Adds many at once. What is there already keeps its higher count.</summary>
+        internal void Merge(List<LearnedTypo> more)
+        {
+            lock (gate)
+            {
+                foreach (LearnedTypo typo in more)
+                {
+                    string key = Key(typo.Typed);
+                    List<KeyValuePair<string, int>> old;
+                    List<KeyValuePair<string, int>> fresh = typos.TryGetValue(key, out old) ? new List<KeyValuePair<string, int>>(old) : new List<KeyValuePair<string, int>>();
+                    int at = fresh.FindIndex(delegate(KeyValuePair<string, int> choice) { return choice.Key == typo.Meant; });
+                    if (at < 0) fresh.Add(new KeyValuePair<string, int>(typo.Meant, typo.Count));
+                    else fresh[at] = new KeyValuePair<string, int>(typo.Meant, Math.Max(fresh[at].Value, typo.Count));
+                    typos[key] = fresh;
+                }
+                Save();
+            }
         }
 
         /// <param name="finished">False when the word was still being typed.</param>

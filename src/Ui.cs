@@ -43,6 +43,24 @@ namespace Endless
             return window;
         }
 
+        /// <summary>Room for the shadow around a window that floats next to a text, see Rewriter.xaml and Checker.xaml.</summary>
+        internal const int Edge = 20;
+
+        /// <summary>Puts a window below the text when it fits there, else above, always completely on the screen. In real pixels.</summary>
+        internal static void Place(Window window, System.Drawing.Rectangle near)
+        {
+            IntPtr handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero || near.IsEmpty) return;
+            double scale = System.Windows.Interop.HwndSource.FromHwnd(handle).CompositionTarget.TransformToDevice.M11;
+            int width = (int)((window.Width - 2 * Edge) * scale), height = (int)Math.Ceiling((window.ActualHeight - 2 * Edge) * scale), edge = (int)(Edge * scale), gap = (int)(8 * scale);
+            System.Drawing.Rectangle area = System.Windows.Forms.Screen.FromPoint(near.Location).WorkingArea;
+            int x = Math.Max(area.Left, Math.Min(near.Left - (int)(20 * scale), area.Right - width));
+            int y = near.Bottom + gap;
+            if (y + height > area.Bottom) y = near.Top - gap - height;
+            if (y < area.Top) y = Math.Max(area.Top, area.Bottom - height);
+            Native.SetWindowPos(handle, IntPtr.Zero, x - edge, y - edge, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
+
         internal static string Read(string name)
         {
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
@@ -62,6 +80,8 @@ namespace Endless
             Set(window, "Text", Convert(theme.Text));
             Set(window, "Muted", Convert(theme.Muted));
             Set(window, "Accent", Convert(theme.Accent));
+            Color mark = Convert(theme.Accent);
+            Set(window, "Mark", Color.FromArgb((byte)(dark ? 90 : 48), mark.R, mark.G, mark.B));
             Set(window, "OnAccent", Convert(theme.OnAccent));
             Color top = Convert(theme.Accent);
             window.Resources["AccentWash"] = new LinearGradientBrush(top, Color.FromArgb(0, top.R, top.G, top.B), 90);
