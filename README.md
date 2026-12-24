@@ -58,9 +58,11 @@ Optional, and off until you set it up in Settings, **AI rewriting**. Choose wher
 Models that always think before they answer can take a minute; the list marks them for OpenRouter. All others are told not to think, which is much faster.
 
 Then press **Ctrl+Alt+I** in a text box. It takes the selected text, or everything in the box when nothing is selected, up to
-10,000 characters. Choose a style (Improve, Only fix mistakes, Simple, Business, Academic, Casual) and a tone, press
+10,000 characters. Choose a style (Improve, Only fix mistakes, Simple, Business, Academic, Casual, LARP) and a tone, press
 **Enter** to rewrite, look at the result, and press **Enter** again to replace your text. **Esc** leaves it as it was.
 Formatting such as bold is lost in rewritten text.
+
+**LARP** writes hype for X: a big product launch for something you made, or a must-see post about something you found.
 
 <img src="docs/rewrite.png" width="680" alt="The rewriting window with a choice of styles and tones, and the rewritten text">
 

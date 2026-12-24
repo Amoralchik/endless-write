@@ -19,6 +19,7 @@
           <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="business" Content="Business"/>
           <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="academic" Content="Academic"/>
           <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="casual" Content="Casual"/>
+          <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="larp" Content="LARP" ToolTip="Hype for X: a launch post for what you made, or a must-see post for what you found"/>
         </WrapPanel>
         <TextBlock Style="{StaticResource Sub}" Text="Tone" Margin="0,6,0,8"/>
         <WrapPanel x:Name="Tones">
