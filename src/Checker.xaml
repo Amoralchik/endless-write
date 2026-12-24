@@ -1,0 +1,45 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Fix my message" Width="640" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="Manual" FontFamily="Segoe UI" FontSize="14" Background="Transparent" Foreground="{DynamicResource Text}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <!--STYLES-->
+    <Style x:Key="Change" TargetType="Hyperlink"><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Background" Value="{DynamicResource Mark}"/><Setter Property="TextDecorations" Value="{x:Null}"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="TextDecorations" Value="Underline"/></Trigger></Style.Triggers></Style>
+    <Style x:Key="Gone" TargetType="Run"><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="TextDecorations" Value="Strikethrough"/></Style>
+    <!-- Not only another colour: the line is dashed. -->
+    <Style x:Key="Doubt" TargetType="Hyperlink"><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="TextDecorations"><Setter.Value><TextDecorationCollection><TextDecoration Location="Underline" PenOffset="2" PenOffsetUnit="Pixel" PenThicknessUnit="Pixel"><TextDecoration.Pen><Pen Brush="{DynamicResource Accent}" Thickness="2"><Pen.DashStyle><DashStyle Dashes="2,1.5"/></Pen.DashStyle></Pen></TextDecoration.Pen></TextDecoration></TextDecorationCollection></Setter.Value></Setter>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Mark}"/></Trigger></Style.Triggers></Style>
+    <Style TargetType="ContextMenu"><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="FontFamily" Value="Segoe UI"/><Setter Property="FontSize" Value="14"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+        <Border Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="5"><StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/></Border></ControlTemplate></Setter.Value></Setter></Style>
+    <Style TargetType="MenuItem"><Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+        <Border x:Name="B" Background="Transparent" CornerRadius="7" Padding="6,7,18,7"><StackPanel Orientation="Horizontal"><TextBlock x:Name="C" Style="{StaticResource Glyph}" FontSize="12" Width="24" TextAlignment="Center" Text="&#xE73E;" Visibility="Hidden"/><ContentPresenter ContentSource="Header" VerticalAlignment="Center"/></StackPanel></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="C" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource OnAccent}"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator"><Border Height="1" Background="{DynamicResource Line}" Margin="8,5"/></ControlTemplate></Setter.Value></Setter></Style>
+  </Window.Resources>
+  <!-- The margin leaves room for the shadow. Ui.Edge must match it. -->
+  <Grid Margin="20">
+  <Border Background="{DynamicResource Back}" CornerRadius="14"><Border.Effect><DropShadowEffect BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.45"/></Border.Effect></Border>
+  <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14" Padding="20,18,20,18">
+    <StackPanel>
+      <StackPanel x:Name="Content">
+        <TextBlock x:Name="Caption" Style="{StaticResource Sub}" Margin="0,0,0,8"/>
+        <Border Background="{DynamicResource Field}" CornerRadius="10" Padding="12,10,4,10">
+          <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" Focusable="False"><TextBlock x:Name="Message" FontSize="15" LineHeight="26" Margin="0,0,10,0"/></ScrollViewer></Border>
+      </StackPanel>
+      <TextBlock x:Name="Note" Style="{StaticResource Note}" Margin="0,10,0,14" AutomationProperties.LiveSetting="Polite"/>
+      <DockPanel LastChildFill="False">
+        <Button x:Name="Main" DockPanel.Dock="Right" Style="{StaticResource Primary}" IsDefault="True" MinWidth="104"/>
+        <Button x:Name="Close" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+        <Button x:Name="Copy" DockPanel.Dock="Left" Content="Copy" Visibility="Collapsed"/>
+      </DockPanel>
+    </StackPanel>
+  </Border>
+  </Grid>
+</Window>

@@ -41,8 +41,9 @@
           <RadioButton x:Name="NavWords" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE82D;" Content="My words"/>
           <RadioButton x:Name="NavShortcuts" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE7C3;" Content="Shortcuts"/>
           <RadioButton x:Name="NavAi" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE945;" Content="AI rewriting"/>
+          <RadioButton x:Name="NavStyles" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE70F;" Content="My AI styles"/>
           <RadioButton x:Name="NavLook" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE790;" Content="Look"/>
-          <RadioButton x:Name="NavAbout" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE946;" Content="About"/>
+          <RadioButton x:Name="NavAbout" Style="{StaticResource Nav}" GroupName="Nav" Tag="&#xE946;" Content="Backup and about"/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -61,6 +62,8 @@
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFC96A12" Offset="0"/><GradientStop Color="#00C96A12" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavAbout}" Value="True"><Setter Property="Background"><Setter.Value>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF2F7DD1" Offset="0"/><GradientStop Color="#002F7DD1" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
+          <DataTrigger Binding="{Binding IsChecked, ElementName=NavStyles}" Value="True"><Setter Property="Background"><Setter.Value>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFC93F77" Offset="0"/><GradientStop Color="#00C93F77" Offset="1"/></LinearGradientBrush></Setter.Value></Setter></DataTrigger>
           <!-- This one shows the chosen colour. -->
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavLook}" Value="True"><Setter Property="Background" Value="{DynamicResource AccentWash}"/></DataTrigger>
           <DataTrigger Binding="{Binding IsChecked, ElementName=NavAi}" Value="True"><Setter Property="Background"><Setter.Value>
@@ -104,6 +107,8 @@
           <StackPanel VerticalAlignment="Center"><TextBlock Text="Turn suggestions on or off"/><TextBlock x:Name="ToggleKeyTaken" Style="{StaticResource Note}" Margin="0,0,16,0"/></StackPanel></DockPanel>
         <DockPanel Margin="0,4"><Button x:Name="RewriteKey" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="Change the keys for rewriting" AutomationProperties.HelpText="{Binding Content, RelativeSource={RelativeSource Self}}"/>
           <StackPanel VerticalAlignment="Center"><TextBlock Text="Rewrite with AI"/><TextBlock x:Name="RewriteKeyTaken" Style="{StaticResource Note}" Margin="0,0,16,0"/></StackPanel></DockPanel>
+        <DockPanel Margin="0,4"><Button x:Name="CheckKey" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="Change the keys for fixing a message" AutomationProperties.HelpText="{Binding Content, RelativeSource={RelativeSource Self}}"/>
+          <StackPanel VerticalAlignment="Center"><TextBlock Text="Fix my message"/><TextBlock Style="{StaticResource Note}" Margin="0,0,16,0" Text="Shows every mistake in the text box, or in the selected text, and fixes them at once. Works offline."/><TextBlock x:Name="CheckKeyTaken" Style="{StaticResource Note}" Margin="0,0,16,0"/></StackPanel></DockPanel>
         <TextBlock x:Name="HotKeyNote" Style="{StaticResource Note}" MinHeight="22" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel></Grid>
     </ScrollViewer>
@@ -179,6 +184,33 @@
         </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
 
+    <DockPanel x:Name="PageStyles" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="My AI styles"/>
+      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,8,14" Text="Tell the AI in your own words what to do with a text. Your styles appear in the rewriting window, next to Improve and the others. The instruction is sent to the AI together with the text."/>
+      <Grid DockPanel.Dock="Top" Margin="0,0,8,8"><TextBox x:Name="StyleName" AutomationProperties.Name="Name of the style"/><TextBlock x:Name="StyleNameHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Text="Name, such as Translate"/></Grid>
+      <Grid DockPanel.Dock="Top" Margin="0,0,8,8"><TextBox x:Name="StyleText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" MaxHeight="220" Padding="0,8" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Instruction for the AI"/><TextBlock x:Name="StyleTextHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Top" Margin="12,10" Text="What should the AI do? For example: Translate to English and keep it casual."/></Grid>
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,8,0" LastChildFill="False">
+        <Button x:Name="SaveStyle" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add style" Margin="8,0,0,0" VerticalAlignment="Top"/>
+        <Button x:Name="CancelStyle" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="Cancel" Visibility="Collapsed" VerticalAlignment="Top"/>
+        <WrapPanel x:Name="StyleExamples">
+          <Button Margin="0,0,8,8" Content="Translate to English" Tag="Translate the text into natural English, the way a native speaker would write it in a chat. If it is already in English, only correct the mistakes."/>
+          <Button Margin="0,0,8,8" Content="Short and polite" Tag="Make it as short as possible while staying polite. Drop greetings, repetition and filler, and keep every fact, question and deadline."/>
+          <Button Margin="0,0,8,8" Content="Hype post" Tag="Turn it into a launch post for X that sounds completely serious.&#10;&#10;1. Start with Meet or Introducing, the name of the thing, and a bold opinion about it.&#10;2. One short line on what it does.&#10;3. Two or three bullets with real details from the text.&#10;4. End with one casual line in lowercase.&#10;&#10;No hashtags, no emoji, under 280 characters. Never invent numbers, features or quotes."/>
+        </WrapPanel>
+      </DockPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="0,6,8,8" MinHeight="34">
+        <Button x:Name="UndoStyle" DockPanel.Dock="Right" Content="Undo" Visibility="Collapsed"/>
+        <TextBlock x:Name="StyleNote" Style="{StaticResource Note}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+      <ItemsControl x:Name="OwnStyles" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
+        <Border Style="{StaticResource Row}" Padding="12,4"><DockPanel>
+          <Button DockPanel.Dock="Right" Tag="delete" Style="{StaticResource Quiet}" Content="Delete" AutomationProperties.Name="{Binding DeleteName}"/>
+          <Button DockPanel.Dock="Right" Tag="edit" Style="{StaticResource Quiet}" Content="Edit" AutomationProperties.Name="{Binding EditName}"/>
+          <TextBlock DockPanel.Dock="Left" Width="170" Margin="0,0,8,0" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding Name}"/>
+          <TextBlock VerticalAlignment="Center" Margin="0,0,16,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding Text}"/>
+        </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+    </DockPanel>
+
     <ScrollViewer x:Name="PageLook" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,12">
         <TextBlock Style="{StaticResource Heading}" Text="Look"/>
@@ -203,13 +235,18 @@
 
     <ScrollViewer x:Name="PageAbout" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,20">
-        <TextBlock Style="{StaticResource Heading}" Text="About"/>
+        <TextBlock Style="{StaticResource Heading}" Text="Backup and about"/>
         <DockPanel Margin="0,10,0,0"><Button x:Name="CheckUpdates" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" Content="Check for updates"/>
           <Image x:Name="AboutLogo" DockPanel.Dock="Left" Width="44" Height="44" Margin="0,0,14,0"/>
           <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock x:Name="VersionText" Style="{StaticResource Sub}"/><TextBlock x:Name="UpdateNote" Style="{StaticResource Note}" Text="Asks GitHub only when you press the button." AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
         <WrapPanel x:Name="AboutLinks" Margin="0,18,0,0">
           <Button Tag="" Content="Project on GitHub" Margin="0,0,8,8"/><Button Tag="/issues" Content="Report a problem" Margin="0,0,8,8"/><Button Tag="/releases" Content="All versions" Margin="0,0,8,8"/></WrapPanel>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,20"/>
+        <DockPanel><Button x:Name="RestoreBackup" DockPanel.Dock="Right" Content="Restore&#x2026;" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Restore a backup"/><Button x:Name="MakeBackup" DockPanel.Dock="Right" Content="Back up&#x2026;" VerticalAlignment="Center" AutomationProperties.Name="Make a backup"/>
+          <StackPanel Margin="0,0,16,0"><TextBlock Style="{StaticResource Sub}" Text="Backup"/>
+            <TextBlock Style="{StaticResource Note}" Text="Your words, typos, shortcuts, AI styles and settings in one file, for example for a new computer. API keys and downloaded languages are not in it. Restoring deletes nothing; shortcuts and styles with the same name are replaced."/></StackPanel></DockPanel>
+        <TextBlock x:Name="BackupNote" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,14,0,20"/>
         <TextBlock Style="{StaticResource Sub}" Text="What changed"/>
         <StackPanel x:Name="Changes"/>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>

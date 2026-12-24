@@ -7,7 +7,7 @@ using System.Windows.Forms;
 namespace Endless
 {
     /// <summary>
-    /// The text someone wants rewritten, in the app they are writing in. It is read and replaced with the usual
+    /// The text someone wants checked or rewritten, in the app they are writing in. It is read and replaced with the usual
     /// copy and paste keys, because those work in every app. Needs an STA thread, and blocks for a moment.
     /// </summary>
     internal sealed class Passage
@@ -31,20 +31,20 @@ namespace Endless
         }
 
         /// <returns>Null when there is nothing to say, such as in our own windows.</returns>
-        internal static Passage Take(Settings settings)
+        internal static Passage Take(Settings settings, HotKey keys)
         {
             Passage passage = Nothing();
-            passage.started = (int)settings.RewriteKey.Vk;
+            passage.started = (int)keys.Vk;
             string app = TextField.ForegroundApp();
             if (app == "EndlessWrite" || app.Length == 0) return null;
             // Also protects terminals, where the copy keys would stop the running program.
             if (settings.IsBlocked(app)) { passage.Problem = "Endless Write is switched off in " + app + ". Right-click its icon near the clock to change that."; return passage; }
             TextField field = TextField.Inspect();
             if (field.Password) { passage.Problem = "This is a password box, so it was not read."; return passage; }
-            if (!field.Editable) { passage.Problem = "Click in a text box first, then press " + settings.RewriteKey + " again."; return passage; }
+            if (!field.Editable) { passage.Problem = "Click in a text box first, then press " + keys + " again."; return passage; }
             if (!field.Selected.IsEmpty) passage.Near = field.Selected;
             else if (!field.Caret.IsEmpty) passage.Near = field.Caret;
-            if (!passage.KeysReleased()) { passage.Problem = "Let go of the keys and press " + settings.RewriteKey + " once more."; return passage; }
+            if (!passage.KeysReleased()) { passage.Problem = "Let go of the keys and press " + keys + " once more."; return passage; }
 
             IDataObject saved = Save();
             try

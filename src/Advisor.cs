@@ -27,6 +27,16 @@ namespace Endless
         private string step = "";
         private Engine engine;
         private Slips slips;
+        private Proofreader proofreader;
+        private Question question;
+        private volatile bool broken;
+
+        private sealed class Question
+        {
+            internal string Text;
+            internal IntPtr Layout;
+            internal Action<List<Flaw>> Answer;
+        }
 
         internal volatile string LastApp = "";
 
@@ -56,6 +66,28 @@ namespace Endless
 
         internal void ReloadLanguages() { reload = true; wake.Set(); }
 
+        /// <summary>Checks a whole text. Safe from any thread.</summary>
+        /// <param name="answer">Called on the worker thread, with null when the text could not be checked.</param>
+        internal void Check(string text, IntPtr layout, Action<List<Flaw>> answer)
+        {
+            if (broken) { answer(null); return; }
+            Interlocked.Exchange(ref question, new Question { Text = text, Layout = layout, Answer = answer });
+            wake.Set();
+        }
+
+        private void Answer(Question asked)
+        {
+            List<Flaw> found = null;
+            try
+            {
+                personal.Reload();
+                System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+                found = proofreader.Check(asked.Text, settings, Layout.Installed(), asked.Layout, Keyboard.LanguageOf(asked.Layout));
+                Log.Trace("checked a text in " + clock.ElapsedMilliseconds + " ms");
+            }
+            finally { asked.Answer(found); }
+        }
+
         internal void Hidden() { showing = false; }
 
         private void Run()
@@ -66,12 +98,16 @@ namespace Endless
                 engine = new Engine(dataFolder, personal, packs, settings.IsLanguageOff);
                 engine.Advise("warmupp", true, "en");
                 slips = new Slips(engine);
+                proofreader = new Proofreader(engine, shortcuts);
                 Layout.Installed();
                 Log.Write("Ready: " + engine.Describe());
             }
             catch (Exception error)
             {
                 Log.Error("engine", error);
+                broken = true;
+                Question waiting = Interlocked.Exchange(ref question, null);
+                if (waiting != null) waiting.Answer(null);
                 Action<string> failed = Failed;
                 if (failed != null) failed(error.Message);
                 return;
@@ -87,8 +123,11 @@ namespace Endless
                         reload = false;
                         engine = new Engine(dataFolder, personal, packs, settings.IsLanguageOff);
                         slips = new Slips(engine);
+                        proofreader = new Proofreader(engine, shortcuts);
                         Log.Write("Languages: " + engine.Describe());
                     }
+                    Question asked = Interlocked.Exchange(ref question, null);
+                    if (asked != null) Answer(asked);
                     if (signalled)
                     {
                         Snapshot snapshot = Interlocked.Exchange(ref latest, null);

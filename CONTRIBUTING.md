@@ -60,7 +60,9 @@ fails before you changed anything, add that language in Windows settings.
 | Next words and the word before | `tests/PairsTests.cs` |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |
+| Backup and restore | `tests/BackupTests.cs` |
 | The settings window | `tests/SettingsTests.cs` |
+| Fixing a whole message | `tests/ProofreaderTests.cs`, and `tests/CheckerTests.cs` for its window |
 | AI rewriting | `tests/AiTests.cs` (uses a pretend service, so no key is needed) |
 
 `tests/HeldOut.cs` measures accuracy on random typing mistakes. Compare its numbers before and after a change to how
@@ -88,7 +90,7 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 - New `.cs` files in `src` are compiled automatically. A new `.xaml` file must be added to `Build.bat`, and to
   `tests/Run.bat` if a test needs it.
 - Save files as UTF-8.
-- Update the README when something changes for the user, and add a line to `CHANGELOG.md`, which the app shows on its About page.
+- Update the README when something changes for the user, and add a line to `CHANGELOG.md`, which the app shows on its last settings page.
   A new version also needs its number in `src/App.cs` and `src/app.manifest`; the tests check that all three agree.
 
 ### Promises to keep

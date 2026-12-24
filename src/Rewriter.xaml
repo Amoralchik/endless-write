@@ -5,7 +5,7 @@
   <Window.Resources>
     <!--STYLES-->
   </Window.Resources>
-  <!-- The margin leaves room for the shadow. Rewriter.Edge must match it. -->
+  <!-- The margin leaves room for the shadow. Ui.Edge must match it. -->
   <Grid Margin="20">
   <Border Background="{DynamicResource Back}" CornerRadius="14"><Border.Effect><DropShadowEffect BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.45"/></Border.Effect></Border>
   <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14" Padding="20,18,20,18">
@@ -19,6 +19,8 @@
           <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="business" Content="Business"/>
           <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="academic" Content="Academic"/>
           <RadioButton Style="{StaticResource Key}" GroupName="Style" Tag="casual" Content="Casual"/>
+          <!-- The user's own styles are added before this one. -->
+          <Button x:Name="NewStyle" Style="{StaticResource Quiet}" Content="+ Your own" Margin="0,0,0,8" ToolTip="Write your own instruction for the AI"/>
         </WrapPanel>
         <TextBlock Style="{StaticResource Sub}" Text="Tone" Margin="0,6,0,8"/>
         <WrapPanel x:Name="Tones">

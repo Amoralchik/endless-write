@@ -78,6 +78,15 @@ namespace Endless
         public string DeleteName { get { return "Delete " + Name; } }
     }
 
+    public sealed class StyleRow
+    {
+        internal OwnStyle Style;
+        public string Name { get { return Style.Name; } }
+        public string Text { get { return OwnStyles.Tidy(Style.Text); } }
+        public string EditName { get { return "Edit " + Name; } }
+        public string DeleteName { get { return "Delete " + Name; } }
+    }
+
     public sealed class ModelRow
     {
         internal AiModel Model;
@@ -112,10 +121,13 @@ namespace Endless
         private bool removedKept;
         private bool filling;
         private Theme painted;
-        internal volatile bool RewriteKeyTaken, ToggleKeyTaken;
-        /// <summary>Gets 1 for suggestions or 2 for rewriting, and the new keys. False when another program has them.</summary>
+        /// <summary>By job, see HotKey.Jobs: another program has these keys.</summary>
+        internal readonly bool[] KeyTaken = new bool[HotKey.Jobs + 1];
+        /// <summary>Gets the job, see HotKey.Jobs, and the new keys. False when another program has them.</summary>
         internal Func<int, HotKey, bool> ChangeKey;
-        private volatile int recording;      // Which of the two waits for new keys; 0 for none.
+        private volatile int recording;      // Which job waits for new keys; 0 for none.
+        /// <summary>Called when all keys may have changed at once.</summary>
+        internal Action KeysRestored = delegate { };
         internal Func<bool> IsRunning;
         internal Action Toggle;
 
@@ -137,12 +149,17 @@ namespace Endless
                 if (Window == null)
                 {
                     Build();
-                    Window.Closed += delegate { Window = null; recording = 0; };
-                    Window.Show();
+                    ShowNew();
                 }
                 if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal;
                 Window.Activate();
             });
+        }
+
+        private void ShowNew()
+        {
+            Window.Closed += delegate { Window = null; recording = 0; };
+            Window.Show();
         }
 
         private T Part<T>(string name) where T : class { return Window.FindName(name) as T; }
@@ -163,7 +180,7 @@ namespace Endless
             FillRunning();
             Paint(Theme.Current());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai", "Look", "About" };
+            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai", "Styles", "Look", "About" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -172,6 +189,7 @@ namespace Endless
                     foreach (string other in pages) Part<FrameworkElement>("Page" + other).Visibility = other == mine ? Visibility.Visible : Visibility.Collapsed;
                     if (mine == "Words") { personal.Reload(); FillWords(); }
                     if (mine == "Shortcuts") { shortcuts.Reload(); TellShortcut("", false); FillShortcuts(); }
+                    if (mine == "Styles") { settings.OwnStyles.Reload(); TellStyle("", false); FillStyles(); }
                 };
             }
 
@@ -198,6 +216,7 @@ namespace Endless
             BuildAbout();
             BuildAi();
             BuildShortcuts();
+            BuildStyles();
             FillLanguages();
             Part<ItemsControl>("Languages").ItemsSource = LanguageRows;
             Part<ItemsControl>("Languages").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
@@ -263,8 +282,8 @@ namespace Endless
             Part<FrameworkElement>("RunningPanel").Visibility = IsRunning != null ? Visibility.Visible : Visibility.Collapsed;
             Part<CheckBox>("Running").IsChecked = on;
             Part<TextBlock>("RunningText").Text = on ? "Suggestions on" : "Suggestions off";
-            Part<TextBlock>("RunningKey").Text = ToggleKeyTaken ? "" : settings.ToggleKey.ToString();
-            Part<TextBlock>("RunningKey").Visibility = ToggleKeyTaken ? Visibility.Collapsed : Visibility.Visible;
+            Part<TextBlock>("RunningKey").Text = KeyTaken[1] ? "" : settings.ToggleKey.ToString();
+            Part<TextBlock>("RunningKey").Visibility = KeyTaken[1] ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void DrawPreview()
@@ -345,12 +364,14 @@ namespace Endless
 
         // ---- Keys that work everywhere --------------------------------------------------------------
 
+        private static readonly string[] KeyButtons = new string[] { null, "ToggleKey", "RewriteKey", "CheckKey" };
+
         private void BuildKeys()
         {
-            for (int i = 1; i <= 2; i++)
+            for (int i = 1; i <= HotKey.Jobs; i++)
             {
                 int id = i;
-                Button button = Part<Button>(id == 1 ? "ToggleKey" : "RewriteKey");
+                Button button = Part<Button>(KeyButtons[id]);
                 button.Click += delegate
                 {
                     recording = recording == id ? 0 : id;
@@ -370,14 +391,14 @@ namespace Endless
 
         private void ShowKeys()
         {
-            Part<Button>("ToggleKey").Content = recording == 1 ? "Press the keys\u2026" : settings.ToggleKey.ToString();
-            Part<Button>("RewriteKey").Content = recording == 2 ? "Press the keys\u2026" : settings.RewriteKey.ToString();
-            string taken = "Another program already uses these keys, so they do nothing here. Click them to choose others.";
-            Part<TextBlock>("ToggleKeyTaken").Text = ToggleKeyTaken ? taken : "";
-            Part<TextBlock>("RewriteKeyTaken").Text = RewriteKeyTaken ? taken : "";
-            Part<TextBlock>("ToggleKeyTaken").Visibility = ToggleKeyTaken ? Visibility.Visible : Visibility.Collapsed;
-            Part<TextBlock>("RewriteKeyTaken").Visibility = RewriteKeyTaken ? Visibility.Visible : Visibility.Collapsed;
-            Part<TextBlock>("AiIntro").Text = RewriteKeyTaken ? "Another program already uses " + settings.RewriteKey + ", so rewriting cannot be started. Choose other keys at the end of the Typing page."
+            for (int id = 1; id <= HotKey.Jobs; id++)
+            {
+                Part<Button>(KeyButtons[id]).Content = recording == id ? "Press the keys\u2026" : settings.Key(id).ToString();
+                TextBlock taken = Part<TextBlock>(KeyButtons[id] + "Taken");
+                taken.Text = KeyTaken[id] ? "Another program already uses these keys, so they do nothing here. Click them to choose others." : "";
+                taken.Visibility = KeyTaken[id] ? Visibility.Visible : Visibility.Collapsed;
+            }
+            Part<TextBlock>("AiIntro").Text = KeyTaken[2] ? "Another program already uses " + settings.RewriteKey + ", so rewriting cannot be started. Choose other keys at the end of the Typing page."
                 : "Press " + settings.RewriteKey + " in any text box to rewrite the selected text, or all of it when nothing is selected. Nothing is sent until you press Rewrite.";
             FillRunning();
         }
@@ -397,7 +418,8 @@ namespace Endless
             int id = recording;
             if (id == 0) return;
             TextBlock note = Part<TextBlock>("HotKeyNote");
-            if (chosen.Same(id == 1 ? settings.RewriteKey : settings.ToggleKey)) { note.Text = chosen + " already does the other job. Press different keys."; return; }
+            for (int other = 1; other <= HotKey.Jobs; other++)
+                if (other != id && chosen.Same(settings.Key(other))) { note.Text = chosen + " already does another job here. Press different keys."; return; }
             bool worked = ChangeKey(id, chosen);
             if (worked) recording = 0;
             note.Text = worked ? "Saved. " + chosen + " works from now on." : "Another program already uses " + chosen + ". Press different keys.";
@@ -411,7 +433,7 @@ namespace Endless
         internal bool Recorded(int id)
         {
             if (recording == 0) return false;
-            dispatcher.BeginInvoke((Action)delegate { if (Window != null) Finish(id == 1 ? settings.ToggleKey : settings.RewriteKey); });
+            dispatcher.BeginInvoke((Action)delegate { if (Window != null) Finish(settings.Key(id)); });
             return true;
         }
 
@@ -445,9 +467,74 @@ namespace Endless
                 Part<Button>("ShowLicence").Content = show ? "Hide the MIT licence" : "Show the MIT licence";
                 if (show) licence.BringIntoView();
             };
+            Part<Button>("MakeBackup").Click += delegate { MakeBackup(); };
+            Part<Button>("RestoreBackup").Click += delegate { RestoreBackup(); };
             FillChanges();
             Part<TextBlock>("VersionText").Text = "Endless Write " + Updates.Current;
             Part<Button>("CheckUpdates").Click += delegate { if (updateFound) OpenPage(Updates.Page); else CheckUpdates(); };
+        }
+
+        // ---- Backup ---------------------------------------------------------------------------------
+
+        /// <summary>Ask for a file; null when the user changed their mind. Tests replace these.</summary>
+        internal Func<Window, string> AskSave = delegate(Window owner)
+        {
+            Microsoft.Win32.SaveFileDialog dialog = new Microsoft.Win32.SaveFileDialog { FileName = Backup.FileName, DefaultExt = ".json", Filter = "Endless Write backup (*.json)|*.json", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+            return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+        };
+        internal Func<Window, string> AskOpen = delegate(Window owner)
+        {
+            Microsoft.Win32.OpenFileDialog dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Endless Write backup (*.json)|*.json|All files|*.*", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+            return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+        };
+
+        private void MakeBackup()
+        {
+            string path = AskSave(Window);
+            if (path == null) return;
+            TextBlock note = Part<TextBlock>("BackupNote");
+            try
+            {
+                Backup backup = Backup.Take(settings, personal, shortcuts);
+                backup.Write(path);
+                note.Text = "Saved " + backup.Summary + " in \u201C" + Path.GetFileName(path) + "\u201D. It is not encrypted, so keep it somewhere private.";
+            }
+            catch (IOException error) { note.Text = "The backup could not be saved: " + error.Message; }
+            catch (UnauthorizedAccessException error) { note.Text = "The backup could not be saved: " + error.Message; }
+        }
+
+        private void RestoreBackup()
+        {
+            string path = AskOpen(Window), text;
+            if (path == null) return;
+            try
+            {
+                Backup backup = Backup.Read(path);
+                // A way back, in case it was the wrong file.
+                string before = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settings.File)), "before-restore " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture) + ".json");
+                Backup.Take(settings, personal, shortcuts).Write(before);
+                string problem = backup.Restore(settings, personal, shortcuts);
+                KeysRestored();
+                languagesChanged();
+                text = (problem == null ? "Restored " + backup.Summary + ". Nothing was deleted." : "Not everything could be restored: " + problem + ".") + " A copy of how it was before is in " + before;
+            }
+            catch (InvalidDataException error) { Part<TextBlock>("BackupNote").Text = error.Message; return; }
+            catch (IOException error) { Part<TextBlock>("BackupNote").Text = "Nothing was restored: " + error.Message; return; }
+            catch (UnauthorizedAccessException error) { Part<TextBlock>("BackupNote").Text = "Nothing was restored: " + error.Message; return; }
+
+            // Every page may show something old now, so start with a new window in the same place.
+            Window old = Window;
+            WindowState state = old.WindowState;
+            Rect place = old.RestoreBounds;
+            old.Close();
+            Build();
+            Window.WindowStartupLocation = WindowStartupLocation.Manual;
+            if (!place.IsEmpty) { Window.Left = place.Left; Window.Top = place.Top; Window.Width = place.Width; Window.Height = place.Height; }
+            Window.WindowState = state;
+            Window.ShowActivated = old.ShowActivated;
+            Part<RadioButton>("NavAbout").IsChecked = true;
+            Part<TextBlock>("BackupNote").Text = text;
+            ShowNew();
         }
 
         /// <summary>Shows CHANGELOG.md: a "## " line starts a version, and a "- " line is one change.</summary>
@@ -691,6 +778,104 @@ namespace Endless
                 catch (AiException error) { problem = error; }
                 ui.BeginInvoke((Action)delegate { if (asked == service && window == Window) answer(result, problem); });
             });
+        }
+
+        // ---- Own styles for the AI ------------------------------------------------------------------
+
+        internal readonly ObservableCollection<StyleRow> StyleRows = new ObservableCollection<StyleRow>();
+        private OwnStyle removedStyle;
+        private int removedPlace;
+        private string editedStyle;          // Name of the one in the form; null for a new one.
+
+        internal void ShowStyles() { Open(); dispatcher.BeginInvoke((Action)delegate { Part<RadioButton>("NavStyles").IsChecked = true; Part<TextBox>("StyleName").Focus(); }); }
+
+        private void BuildStyles()
+        {
+            editedStyle = null;
+            foreach (string name in new string[] { "StyleName", "StyleText" })
+            {
+                TextBox box = Part<TextBox>(name);
+                TextBlock hint = Part<TextBlock>(name + "Hint");
+                box.TextChanged += delegate { hint.Visibility = box.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible; };
+            }
+            Part<TextBox>("StyleName").MaxLength = OwnStyles.MaxName;
+            foreach (Button example in Part<WrapPanel>("StyleExamples").Children)
+            {
+                Button mine = example;
+                mine.Click += delegate { EditStyle(null, (string)mine.Content, (string)mine.Tag); };
+            }
+            Part<Button>("SaveStyle").Click += delegate { SaveStyle(); };
+            Part<Button>("CancelStyle").Click += delegate { TellStyle("", false); EditStyle(null, "", ""); FillStyles(); };
+            Part<Button>("UndoStyle").Click += delegate
+            {
+                bool back = settings.OwnStyles.Save(removedStyle.Name, removedStyle.Text, null, removedPlace);
+                TellStyle(back ? "\u201C" + removedStyle.Name + "\u201D is back." : "", false);
+                FillStyles();
+            };
+            ItemsControl list = Part<ItemsControl>("OwnStyles");
+            list.ItemsSource = StyleRows;
+            list.AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
+            {
+                FrameworkElement button = (FrameworkElement)e.OriginalSource;
+                StyleRow row = button.DataContext as StyleRow;
+                if (row == null) return;
+                if ((string)button.Tag == "edit") { TellStyle("Editing \u201C" + row.Name + "\u201D.", false); EditStyle(row.Name, row.Name, row.Style.Text); }
+                else DeleteStyle(row.Style);
+            }));
+        }
+
+        private void FillStyles()
+        {
+            StyleRows.Clear();
+            foreach (OwnStyle style in settings.OwnStyles.All) StyleRows.Add(new StyleRow { Style = style });
+            TextBlock note = Part<TextBlock>("StyleNote");
+            if (note.Text.Length == 0) note.Text = StyleRows.Count == 0 ? "No styles of your own yet. Try one of the examples." : StyleRows.Count == 1 ? "1 style" : StyleRows.Count + " styles";
+        }
+
+        private void TellStyle(string text, bool undo)
+        {
+            OwnStyles own = settings.OwnStyles;
+            if (own.LastError != null) { text = "Your styles could not be opened or saved: " + own.LastError; own.LastError = null; undo = false; }
+            Part<TextBlock>("StyleNote").Text = text;
+            Part<Button>("UndoStyle").Visibility = undo ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void EditStyle(string current, string name, string text)
+        {
+            editedStyle = current;
+            Part<TextBox>("StyleName").Text = name;
+            Part<TextBox>("StyleText").Text = text;
+            Part<Button>("SaveStyle").Content = current == null ? "Add style" : "Save";
+            Part<Button>("CancelStyle").Visibility = name.Length > 0 || current != null ? Visibility.Visible : Visibility.Collapsed;
+            if (name.Length > 0) Part<TextBox>("StyleText").Focus();
+        }
+
+        private void SaveStyle()
+        {
+            OwnStyles own = settings.OwnStyles;
+            string name = OwnStyles.Tidy(Part<TextBox>("StyleName").Text), text = Part<TextBox>("StyleText").Text.Trim();
+            string problem = name.Length == 0 ? "Give the style a name."
+                : text.Length == 0 ? "Write what the AI should do with your text."
+                : text.Length > OwnStyles.MaxText ? "The instruction can have up to " + OwnStyles.MaxText.ToString("N0") + " characters. This one has " + text.Length.ToString("N0") + "."
+                : (editedStyle == null || !OwnStyles.Same(name, editedStyle)) && own.Has(name) ? "You already have a style called \u201C" + name + "\u201D." : null;
+            if (problem != null) { TellStyle(problem, false); return; }
+            bool chosen = editedStyle != null && settings.AiStyle == OwnStyle.Prefix + editedStyle, isNew = editedStyle == null;
+            if (!own.Save(name, text, editedStyle)) { TellStyle("", false); return; }
+            // A new one is most likely wanted for the next text.
+            if (chosen || isNew) { settings.AiStyle = OwnStyle.Prefix + name; settings.Save(); }
+            TellStyle(isNew ? "Added \u201C" + name + "\u201D. It is chosen the next time you press " + settings.RewriteKey + "." : "Saved \u201C" + name + "\u201D.", false);
+            EditStyle(null, "", "");
+            FillStyles();
+        }
+
+        private void DeleteStyle(OwnStyle style)
+        {
+            int place = Array.IndexOf(settings.OwnStyles.All, style);
+            bool gone = settings.OwnStyles.Remove(style.Name);
+            if (gone) { removedStyle = style; removedPlace = place; }
+            if (gone && editedStyle == style.Name) EditStyle(null, "", "");
+            TellStyle(gone ? "Deleted \u201C" + style.Name + "\u201D." : "", gone);
+            FillStyles();
         }
 
         // ---- Languages ----------------------------------------------------------------------------

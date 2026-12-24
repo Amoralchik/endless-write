@@ -29,6 +29,7 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 | **Esc** | Hide the strip for this word |
 | Mouse click | Take that word |
 | **Ctrl+Alt+O** (can be changed) | Turn suggestions on or off, like the switch at the bottom left of the settings |
+| **Ctrl+Alt+F** (can be changed) | Fix the whole message, see [below](#fix-a-whole-message) |
 | **Ctrl+Alt+I** (can be changed) | Rewrite text with AI, once it is set up |
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
@@ -47,6 +48,19 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
   The text then comes first on the strip whenever you type the short word.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
 
+## Fix a whole message
+
+Typed fast and only looked up at the end? Press **Ctrl+Alt+F** before you send. It checks the selected text, or everything in the
+box when nothing is selected, and shows it in a small window:
+
+- What is clearly wrong is already corrected, with your own word crossed out next to it: typos, mixed-up words, missing commas and text
+  typed on the wrong keyboard layout.
+- What may be right is only underlined, such as slang. Names it does not know are left alone.
+- Click a marked word, or go to it with **Tab** and press **Enter**, to choose something else, keep your own, or add it to your words.
+
+**Enter** puts the corrected text in place of yours, and **Esc** leaves it as it was. Nothing leaves your computer, and links, code and @mentions
+are not touched. Like with rewriting, formatting such as bold is lost. It follows the switches for punctuation, mixed-up words and keyboard layouts in Settings, Typing.
+
 ## Rewrite with AI
 
 Optional, and off until you set it up in Settings, **AI rewriting**. Choose where the AI runs:
@@ -62,6 +76,9 @@ Then press **Ctrl+Alt+I** in a text box. It takes the selected text, or everythi
 **Enter** to rewrite, look at the result, and press **Enter** again to replace your text. **Esc** leaves it as it was.
 Formatting such as bold is lost in rewritten text.
 
+**Your own styles**: in Settings, **My AI styles**, write what the AI should do in your own words, such as *Translate to English and keep it casual*.
+It then appears next to the other styles. There are examples to start from. Your instruction comes before the usual rules, so it may also ask for another language or a joke.
+
 <img src="docs/rewrite.png" width="680" alt="The rewriting window with a choice of styles and tones, and the rewritten text">
 
 ## Settings
@@ -72,7 +89,10 @@ for example when another program already uses it.
 
 **Look**: light, dark or the same as Windows, and the colour of the highlighted word, switches and buttons: one of eight, or your Windows colour. The suggestions, both windows and the menu all follow it.
 
-**About**: the version, what changed in it, links to this project, and the licences. **Check for updates** there asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
+**Backup and about**: **Back up** saves your words, typos, shortcuts, AI styles and settings in one file, and **Restore** brings them back, for example on a new computer.
+Restoring adds to what you have and deletes nothing. Settings are taken from the backup, and so are shortcuts and styles with the same name. A copy of how it was before is kept in the folder of your settings.
+The file is not encrypted. API keys and downloaded languages are not in it, so add those again. An address for a local AI is only restored if it is on this computer.
+The page also has the version, what changed in it, links to this project, and the licences. **Check for updates** there asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
 With automatic fixes, **Backspace** right after a fix brings your text back, and that word is never fixed by itself again.
@@ -106,8 +126,8 @@ and forgets them when you press Enter, click, or change windows. It uses the int
 
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
-Windows account. The text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
-Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, the words you brought back after an automatic fix, your shortcuts with their texts, downloaded languages, and a small log that never contains text.
+Windows account. For fixing and rewriting, the text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
+Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected with a suggestion, the words you brought back after an automatic fix, your shortcuts with their texts, your own AI styles, downloaded languages, and a small log that never contains text.
 None of this is encrypted except the API keys, so do not make a shortcut for a password.
 
 ## Limits
@@ -132,17 +152,21 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Shortcuts.cs` | Short words that stand for a longer text |
 | `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
-| `src/HotKey.cs` | The two key combinations that work in every app |
+| `src/HotKey.cs` | The key combinations that work in every app |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |
+| `src/Backup.cs` | Saves and restores everything the user collected |
 | `src/Updates.cs` | Looks for a newer version, when asked |
 | `src/Ai.cs` | Talks to the AI services |
-| `src/Passage.cs` | Reads and replaces the text to rewrite |
+| `src/OwnStyles.cs` | The user's own instructions for the AI |
+| `src/Passage.cs` | Reads and replaces the text to fix or rewrite |
+| `src/Proofreader.cs` | Finds the mistakes in a whole text |
+| `src/Checker.xaml`, `Checker.cs` | The window that fixes a whole message |
 | `src/Rewriter.xaml`, `Rewriter.cs` | The rewriting window |
-| `src/Styles.xaml`, `Ui.cs` | What both windows share |
+| `src/Styles.xaml`, `Ui.cs` | What the windows share |
 | `src/SettingsWindow.xaml`, `SettingsWindow.cs` | The settings window |
-| `CHANGELOG.md` | What changed; shown on the About page |
+| `CHANGELOG.md` | What changed; shown on the last page of the settings |
 | `docs` | The logo and the pictures on this page |
 | `src/Popup.cs`, `TrayMenu.cs`, `App.cs`, `Settings.cs` | The strip, the menu, the app itself, the options |
 
