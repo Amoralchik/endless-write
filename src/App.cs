@@ -84,6 +84,7 @@ namespace Endless
         internal App(string folder, EventWaitHandle open)
         {
             settings = new Settings(Path.Combine(folder, "settings.txt"));
+            Theme.Choice = settings;
             personal = new PersonalWords(Path.Combine(folder, "my-words.txt"));
             shortcuts = new Shortcuts(Path.Combine(folder, "my-shortcuts.txt"));
             string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");

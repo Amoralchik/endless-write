@@ -163,7 +163,7 @@ namespace Endless
             FillRunning();
             Paint(Theme.Current());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai", "About" };
+            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai", "Look", "About" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -194,6 +194,7 @@ namespace Endless
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
             BuildKeys();
+            BuildLook();
             BuildAbout();
             BuildAi();
             BuildShortcuts();
@@ -244,6 +245,8 @@ namespace Endless
         {
             Ui.Paint(Window, theme);
             painted = theme;
+            System.Drawing.Color windows = Theme.WindowsColour();
+            Part<System.Windows.Shapes.Ellipse>("WindowsColour").Fill = new SolidColorBrush(Color.FromRgb(windows.R, windows.G, windows.B));
             DrawPreview();
         }
 
@@ -269,7 +272,7 @@ namespace Endless
             Offer offer = new Offer { Word = "tommor", Words = new string[] { "tomorrow", "tomorrow's", "Tommy" }, Misspelled = true };
             float scale = Native.ScaleAt(new System.Drawing.Point(0, 0));
             using (System.Drawing.Bitmap strip = Popup.Draw(offer, 0, -1, false, AcceptKey.Label(settings.Accept, true), settings.ArrowsEnter, scale, painted, new List<System.Drawing.Rectangle>()))
-                Part<Image>("Preview").Source = Ui.Picture(strip, scale);
+                Part<Image>("Preview").Source = Part<Image>("LookPreview").Source = Ui.Picture(strip, scale);
         }
 
         private void Switch(string name, bool on, Action<bool> change)
@@ -296,6 +299,48 @@ namespace Endless
             Part<CheckBox>("Arrows").IsEnabled = !taken;
             Part<TextBlock>("ArrowsNote").Text = taken ? "Not available while Right arrow takes the word."
                 : "While suggestions are visible, press Esc first to move the text cursor instead.";
+        }
+
+        // ---- Look -----------------------------------------------------------------------------------
+
+        private void BuildLook()
+        {
+            WrapPanel colours = Part<WrapPanel>("Colours");
+            int place = 0;
+            foreach (KeyValuePair<string, System.Drawing.Color> colour in Theme.Colours)
+            {
+                RadioButton swatch = new RadioButton();
+                swatch.Style = (Style)Window.FindResource("Swatch");
+                swatch.GroupName = "Colour";
+                swatch.Tag = colour.Key;
+                swatch.Background = new SolidColorBrush(Color.FromRgb(colour.Value.R, colour.Value.G, colour.Value.B));
+                string name = char.ToUpperInvariant(colour.Key[0]) + colour.Key.Substring(1);
+                swatch.ToolTip = name;
+                System.Windows.Automation.AutomationProperties.SetName(swatch, name);
+                colours.Children.Insert(place++, swatch);
+            }
+            ChooseLook("Themes", settings.Theme, delegate(string choice) { settings.Theme = choice; });
+            ChooseLook("Colours", settings.Colour, delegate(string choice) { settings.Colour = choice; });
+
+            // Follow Windows while the window is open.
+            Window.SourceInitialized += delegate { ((HwndSource)PresentationSource.FromVisual(Window)).AddHook(WindowsChanged); };
+        }
+
+        private void ChooseLook(string panel, string current, Action<string> change)
+        {
+            foreach (RadioButton option in Part<WrapPanel>(panel).Children)
+            {
+                string choice = (string)option.Tag;
+                option.IsChecked = choice == current;
+                option.Checked += delegate { change(choice); settings.Save(); Paint(Theme.Current()); };
+            }
+        }
+
+        private IntPtr WindowsChanged(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int SettingChange = 0x001A, ColourChange = 0x0320;
+            if ((message == SettingChange || message == ColourChange) && Window != null) Window.Dispatcher.BeginInvoke((Action)delegate { if (Window != null) Paint(Theme.Current()); });
+            return IntPtr.Zero;
         }
 
         // ---- Keys that work everywhere --------------------------------------------------------------

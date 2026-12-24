@@ -43,15 +43,24 @@
           <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Text}"/><Setter TargetName="H" Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Back}"/></Trigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="Swatch" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,8,8"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Grid Width="34" Height="34" Background="Transparent"><Ellipse x:Name="R" StrokeThickness="2"/><Ellipse Margin="5" Fill="{TemplateBinding Background}"/></Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="R" Property="Stroke" Value="{DynamicResource Line}"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="R" Property="Stroke" Value="{DynamicResource Text}"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style TargetType="CheckBox">
       <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,0,20"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
         <DockPanel Background="Transparent">
           <Border x:Name="T" DockPanel.Dock="Right" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource Off}" VerticalAlignment="Center" Margin="20,0,0,0">
-            <Ellipse Width="18" Height="18" Margin="3,0" Fill="White" HorizontalAlignment="Left"><Ellipse.RenderTransform><TranslateTransform x:Name="D"/></Ellipse.RenderTransform></Ellipse></Border>
+            <Ellipse x:Name="K" Width="18" Height="18" Margin="3,0" Fill="White" HorizontalAlignment="Left"><Ellipse.RenderTransform><TranslateTransform x:Name="D"/></Ellipse.RenderTransform></Ellipse></Border>
           <ContentPresenter VerticalAlignment="Center"/></DockPanel>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsChecked" Value="True"><Setter TargetName="T" Property="Background" Value="{DynamicResource Accent}"/>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="T" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="K" Property="Fill" Value="{DynamicResource OnAccent}"/>
             <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="D" Storyboard.TargetProperty="X" To="18" Duration="MOTION"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
             <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="D" Storyboard.TargetProperty="X" To="0" Duration="MOTION"/></Storyboard></BeginStoryboard></Trigger.ExitActions></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>

@@ -108,6 +108,8 @@ namespace Endless
         /// <summary>Left and Right enter the strip without Up. Not possible while Right takes the word.</summary>
         internal bool ArrowsEnter { get { return ArrowsChoose && Accept != AcceptKey.Right; } }
         internal volatile string Accept = AcceptKey.Tab;
+        /// <summary>"windows" follows Windows. Otherwise one of Theme.Modes and Theme.Colours.</summary>
+        internal volatile string Theme = Endless.Theme.Windows, Colour = Endless.Theme.Violet;
         private readonly HashSet<string> languagesOff = new HashSet<string>(StringComparer.Ordinal);
         internal readonly bool FirstRun;
         /// <summary>Keys that turn suggestions on or off, and that start rewriting.</summary>
@@ -139,6 +141,8 @@ namespace Endless
                 else if (name == "switch-layout") SwitchLayout = value == "on";
                 else if (name == "tab" && value == "off") Accept = AcceptKey.None; // Older versions.
                 else if (name == "accept" && Array.IndexOf(AcceptKey.All, value) >= 0) Accept = value;
+                else if (name == "theme" && Array.IndexOf(Endless.Theme.Modes, value) >= 0) Theme = value;
+                else if (name == "colour" && (value == Endless.Theme.Windows || Endless.Theme.Colours.ContainsKey(value))) Colour = value;
                 else if (name == "toggle-key") ToggleKey = HotKey.Parse(value) ?? HotKey.Toggle;
                 else if (name == "rewrite-key") RewriteKey = HotKey.Parse(value) ?? HotKey.Rewrite;
                 else if (name == "ai-service") AiService = value;
@@ -216,6 +220,8 @@ namespace Endless
             text.AppendLine("next-word=" + (NextWord ? "on" : "off"));
             text.AppendLine("layout=" + (FixLayout ? "on" : "off"));
             text.AppendLine("switch-layout=" + (SwitchLayout ? "on" : "off"));
+            text.AppendLine("theme=" + Theme);
+            text.AppendLine("colour=" + Colour);
             text.AppendLine("toggle-key=" + ToggleKey);
             text.AppendLine("rewrite-key=" + RewriteKey);
             text.AppendLine("ai-service=" + AiService);
