@@ -63,6 +63,8 @@ namespace Endless
             Set(window, "Muted", Convert(theme.Muted));
             Set(window, "Accent", Convert(theme.Accent));
             Set(window, "OnAccent", Convert(theme.OnAccent));
+            Color top = Convert(theme.Accent);
+            window.Resources["AccentWash"] = new LinearGradientBrush(top, Color.FromArgb(0, top.R, top.G, top.B), 90);
         }
 
         /// <summary>Shows a picture made with System.Drawing, transparency included.</summary>

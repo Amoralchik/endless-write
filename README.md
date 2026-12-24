@@ -70,6 +70,8 @@ Formatting such as bold is lost in rewritten text.
 automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
 for example when another program already uses it.
 
+**Look**: light, dark or the same as Windows, and the colour of the highlighted word, switches and buttons: one of eight, or your Windows colour. The suggestions, both windows and the menu all follow it.
+
 **About**: the version, what changed in it, links to this project, and the licences. **Check for updates** there asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.

@@ -14,17 +14,63 @@ namespace Endless
         internal static readonly Color Brand = Color.FromArgb(93, 95, 239);
         internal Color Back, Border, Text, Muted, Accent, OnAccent, Hover;
 
+        internal const string Windows = "windows", Light = "light", Dark = "dark", Violet = "violet";
+        internal static readonly string[] Modes = new string[] { Windows, Light, Dark };
+
+        /// <summary>Colours to choose from. White text is easy to read on each, and each stands out on light and dark.</summary>
+        internal static readonly Dictionary<string, Color> Colours = new Dictionary<string, Color>
+        {
+            { Violet, Brand }, { "purple", Color.FromArgb(143, 69, 224) }, { "blue", Color.FromArgb(36, 113, 196) }, { "teal", Color.FromArgb(11, 122, 110) },
+            { "green", Color.FromArgb(46, 125, 50) }, { "orange", Color.FromArgb(184, 90, 10) }, { "red", Color.FromArgb(209, 52, 56) }, { "pink", Color.FromArgb(201, 63, 119) }
+        };
+
+        /// <summary>Whose choice of theme and colour everything follows. Without it: the theme of Windows, in violet.</summary>
+        internal static volatile Settings Choice;
+
         internal static Theme Current()
         {
-            bool light = true;
+            Settings choice = Choice;
+            string mode = choice == null ? Windows : choice.Theme, colour = choice == null ? Violet : choice.Colour;
+            bool light = mode == Windows ? Read(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) != 0 : mode == Light;
+            return Make(light, colour == Windows ? WindowsColour() : Colours[colour]);
+        }
+
+        /// <summary>The accent colour chosen in Windows settings.</summary>
+        internal static Color WindowsColour()
+        {
+            int value = Read(@"Software\Microsoft\Windows\DWM", "AccentColor", 0); // Alpha, blue, green, red.
+            return value == 0 ? Brand : Color.FromArgb(value & 255, value >> 8 & 255, value >> 16 & 255);
+        }
+
+        private static int Read(string key, string name, int otherwise)
+        {
             try
             {
-                object value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
-                light = !(value is int) || (int)value != 0;
+                object value = Registry.GetValue(@"HKEY_CURRENT_USER\" + key, name, otherwise);
+                return value is int ? (int)value : otherwise;
             }
-            catch (System.Security.SecurityException) { }
-            catch (System.IO.IOException) { }
-            return Make(light, Brand);
+            catch (System.Security.SecurityException) { return otherwise; }
+            catch (System.IO.IOException) { return otherwise; }
+        }
+
+        /// <summary>How well one colour can be seen on another, from 1 to 21, as WCAG counts it.</summary>
+        internal static double Contrast(Color a, Color b)
+        {
+            double x = Luminance(a) + 0.05, y = Luminance(b) + 0.05;
+            return Math.Max(x, y) / Math.Min(x, y);
+        }
+
+        private static double Luminance(Color c) { return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B); }
+        private static double Linear(byte part) { double v = part / 255.0; return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }
+
+        /// <summary>Windows allows any colour, even black on a dark theme, so move it away from the background until it can be seen.</summary>
+        private static Color Visible(Color colour, Color back, bool light)
+        {
+            int end = light ? 0 : 255;
+            Color result = colour;
+            for (int step = 1; step <= 20 && Contrast(result, back) < 3; step++)
+                result = Color.FromArgb(colour.R + (end - colour.R) * step / 20, colour.G + (end - colour.G) * step / 20, colour.B + (end - colour.B) * step / 20);
+            return result;
         }
 
         internal static Theme Make(bool light, Color accent)
@@ -35,8 +81,9 @@ namespace Endless
             t.Text = light ? Color.FromArgb(24, 25, 34) : Color.FromArgb(244, 244, 250);
             t.Muted = light ? Color.FromArgb(88, 91, 110) : Color.FromArgb(178, 180, 198);
             t.Hover = light ? Color.FromArgb(18, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255);
-            t.Accent = accent;
-            t.OnAccent = 0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B > 150 ? Color.FromArgb(20, 20, 20) : Color.White;
+            t.Accent = Visible(accent, t.Back, light);
+            Color ink = Color.FromArgb(20, 20, 20);
+            t.OnAccent = Contrast(ink, t.Accent) > Contrast(Color.White, t.Accent) ? ink : Color.White;
             return t;
         }
     }
