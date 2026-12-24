@@ -78,6 +78,14 @@ namespace Endless
         public string DeleteName { get { return "Delete " + Name; } }
     }
 
+    public sealed class TypoRow
+    {
+        internal LearnedTypo Typo;
+        public string Typed { get { return Typo.Typed; } }
+        public string Meant { get { return Typo.Meant; } }
+        public string Times { get { return Typo.Count == 1 ? "once" : Typo.Count.ToString("N0") + " times"; } }
+    }
+
     public sealed class StyleRow
     {
         internal OwnStyle Style;
@@ -180,7 +188,7 @@ namespace Endless
             FillRunning();
             Paint(Theme.Current());
 
-            string[] pages = new string[] { "Typing", "Languages", "Words", "Shortcuts", "Ai", "Styles", "Look", "About" };
+            string[] pages = new string[] { "Typing", "Languages", "Words", "Typos", "Shortcuts", "Ai", "Styles", "Look", "About" };
             foreach (string page in pages)
             {
                 string mine = page;
@@ -188,6 +196,8 @@ namespace Endless
                 {
                     foreach (string other in pages) Part<FrameworkElement>("Page" + other).Visibility = other == mine ? Visibility.Visible : Visibility.Collapsed;
                     if (mine == "Words") { personal.Reload(); FillWords(); }
+                    practice = null;
+                    if (mine == "Typos") FillTypos();
                     if (mine == "Shortcuts") { shortcuts.Reload(); TellShortcut("", false); FillShortcuts(); }
                     if (mine == "Styles") { settings.OwnStyles.Reload(); TellStyle("", false); FillStyles(); }
                 };
@@ -216,6 +226,7 @@ namespace Endless
             BuildAbout();
             BuildAi();
             BuildShortcuts();
+            BuildTypos();
             BuildStyles();
             FillLanguages();
             Part<ItemsControl>("Languages").ItemsSource = LanguageRows;
@@ -778,6 +789,81 @@ namespace Endless
                 catch (AiException error) { problem = error; }
                 ui.BeginInvoke((Action)delegate { if (asked == service && window == Window) answer(result, problem); });
             });
+        }
+
+        // ---- My typos -------------------------------------------------------------------------------
+
+        private const int TyposShown = 50;
+        private Practice practice;           // Null when there is no round going on.
+
+        private void BuildTypos()
+        {
+            practice = null;
+            TextBox box = Part<TextBox>("PracticeBox");
+            box.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter) { e.Handled = true; AnswerPractice(); }
+                else if (e.Key == Key.Escape) { e.Handled = true; StopPractice(); }
+            };
+            Part<Button>("PracticeCheck").Click += delegate { AnswerPractice(); };
+            Part<Button>("PracticeStop").Click += delegate { StopPractice(); };
+            Part<Button>("StartPractice").Click += delegate
+            {
+                practice = new Practice(personal.Typos.All(), new Random().Next);
+                if (practice.Done) { StopPractice(); return; }
+                Part<TextBlock>("PracticeNote").Text = "";
+                ShowPractice();
+            };
+        }
+
+        private void FillTypos()
+        {
+            List<LearnedTypo> typos = Practice.Order(personal.Typos.All());
+            int times = 0;
+            foreach (LearnedTypo typo in typos) times += typo.Count;
+            Part<TextBlock>("TyposNote").Text = typos.Count == 0 ? "No typos yet. They appear here as you fix them."
+                : (typos.Count == 1 ? "1 typo" : typos.Count.ToString("N0") + " typos") + ", fixed " + (times == 1 ? "once" : times.ToString("N0") + " times") + (typos.Count > TyposShown ? ". These are the " + TyposShown + " most frequent." : ".");
+            if (typos.Count > TyposShown) typos.RemoveRange(TyposShown, typos.Count - TyposShown);
+            Part<ItemsControl>("Typos").ItemsSource = typos.ConvertAll<TypoRow>(delegate(LearnedTypo typo) { return new TypoRow { Typo = typo }; });
+            Part<Button>("StartPractice").IsEnabled = typos.Count > 0;
+            Part<FrameworkElement>("PracticePanel").Visibility = Visibility.Collapsed;
+            Part<FrameworkElement>("TyposPanel").Visibility = Visibility.Visible;
+        }
+
+        private void ShowPractice()
+        {
+            Part<FrameworkElement>("TyposPanel").Visibility = Visibility.Collapsed;
+            Part<FrameworkElement>("PracticePanel").Visibility = Visibility.Visible;
+            Part<TextBlock>("PracticeCount").Text = "Word " + practice.Number + " of " + practice.Total;
+            Part<TextBlock>("PracticeAsk").Text = practice.Hidden ? "You often type this. Write it the right way:" : "Type this word:";
+            TextBlock word = Part<TextBlock>("PracticeWord");
+            word.Text = practice.Hidden ? practice.Current.Typed : practice.Current.Meant;
+            word.TextDecorations = practice.Hidden ? TextDecorations.Strikethrough : null;
+            word.Opacity = practice.Hidden ? 0.7 : 1;
+            TextBox box = Part<TextBox>("PracticeBox");
+            box.Clear();
+            box.Focus();
+        }
+
+        private void AnswerPractice()
+        {
+            if (practice == null) return;
+            string typed = Part<TextBox>("PracticeBox").Text.Trim();
+            if (typed.Length == 0) return;
+            string word = practice.Current.Meant;
+            bool right = practice.Answer(typed);
+            Part<TextBlock>("PracticeNote").Text = right ? "\u2713 " + word + " is right." : "Not quite: you typed \u201C" + typed + "\u201D. Try it once more.";
+            if (!practice.Done) { ShowPractice(); return; }
+            string result = "Well done! " + practice.Right + " of " + practice.Tries + " were right at the first try.";
+            StopPractice();
+            Part<TextBlock>("TyposNote").Text = result;
+        }
+
+        private void StopPractice()
+        {
+            practice = null;
+            FillTypos();
+            Part<Button>("StartPractice").Focus();
         }
 
         // ---- Own styles for the AI ------------------------------------------------------------------

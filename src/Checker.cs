@@ -185,7 +185,7 @@ namespace Endless
             for (int i = 0; i < flaw.Choices.Length; i++)
             {
                 int choice = i;
-                Add(menu, flaw.Kind == FlawKind.Comma ? "Add a comma" : flaw.Choices[i], flaw.Chosen == i, delegate { flaw.Chosen = choice; flaw.Picked = true; });
+                Add(menu, flaw.Kind == FlawKind.Comma ? "Add a comma" : flaw.Choices[i], flaw.Chosen == i, delegate { flaw.Chosen = choice; });
             }
             if (flaw.Choices.Length > 0) menu.Items.Add(new Separator());
             Add(menu, flaw.Kind == FlawKind.Comma ? "No comma" : "Keep \u201C" + flaw.Old + "\u201D", flaw.Chosen < 0, delegate { flaw.Chosen = -1; });
@@ -241,11 +241,11 @@ namespace Endless
             Part<TextBlock>("Note").Text = "Your text changed or could not be reached, so nothing was replaced. The corrected text is copied: paste it with Ctrl+V.";
         }
 
-        /// <summary>What the user chose by hand comes first the next time, like a word taken from the strip.</summary>
+        /// <summary>The user saw these fixes and wanted them, so they count like words taken from the strip.</summary>
         private void Learn()
         {
             foreach (Flaw flaw in flaws)
-                if (flaw.Picked && flaw.Chosen >= 0 && flaw.Kind == FlawKind.Spelling) personal.Typos.Learn(flaw.Old, flaw.Meant[flaw.Chosen], true);
+                if (flaw.Chosen >= 0 && flaw.Kind == FlawKind.Spelling) personal.Typos.Learn(flaw.Old, flaw.Meant[flaw.Chosen], true);
         }
 
         private void Dismiss()

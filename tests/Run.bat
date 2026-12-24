@@ -18,6 +18,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\MixupsTests.exe" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Punctuation.cs" "%S%\Mixups.cs" "%~dp0MixupsTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\PairsTests.exe" "%S%\Speller.cs" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Engine.cs" "%S%\Packs.cs" "%S%\Pairs.cs" "%~dp0PairsTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -main:Endless.SlipTests -out:"%OUT%\SlipTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" "%S%\*.cs" "%~dp0SlipTests.cs" || exit /b 1
+"%FW%\csc.exe" -nologo -codepage:65001 -optimize -main:Endless.PracticeTests -out:"%OUT%\PracticeTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" "%S%\*.cs" "%~dp0PracticeTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -main:Endless.ProofreaderTests -out:"%OUT%\ProofreaderTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" "%S%\*.cs" "%~dp0ProofreaderTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -main:Endless.ShortcutsTests -out:"%OUT%\ShortcutsTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" "%S%\*.cs" "%~dp0ShortcutsTests.cs" || exit /b 1
 "%OUT%\EngineTests.exe" "%~dp0..\data" "%~dp0typos.txt" || exit /b 1
@@ -28,6 +29,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 "%OUT%\SlipTests.exe" "%~dp0..\data" || exit /b 1
 "%OUT%\ProofreaderTests.exe" "%~dp0..\data" || exit /b 1
 "%OUT%\ShortcutsTests.exe" "%~dp0..\data" || exit /b 1
+"%OUT%\PracticeTests.exe" || exit /b 1
 "%OUT%\LayoutTests.exe" || exit /b 1
 "%OUT%\KeyTests.exe" || exit /b 1
 "%OUT%\AiTests.exe" || exit /b 1

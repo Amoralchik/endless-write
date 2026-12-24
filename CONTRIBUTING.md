@@ -60,6 +60,7 @@ fails before you changed anything, add that language in Windows settings.
 | Next words and the word before | `tests/PairsTests.cs` |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |
+| Practising typos | `tests/PracticeTests.cs` |
 | Backup and restore | `tests/BackupTests.cs` |
 | The settings window | `tests/SettingsTests.cs` |
 | Fixing a whole message | `tests/ProofreaderTests.cs`, and `tests/CheckerTests.cs` for its window |
@@ -96,7 +97,7 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 ### Promises to keep
 
 - **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked,
-  the typos they corrected with a suggestion, single words they brought back after a fix, and the shortcuts they made.
+  the typos they corrected themselves, single words they brought back after a fix, and the shortcuts they made.
 - **Offline by default.** The internet is used only when the user downloads a language or its next words, checks for updates, or uses AI rewriting. Text is sent
   only after they press Rewrite.
 - **Password boxes are ignored.**

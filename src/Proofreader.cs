@@ -16,7 +16,6 @@ namespace Endless
         internal string[] Choices = new string[0];
         internal string[] Meant;             // For spelling: the choices as they are in the dictionary.
         internal int Chosen = -1;            // The choice that will be put in; -1 leaves the text alone.
-        internal bool Picked;                // Chosen by the user rather than by us.
         internal int End { get { return Start + Old.Length; } }
         internal string Fresh { get { return Chosen < 0 ? Old : Choices[Chosen]; } }
     }
