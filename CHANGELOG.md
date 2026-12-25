@@ -2,6 +2,21 @@
 
 The app shows this list on the last page of its settings.
 
+## 1.5
+
+- Unknown words: a name or other word the app does not know is no longer marked or corrected once you have typed it three times. Obvious mistakes still are. It lasts until the app closes; add the word to My words to keep it.
+- Choose a model: compare three side by side, or search all of them, for suggestions and for rewriting. There are 4 models to download for suggestions and 11 for rewriting, and your own GGUF files work for both.
+- Ukrainian apostrophes: `п'ять`, `здоров'я`, `пам'ятаю` and about 800 more words are now suggested while you type, also without the Ukrainian spell checker of Windows. A switch puts missing apostrophes in by itself: press the gear next to Ukrainian in Settings, Languages.
+- Learn my own phrases: the app can remember which words you type after each other and offer them first. It is off until you switch it on in Settings, Typing, and one button forgets everything.
+- Take a word directly: Alt+1, Alt+2 and Alt+3 take the first, second and third suggestion.
+- Full-screen games: suggestions and fixes pause while you play, and come back afterwards. You can switch this off in Settings, Typing.
+- Similar programs: the app tells you once when a program such as Punto Switcher, Grammarly or Lightkey is running too, and Settings, Typing says what to do.
+- Screen readers: the suggestions can now be read, and the highlighted word is announced when you stop typing for a moment. You can switch this off in Settings, Typing.
+- Clearer settings: related settings and lists are grouped in cards on every page, with shorter explanations.
+- High contrast: when a contrast theme is on in Windows, the suggestions, windows and menu use its colours, with clear outlines.
+- Easier without a mouse: screen readers say what each switch in the settings does, the keyboard keeps its place after you edit or delete a word, shortcut or style, My typos scrolls with the arrow keys, and faint texts are easier to read.
+- Safer with your text: automatic fixes need to see your text on the screen first, and fixing or rewriting a message only touches the text box it came from. Settings, words and phrases are no longer lost when a file cannot be read or saved.
+
 ## 1.4
 
 - Local model: a small AI model on your computer can pick the words that fit your sentence. Optional, offline, and set up in Settings, Local model. It needs llama.cpp.

@@ -18,6 +18,7 @@ namespace Endless
         internal string[] Replacements;      // What gets typed instead of Old.
         internal bool CanAdd;                // Offer to add Word to the personal words as a last choice.
         internal bool Certain;
+        internal bool Apostrophe;            // Certain, and only puts in a missing Ukrainian apostrophe.
         internal bool Misspelled;
         internal bool Punctuation;           // Fixes a comma or a mixed-up word: no spelling, so nothing to learn from it.
         internal bool Next;                  // Guesses the next word; nothing typed gets replaced.
@@ -50,10 +51,12 @@ namespace Endless
         private IntPtr lastFocus;
 
         private volatile Offer shown;        // Set by the popup once it is really on screen.
-        private volatile int version;
+        private volatile int version, epoch;
+        private IntPtr typedOn;              // The keyboard layout of the last letter.
         private int selected;
         private bool choosing;
         private int acceptWhenReady = -1;
+        private uint numberHeld;             // The digit that took a word with Alt, until another key goes down.
         private bool spaceAdded;
         private string dismissed;
         private string undoOld, undoNew, undoWord;
@@ -74,7 +77,9 @@ namespace Endless
             Native.PostMessage(window != IntPtr.Zero ? window : Native.GetForegroundWindow(), Native.WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, layout);
         };
 
-        internal volatile bool Paused;
+        /// <summary>Paused is the user's own choice, InGame comes and goes with a full-screen game.</summary>
+        internal volatile bool Paused, InGame;
+        internal bool Resting { get { return Paused || InGame; } }
         internal Exception StartError;
         internal Func<Point, bool> OverPopup = delegate { return false; };
 
@@ -88,8 +93,14 @@ namespace Endless
         /// <summary>The user took an automatic fix of this word back. Not raised for punctuation and shortcuts.</summary>
         internal event Action<string> Undone;
         internal event Action<string> Added;
+        /// <summary>Text to learn phrases from. Only raised when the user wants that. It may come from any text box.</summary>
+        internal event Action<Lesson> Typed;
+        /// <summary>Text whose words were left as they are, for counting unknown ones. It may come from any text box.</summary>
+        internal event Action<Lesson> Left;
 
         internal int Version { get { return version; } }
+        /// <summary>Another one means that the user went somewhere else.</summary>
+        internal int Epoch { get { return epoch; } }
 
         internal Keyboard(Settings settings)
         {
@@ -185,7 +196,7 @@ namespace Endless
         /// <summary>The text on screen is not what we thought: forget it and look again.</summary>
         internal void Distrust(int forVersion)
         {
-            Post(delegate { if (typing.Version == forVersion) { typing.Reset(false, false); version = typing.Version; } });
+            Post(delegate { if (typing.Version == forVersion) { typing.Reset(false, false); version = typing.Version; epoch = typing.Epoch; } });
         }
 
         internal void Click(Offer offer, int index)
@@ -205,6 +216,13 @@ namespace Endless
         internal void FixAgain(string word) { Post(delegate { leaveAlone.Remove(word); }); }
 
         internal bool LeftAlone(string word) { return word == dismissed; }
+
+        /// <summary>What was typed before or during a game says nothing about the text box after it.</summary>
+        internal void SetInGame(bool value)
+        {
+            InGame = value;
+            Post(delegate { swallowed.Clear(); Forget(false, true); });
+        }
 
         // ---- Events -----------------------------------------------------------------------------
 
@@ -232,10 +250,34 @@ namespace Endless
             Forget(false, false);
         }
 
+        /// <summary>Hands over the words the user has moved on from.</summary>
+        private void Count(bool done, bool going)
+        {
+            Action<Lesson> handler = Left;
+            Lesson lesson = handler == null ? null : typing.Count(done, going);
+            if (lesson == null) return;
+            lesson.Layout = typedOn;
+            handler(lesson);
+        }
+
+        private void Teach(bool done, bool going)
+        {
+            Action<Lesson> handler = Typed;
+            if (handler == null || !settings.LearnPhrases) return;
+            Lesson lesson = typing.Teach(done, going);
+            if (lesson == null) return;
+            lesson.Layout = typedOn;
+            handler(lesson);
+        }
+
+        /// <param name="known">The text box is empty now, because Enter sent the text or started a new line.</param>
         private void Forget(bool known, bool fromFocus)
         {
+            Count(known, false);
+            Teach(known, false);
             typing.Reset(known, fromFocus);
             version = typing.Version;
+            epoch = typing.Epoch;
             spaceAdded = false;
             undoOld = null;
             dismissed = null;
@@ -254,6 +296,7 @@ namespace Endless
         private void Publish(bool spellingDone = false)
         {
             version = typing.Version;
+            epoch = typing.Epoch;
             Log.Trace("key v" + version);
             Snapshot snapshot = typing.Take();
             snapshot.SpellingDone = spellingDone;
@@ -263,7 +306,7 @@ namespace Endless
 
         private IntPtr OnKey(int code, IntPtr message, ref Native.KeyInfo info)
         {
-            if (code == 0 && info.Extra != Mine && !Paused)
+            if (code == 0 && info.Extra != Mine && !Resting)
             {
                 bool down = (int)message == Native.WM_KEYDOWN || (int)message == Native.WM_SYSKEYDOWN;
                 bool swallow = false;
@@ -296,6 +339,16 @@ namespace Endless
             if (vk == 0x09) Log.Trace("tab v" + typing.Version + " shown " + (offer == null ? "none" : "v" + offer.Version));
             // A held Enter that just took a word must not go on to send the message.
             if (vk == 0x0D && swallowed.Contains(vk)) return true;
+            // Nor may a held digit type itself, even when Alt is released first.
+            if (vk == numberHeld && swallowed.Contains(vk)) return true;
+            numberHeld = 0;
+            // Alt+1, 2 and 3 take that word. Not the digits of the number pad, which type characters by their code with Alt.
+            if (offer != null && alt && !ctrl && !win && !shift && vk >= 0x31 && vk <= 0x33 && vk - 0x31 < offer.Words.Length)
+            {
+                numberHeld = vk;
+                AcceptWithAlt(offer, (int)(vk - 0x31));
+                return true;
+            }
             if (offer != null && !choosing && !alt && !win && !shift && AcceptKey.Matches(settings.Accept, vk, ctrl, offer.Misspelled))
             {
                 if (offer.Version == typing.Version) { Accept(offer, 0, false); return true; }
@@ -375,6 +428,9 @@ namespace Endless
                 }
             }
             foreach (char c in text) typing.Type(c);
+            typedOn = CurrentLayout();
+            if (text == " ") Count(false, true);
+            if (settings.LearnPhrases && typing.Full) Teach(false, true);
             Publish();
             return false;
         }
@@ -449,6 +505,7 @@ namespace Endless
                 return;
             }
             string fresh = offer.Replacements[index];
+            if (offer.Shortcut && index == 0) { Count(false, true); Teach(false, true); } // The saved text itself is not learned.
             Send(offer.Old, fresh);
             if (offer.SwitchTo != IntPtr.Zero) SwitchLayout(offer.SwitchTo);
             spaceAdded = !automatic && offer.Old == offer.Word && fresh.EndsWith(" ");
@@ -467,6 +524,24 @@ namespace Endless
             if (corrected != null && offer.Misspelled && offer.Meant != null) corrected(offer.Word, offer.Meant[index], offer.Old != offer.Word);
         }
 
+        /// <summary>
+        /// Lets go of Alt while the word is typed, because Alt+Backspace means undo, and holds it again for the next word.
+        /// A key that does nothing goes with each press of Alt, or releasing it would open the menu of the app.
+        /// </summary>
+        private void AcceptWithAlt(Offer offer, int index)
+        {
+            bool right = Down(0xA5), left = Down(0xA4) || !right;
+            List<Native.INPUT> release = new List<Native.INPUT>(), hold = new List<Native.INPUT>();
+            Press(release, 0xE8, 0, 0);
+            if (left) { AddKey(release, 0xA4, 0x38, 2); AddKey(hold, 0xA4, 0x38, 0); }
+            if (right) { AddKey(release, 0xA5, 0x38, 3); AddKey(hold, 0xA5, 0x38, 1); }
+            Press(hold, 0xE8, 0, 0);
+            Inject(release.ToArray());
+            // When the strip is about to change, the number may belong to another word by now: take nothing.
+            try { if (offer.Version == typing.Version) Accept(offer, index, false); }
+            finally { Inject(hold.ToArray()); }
+        }
+
         /// <summary>Changes only what differs, in one batch that real key presses cannot interrupt.</summary>
         private void Send(string old, string fresh)
         {
@@ -481,16 +556,18 @@ namespace Endless
 
         private static void Press(List<Native.INPUT> inputs, ushort vk, ushort scan, uint flags)
         {
-            for (uint up = 0; up <= 2; up += 2)
-            {
-                Native.INPUT input = new Native.INPUT();
-                input.Type = 1;
-                input.Data.Key.Vk = vk;
-                input.Data.Key.Scan = scan;
-                input.Data.Key.Flags = flags | up;
-                input.Data.Key.Extra = Mine;
-                inputs.Add(input);
-            }
+            for (uint up = 0; up <= 2; up += 2) AddKey(inputs, vk, scan, flags | up);
+        }
+
+        private static void AddKey(List<Native.INPUT> inputs, ushort vk, ushort scan, uint flags)
+        {
+            Native.INPUT input = new Native.INPUT();
+            input.Type = 1;
+            input.Data.Key.Vk = vk;
+            input.Data.Key.Scan = scan;
+            input.Data.Key.Flags = flags;
+            input.Data.Key.Extra = Mine;
+            inputs.Add(input);
         }
     }
 }

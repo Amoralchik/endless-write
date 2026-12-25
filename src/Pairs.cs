@@ -38,7 +38,7 @@ namespace Endless
         /// <summary>Words that follow, with their share from 0 to 1, or null when the word is not known.</summary>
         internal List<KeyValuePair<string, double>> After(string word)
         {
-            word = word.Replace('\u2019', '\'').ToLowerInvariant();
+            word = Vocabulary.Plain(word).ToLowerInvariant();
             if (word == cachedWord) return cached;
             cachedWord = word;
             cached = null;
@@ -73,7 +73,7 @@ namespace Endless
             return word.Length == 0 ? null : word;
         }
 
-        private static bool IsPart(char c) { return Char.IsLetter(c) || c == '\'' || c == '\u2019'; }
+        internal static bool IsPart(char c) { return Char.IsLetter(c) || c == '\'' || c == '\u2019'; }
 
         /// <summary>Counts which words follow each other in plain text, one sentence per line, and saves the common ones.</summary>
         /// <param name="next">Gives the next line, or null at the end.</param>

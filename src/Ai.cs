@@ -433,6 +433,8 @@ namespace Endless
                 current = request;
                 if (cancelled) throw new OperationCanceledException();
                 request.UserAgent = "EndlessWrite";
+                // Text for a model on this computer must not go through a proxy, which is another computer.
+                if (request.RequestUri.IsLoopback) request.Proxy = null;
                 request.AllowAutoRedirect = false; // Never carry the key or the text to another address.
                 request.ServicePoint.Expect100Continue = false;
                 // A model on this computer may first have to be loaded from disk.

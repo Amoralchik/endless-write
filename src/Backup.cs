@@ -48,8 +48,10 @@ namespace Endless
 
         internal static Backup Take(Settings settings, PersonalWords personal, Shortcuts shortcuts)
         {
-            personal.Reload();
             // A copy without them would look complete.
+            if (!personal.Reload()) throw new IOException("your words could not be read");
+            if (!personal.Typos.Load()) throw new IOException("your typos could not be read");
+            if (!personal.Kept.Load()) throw new IOException("the words you brought back could not be read");
             if (!shortcuts.Reload()) throw new IOException("your shortcuts could not be read");
             if (!settings.OwnStyles.Reload()) throw new IOException("your AI styles could not be read");
             Backup backup = new Backup();

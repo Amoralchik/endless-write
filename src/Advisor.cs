@@ -31,6 +31,8 @@ namespace Endless
         private Slips slips;
         private Proofreader proofreader;
         private Question question;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Lesson> lessons = new System.Collections.Concurrent.ConcurrentQueue<Lesson>();
+        private int trusted = -1, refused = -1; // Epochs whose text box was looked at: fine to learn from, or not.
         private volatile bool broken;
 
         private sealed class Question
@@ -56,6 +58,8 @@ namespace Endless
             this.shortcuts = shortcuts;
             this.predictor = predictor;
             keyboard.Changed += delegate(Snapshot s) { Interlocked.Exchange(ref latest, s); wake.Set(); };
+            keyboard.Typed += delegate(Lesson lesson) { lessons.Enqueue(lesson); wake.Set(); };
+            keyboard.Left += delegate(Lesson lesson) { lessons.Enqueue(lesson); wake.Set(); };
         }
 
         internal void Start()
@@ -89,6 +93,19 @@ namespace Endless
                 Log.Trace("checked a text in " + clock.ElapsedMilliseconds + " ms");
             }
             finally { asked.Answer(found); }
+        }
+
+        /// <summary>Learns phrases and counts unknown words, but only from a text box that is known to be no password box, in an app that is not blocked.</summary>
+        private void Study()
+        {
+            Lesson lesson;
+            while (lessons.TryDequeue(out lesson))
+            {
+                if (lesson.Epoch != trusted || lesson.Epoch == refused) continue;
+                string layout = Keyboard.LanguageOf(lesson.Layout);
+                if (lesson.Counting) engine.CountUnknown(lesson.Text, lesson.From, layout);
+                else personal.Phrases.Learn(lesson.Text, lesson.From, delegate(string word) { return engine.Judge(word, layout); });
+            }
         }
 
         internal void Hidden() { showing = false; }
@@ -131,6 +148,7 @@ namespace Endless
                     }
                     Question asked = Interlocked.Exchange(ref question, null);
                     if (asked != null) Answer(asked);
+                    Study();
                     if (signalled)
                     {
                         Snapshot snapshot = Interlocked.Exchange(ref latest, null);
@@ -179,7 +197,13 @@ namespace Endless
             step = "engine";
             TextField field = TextField.Inspect();
             Log.Trace("inspected editable=" + field.Editable + " text=" + (field.Before != null) + " caret=" + field.Caret.Height);
-            if (field.Password || !field.Editable) return null;
+            if (field.Password || !field.Editable)
+            {
+                refused = snapshot.Epoch;
+                return null;
+            }
+            // When the user has moved on since, this may be another text box.
+            if (keyboard.Epoch == snapshot.Epoch) trusted = snapshot.Epoch;
 
             if (!snapshot.Known)
             {
@@ -228,12 +252,14 @@ namespace Endless
                 field = TextField.Inspect();
                 if (field.Password || !field.Editable) return null;
             }
-            if (mark != null && mark.EndsSentence) { keyboard.Correct(offer); return null; }
+            // Without asking, only text that was seen on the screen gets changed.
+            bool seen = field.Before != null && Ends(field.Before, offer.Old);
+            if (mark != null && mark.EndsSentence) { if (seen) keyboard.Correct(offer); return null; }
             step = "caret";
             if (field.Caret.IsEmpty) return null;
             offer.Caret = field.Caret;
 
-            if (offer.Certain && settings.AutoCorrect && offer.Old.EndsWith(" ")) keyboard.Correct(offer);
+            if (seen && offer.Certain && (settings.AutoCorrect || (offer.Apostrophe && settings.FixApostrophes)) && offer.Old.EndsWith(" ")) keyboard.Correct(offer);
             return offer;
         }
 
@@ -279,7 +305,7 @@ namespace Endless
         {
             if (snapshot.Trailing != " ") return null;
             string previous = Pairs.Previous(snapshot.Line);
-            List<string> words = previous == null ? new List<string>() : engine.Next(previous, layout, delegate { return predictor.Ask(snapshot.Line, Patience); });
+            List<string> words = previous == null ? new List<string>() : engine.Next(previous, layout, delegate { return predictor.Ask(snapshot.Line, Patience); }, Phrases.Context(snapshot.Line));
             if (words.Count == 0) return null;
             Offer offer = new Offer();
             offer.Next = true;
@@ -296,7 +322,7 @@ namespace Endless
             string saved = shortcuts.Find(word);
             string before = line.Substring(0, Math.Max(0, line.Length - word.Length - trailing.Length));
             // The answer for a finished word is old. Asking again would only hold up the one for the next word.
-            Advice advice = engine.Advise(word, trailing.Length > 0, layout, Pairs.Previous(before), delegate { return trailing.Length > 0 ? predictor.Known(before) : predictor.Ask(before, Patience); });
+            Advice advice = engine.Advise(word, trailing.Length > 0, layout, Pairs.Previous(before), delegate { return trailing.Length > 0 ? predictor.Known(before) : predictor.Ask(before, Patience); }, Phrases.Context(before));
             if (saved != null)
             {
                 // The words stay within reach, because the shortcut may be the beginning of one.
@@ -317,6 +343,7 @@ namespace Endless
             for (int i = 0; i < offer.Words.Length; i++) offer.Replacements[i] = offer.Words[i] + ending;
             offer.CanAdd = advice.Misspelled && trailing.Length > 0 && word.Length > 2;
             offer.Certain = advice.Certain;
+            offer.Apostrophe = advice.Apostrophe && saved == null;
             offer.Misspelled = advice.Misspelled;
             if (saved == null) return offer;
             offer.Shortcut = true;

@@ -14,9 +14,10 @@ namespace Endless
         internal readonly List<string> Originals = new List<string>();
         /// <summary>The first word is so likely that it is safe to apply without asking.</summary>
         internal bool Certain;
+        /// <summary>Certain, and all it does is put a missing apostrophe into a Ukrainian word.</summary>
+        internal bool Apostrophe;
     }
 
-    /// <summary>Turns the word being typed into a few good suggestions. Not thread safe.</summary>
     /// <summary>How well words fit after the sentence so far, according to the local model.</summary>
     internal sealed class Fit
     {
@@ -53,6 +54,7 @@ namespace Endless
         }
     }
 
+    /// <summary>Turns the word being typed into a few good suggestions. Not thread safe.</summary>
     internal sealed class Engine
     {
         internal const int MaxWords = 3;
@@ -65,7 +67,7 @@ namespace Endless
             internal Vocabulary Vocabulary;
             internal Pairs Pairs;            // Null unless the user downloaded them.
             internal readonly Dictionary<string, string> Fixes = new Dictionary<string, string>(StringComparer.Ordinal);
-            // What the fixes lead to. The Ukrainian word list has no words with an apostrophe, so "п'ять" would be unknown without a spell checker.
+            // What the fixes lead to. Some of it is not in the word list, so it would be unknown without a spell checker.
             internal readonly HashSet<string> Fixed = new HashSet<string>(StringComparer.Ordinal);
         }
 
@@ -209,10 +211,11 @@ namespace Endless
         /// <param name="layout">Two-letter language of the active keyboard layout.</param>
         /// <param name="previous">The word before, see Pairs.Previous. Null when it says nothing.</param>
         /// <param name="fit">Asked for the opinion of the local model once there are words to choose from. May return null.</param>
-        internal Advice Advise(string word, bool finished, string layout, string previous = null, Func<Fit> fit = null)
+        /// <param name="phrase">The one or two words before, see Phrases.Context. Null when they say nothing.</param>
+        internal Advice Advise(string word, bool finished, string layout, string previous = null, Func<Fit> fit = null, string phrase = null)
         {
             Advice advice = new Advice();
-            word = word.Replace('\u2019', '\'');
+            word = Vocabulary.Plain(word);
             if (word.Length == 0 || word.Length > 30) return advice;
             List<Language> candidates = Candidates(word, layout);
             if (candidates.Count == 0) return advice;
@@ -226,12 +229,19 @@ namespace Endless
             // when a common word is a single slip away, and never certain.
             bool suspicious = !advice.Misspelled && word.Length > 3 && language.Speller != null && language.Vocabulary != null &&
                 !personal.Contains(word) && !language.Vocabulary.Contains(word) && !language.Vocabulary.Contains(word.ToLowerInvariant()) &&
-                language.Speller.OnlyLearned(word) && CommonNeighbour(language.Vocabulary, word);
+                language.Speller.OnlyLearned(word) && (CommonNeighbour(language.Vocabulary, word) || WithApostrophe(language, word) != null);
             // Without a spell checker the word list has typos of its own ("vieleicht").
             if (!advice.Misspelled && language.Speller == null && word.Length > 2 && !personal.Contains(word) && !language.Fixed.Contains(word.ToLowerInvariant())) suspicious = FarMoreCommonTwin(language.Vocabulary, word);
             if (suspicious) advice.Misspelled = true;
+            // Left as it is again and again, so it is meant that way. Not once the user has said what else it should be.
+            if (advice.Misspelled && !lone && personal.Repeated.Contains(word) && personal.Typos.Find(word) == null) advice.Misspelled = false;
             if (finished && !advice.Misspelled) return advice;
-            if (word.Length < 2 && !lone) return advice;
+            List<string> habits = finished ? new List<string>() : Continued(phrase, word);
+            if (word.Length < 2 && !lone)
+            {
+                foreach (string candidate in habits) { advice.Words.Add(MatchCase(word, candidate)); advice.Originals.Add(candidate); }
+                return advice;
+            }
 
             Dictionary<string, double> scores = new Dictionary<string, double>(StringComparer.Ordinal);
             Dictionary<string, float> costs = new Dictionary<string, float>(StringComparer.Ordinal);
@@ -308,6 +318,11 @@ namespace Endless
                 firstChoice = known;
                 Consider(scores, costs, known, 100, 0f);
             }
+            else if (advice.Misspelled && (known = WithApostrophe(language, word)) != null)
+            {
+                firstChoice = known;
+                Consider(scores, costs, known, 90, 0f);
+            }
 
             List<string> order = new List<string>(scores.Keys);
             order.Sort(delegate(string a, string b)
@@ -322,6 +337,12 @@ namespace Endless
                 if (first == null) first = candidate; else { second = candidate; break; }
             }
             if (fit != null && order.Count > 1 && Judged(language.Code)) Reorder(order, scores, word, advice.Misspelled ? 0.3 : 0.5, fit());
+            if (habits.Count > 0)
+            {
+                // The user's own habit says more than any list.
+                order.RemoveAll(delegate(string candidate) { return Phrases.Has(habits, candidate); });
+                order.InsertRange(0, habits);
+            }
             HashSet<string> shown = new HashSet<string>(StringComparer.Ordinal);
             foreach (string candidate in order)
             {
@@ -337,11 +358,82 @@ namespace Endless
             advice.Certain = advice.Misspelled && !suspicious && first != null &&
                 (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f && (known != null || Usual(language, first)) &&
                           (second == null || scores[first] - scores[second] >= (costs[first] <= LikelySlip ? 1.6 : 3.2))));
+            // In a short word a letter may be missing just as well: "бюсь" can be "б'юсь" or "боюсь". The common ones are in the list of fixes.
+            if (word.Length < 5 && first == known && !language.Fixes.ContainsKey(word.ToLowerInvariant())) advice.Certain = false;
             // The model may put another word first, but it never makes a fix certain.
             if (advice.Words.Count > 0 && first != null && advice.Originals[0] != first) advice.Certain = false;
             if (advice.Misspelled) PreferLearned(advice, word, finished);
             if (personal.Kept.Contains(word)) advice.Certain = false;
+            advice.Apostrophe = advice.Certain && language.Code == "uk" && Apostrophes(word) == 0 && Apostrophes(advice.Originals[0]) == 1 &&
+                String.Equals(advice.Originals[0].Replace("'", ""), word, StringComparison.OrdinalIgnoreCase);
             return advice;
+        }
+
+        /// <summary>What the user usually types here that starts like this word. One place stays free for other words.</summary>
+        private List<string> Continued(string phrase, string word)
+        {
+            string typed = Vocabulary.Key(word);
+            List<string> found = personal.Phrases.After(phrase).Strong.FindAll(delegate(string candidate)
+            {
+                string key = Vocabulary.Key(candidate);
+                return key.Length > typed.Length && key.StartsWith(typed, StringComparison.Ordinal);
+            });
+            if (found.Count > MaxWords - 1) found.RemoveRange(MaxWords - 1, found.Count - MaxWords + 1);
+            return found;
+        }
+
+        /// <summary>
+        /// The Ukrainian word that this one is without its apostrophe, or null. Works for every form of a word that the word list
+        /// or the spell checker knows, so not each one has to be in the list of fixes.
+        /// </summary>
+        private static string WithApostrophe(Language language, string word)
+        {
+            if (language.Code != "uk" || word.Length < 3 || word.IndexOf('\'') >= 0) return null;
+            string lower = word.ToLowerInvariant(), found = null;
+            for (int i = 1; i < lower.Length; i++)
+            {
+                if ("яюєї".IndexOf(lower[i]) < 0 || "бпвмфркздтнс".IndexOf(lower[i - 1]) < 0) continue;
+                string candidate = lower.Insert(i, "'");
+                if (!(language.Vocabulary != null && language.Vocabulary.Contains(candidate)) && !language.Fixed.Contains(candidate) &&
+                    !(language.Speller != null && language.Speller.IsCorrect(candidate) && !language.Speller.OnlyLearned(candidate))) continue;
+                if (found != null) return null;
+                found = candidate;
+            }
+            return found;
+        }
+
+        /// <summary>For Phrases: 1 for a word, 0 for one that may be a mistake, -1 for one that is.</summary>
+        internal int Judge(string word, string layout)
+        {
+            Advice advice = Advise(word, true, layout);
+            if (!advice.Misspelled) return 1;
+            if (advice.Certain || personal.Typos.Find(word) != null) return -1;
+            return Char.IsUpper(word[0]) ? 1 : 0; // Most likely a name.
+        }
+
+        /// <summary>
+        /// Counts the words that no list knows. Obvious mistakes are left out, or a habitual typo would soon pass for a word.
+        /// </summary>
+        /// <param name="from">Words before this were counted already.</param>
+        internal void CountUnknown(string text, int from, string layout)
+        {
+            foreach (System.Text.RegularExpressions.Match match in Phrases.Word.Matches(text))
+            {
+                if (match.Index < from || match.Length > 30) continue;
+                string word = Vocabulary.Plain(match.Value);
+                if (!personal.Repeated.Contains(word) && !Mistake(word, layout)) personal.Repeated.Add(word);
+            }
+        }
+
+        /// <summary>False for a word that is unknown but has no clear fix. True for known words too: there is nothing to count.</summary>
+        private bool Mistake(string word, string layout)
+        {
+            if (personal.Typos.Find(word) != null) return true;
+            Advice advice = Advise(word, true, layout);
+            if (!advice.Misspelled || advice.Certain) return true;
+            // A word the user brought back after a fix is never certain, but the lists still know better.
+            foreach (Language language in Candidates(word, layout)) if (language.Fixes.ContainsKey(word.ToLowerInvariant())) return true;
+            return false;
         }
 
         /// <summary>Mixes how common a word is with how often it follows the word before it.</summary>
@@ -379,8 +471,28 @@ namespace Endless
         // Fine when typed, but not to be suggested out of the blue.
         private static readonly string[] Rude = "fuck shit bitch cunt nigg whore slut \u0431\u043b\u044f \u0445\u0443\u0439 \u0445\u0443\u0435 \u0445\u0443\u0451 \u043f\u0438\u0437\u0434 \u0435\u0431\u0430 \u0441\u0443\u043a\u0430".Split(' ');
 
+        private static bool IsRude(string word)
+        {
+            string lower = word.ToLowerInvariant();
+            return Array.Exists(Rude, delegate(string rude) { return lower.StartsWith(rude, StringComparison.Ordinal); });
+        }
+
         /// <summary>Words likely to come after this one; empty without a good guess.</summary>
-        internal List<string> Next(string previous, string layout, Func<Fit> fit = null)
+        /// <param name="phrase">The one or two words before, see Phrases.Context. What the user typed after them comes first.</param>
+        internal List<string> Next(string previous, string layout, Func<Fit> fit = null, string phrase = null)
+        {
+            Phrases.Guess own = personal.Phrases.After(phrase);
+            own.Strong.RemoveAll(IsRude);
+            own.Weak.RemoveAll(IsRude);
+            List<string> usual = Usually(previous, layout, fit), found = new List<string>();
+            // One place stays free for what other people say, if there is anything.
+            int mine = Math.Min(own.Strong.Count, usual.Count > 0 ? MaxWords - 1 : MaxWords);
+            foreach (List<string> words in new List<string>[] { own.Strong.GetRange(0, mine), usual, own.Strong, own.Weak })
+                foreach (string word in words) if (found.Count < MaxWords && !Phrases.Has(found, word)) found.Add(word);
+            return found;
+        }
+
+        private List<string> Usually(string previous, string layout, Func<Fit> fit)
         {
             List<string> found = new List<string>();
             Fit opinion = fit == null || previous.Length == 0 ? null : fit();
@@ -400,8 +512,7 @@ namespace Endless
                 foreach (KeyValuePair<string, double> follower in followers)
                 {
                     if (follower.Value < 0.03 || found.Count == MaxWords) break;
-                    string lower = follower.Key.ToLowerInvariant();
-                    if (!Array.Exists(Rude, delegate(string rude) { return lower.StartsWith(rude, StringComparison.Ordinal); })) found.Add(follower.Key);
+                    if (!IsRude(follower.Key)) found.Add(follower.Key);
                 }
                 break;
             }
@@ -438,8 +549,7 @@ namespace Endless
                 double share;
                 shares.TryGetValue(word, out share);
                 if (chances[word] < -1.7 && share < 0.03) continue;
-                string lower = word.ToLowerInvariant();
-                if (!Array.Exists(Rude, delegate(string rude) { return lower.StartsWith(rude, StringComparison.Ordinal); })) found.Add(word);
+                if (!IsRude(word)) found.Add(word);
             }
             return found;
         }
@@ -533,11 +643,14 @@ namespace Endless
             this.path = path;
             Typos = new LearnedTypos(path == null ? null : Path.Combine(Path.GetDirectoryName(path), "my-typos.txt"));
             Kept = new KeptWords(path == null ? null : Path.Combine(Path.GetDirectoryName(path), "my-kept.txt"));
+            Phrases = new Phrases(path == null ? null : Path.Combine(Path.GetDirectoryName(path), "my-phrases.dat"));
             Reload();
         }
 
         internal readonly LearnedTypos Typos;
         internal readonly KeptWords Kept;
+        internal readonly RepeatedWords Repeated = new RepeatedWords();
+        internal readonly Phrases Phrases;
 
         /// <summary>A snapshot that is never modified afterwards.</summary>
         internal Dictionary<string, int> Words { get { lock (gate) return words; } }
@@ -555,16 +668,19 @@ namespace Endless
             return true;
         }
 
+        internal const string Unreadable = "the file could not be read";
+
         /// <summary>Picks up edits made outside the app.</summary>
-        internal void Reload()
+        /// <returns>False when the file could not be read. Then it must not be replaced either.</returns>
+        internal bool Reload()
         {
             lock (gate)
             {
                 try
                 {
-                    if (path == null || !File.Exists(path)) return;
+                    if (path == null || !File.Exists(path)) return true;
                     DateTime written = File.GetLastWriteTimeUtc(path);
-                    if (written == loaded) return;
+                    if (written == loaded) return true;
                     Dictionary<string, int> fresh = new Dictionary<string, int>(StringComparer.Ordinal);
                     foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
                     {
@@ -576,9 +692,10 @@ namespace Endless
                     }
                     words = fresh;
                     loaded = written;
+                    return true;
                 }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
             }
         }
 
@@ -600,7 +717,7 @@ namespace Endless
         {
             lock (gate)
             {
-                Reload();
+                if (!Reload()) { LastError = Unreadable; return; }
                 Dictionary<string, int> next = new Dictionary<string, int>(words, StringComparer.Ordinal);
                 int count = 0, before = 0;
                 if (gone != null)
@@ -610,7 +727,7 @@ namespace Endless
                 }
                 if (word != null)
                 {
-                    word = word.Replace('\u2019', '\'');
+                    word = Vocabulary.Plain(word);
                     next.TryGetValue(word, out count);
                     next[word] = Math.Max(1, count + before + more);
                 }
@@ -623,7 +740,7 @@ namespace Endless
         {
             lock (gate)
             {
-                Reload();
+                if (!Reload()) { LastError = Unreadable; return; }
                 Dictionary<string, int> next = new Dictionary<string, int>(words, StringComparer.Ordinal);
                 foreach (KeyValuePair<string, int> pair in more)
                 {
@@ -667,6 +784,7 @@ namespace Endless
         private readonly object gate = new object();
         // Replaced as a whole, never modified.
         private volatile HashSet<string> words = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool read;
 
         /// <summary>Set when the words could not be saved.</summary>
         internal volatile string LastError;
@@ -676,18 +794,38 @@ namespace Endless
         internal KeptWords(string path)
         {
             this.path = path;
-            try
-            {
-                if (path == null || !File.Exists(path)) return;
-                HashSet<string> found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) if (PersonalWords.IsWord(line.Trim())) found.Add(line.Trim());
-                words = found;
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            Load();
         }
 
-        private static string Key(string word) { return word.Replace('\u2019', '\'').ToLowerInvariant(); }
+        /// <summary>Reads the file, unless that was done before.</summary>
+        /// <returns>False when it could not be read. Then it must not be replaced either.</returns>
+        internal bool Load()
+        {
+            lock (gate)
+            {
+                if (read) return true;
+                try
+                {
+                    HashSet<string> found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (path != null && File.Exists(path))
+                        foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) if (PersonalWords.IsWord(line.Trim())) found.Add(line.Trim());
+                    words = found;
+                    return read = true;
+                }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
+            }
+        }
+
+        /// <summary>Call it inside the lock, before any change.</summary>
+        private bool Ready()
+        {
+            if (Load()) return true;
+            LastError = PersonalWords.Unreadable;
+            return false;
+        }
+
+        private static string Key(string word) { return Vocabulary.Plain(word).ToLowerInvariant(); }
 
         internal bool Contains(string word) { return words.Contains(Key(word)); }
 
@@ -697,12 +835,22 @@ namespace Endless
         {
             string key = Key(word);
             if (!PersonalWords.IsWord(key)) return;
-            lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Add(key)) Save(next); }
+            lock (gate)
+            {
+                if (!Ready()) return;
+                HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
+                if (next.Add(key)) Save(next);
+            }
         }
 
         internal void Remove(string word)
         {
-            lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Remove(Key(word))) Save(next); }
+            lock (gate)
+            {
+                if (!Ready()) return;
+                HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
+                if (next.Remove(Key(word))) Save(next);
+            }
             Action<string> handler = Removed;
             if (handler != null) handler(word);
         }
@@ -711,6 +859,7 @@ namespace Endless
         {
             lock (gate)
             {
+                if (!Ready()) return;
                 HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
                 foreach (string word in more) next.Add(Key(word));
                 Save(next);
@@ -734,6 +883,37 @@ namespace Endless
         }
     }
 
+    /// <summary>
+    /// Unknown words the user typed and left as they are. After a few times they are no longer taken for mistakes.
+    /// In memory only: typed text is never saved unless the user picks, adds or corrects it.
+    /// </summary>
+    internal sealed class RepeatedWords
+    {
+        internal const int Enough = 3;
+        private const int Most = 5000;
+
+        private readonly object gate = new object();
+        private readonly Dictionary<string, int> counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        internal bool Contains(string word)
+        {
+            int count;
+            lock (gate) return counts.TryGetValue(Vocabulary.Plain(word), out count) && count >= Enough;
+        }
+
+        internal void Add(string word)
+        {
+            word = Vocabulary.Plain(word);
+            lock (gate)
+            {
+                int count;
+                counts.TryGetValue(word, out count);
+                if (count == 0 && counts.Count >= Most) counts.Clear(); // Weeks of typing. The words in use are soon back.
+                counts[word] = count + 1;
+            }
+        }
+    }
+
     /// <summary>What the user meant by a typo. Never modified once it is in use.</summary>
     internal sealed class LearnedTypo
     {
@@ -753,28 +933,49 @@ namespace Endless
         private readonly object gate = new object();
         // Latest choice first. The lists are never modified once they are in here.
         private Dictionary<string, List<KeyValuePair<string, int>>> typos = new Dictionary<string, List<KeyValuePair<string, int>>>(StringComparer.Ordinal);
+        private bool read;
 
         internal LearnedTypos(string path)
         {
             this.path = path;
-            try
-            {
-                if (path == null || !File.Exists(path)) return;
-                foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
-                {
-                    string[] parts = line.Split(new char[] { ' ' }, 3);
-                    int count;
-                    if (parts.Length < 3 || line[0] == '#' || !Int32.TryParse(parts[1], out count) || count < 1 || parts[2].Trim().Length == 0) continue;
-                    List<KeyValuePair<string, int>> choices;
-                    if (!typos.TryGetValue(parts[0], out choices)) typos[parts[0]] = choices = new List<KeyValuePair<string, int>>();
-                    choices.Add(new KeyValuePair<string, int>(parts[2].Trim(), count));
-                }
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            Load();
         }
 
-        private static string Key(string typed) { return typed.Replace('\u2019', '\'').ToLowerInvariant(); }
+        /// <summary>Reads the file, unless that was done before.</summary>
+        /// <returns>False when it could not be read. Then it must not be replaced either.</returns>
+        internal bool Load()
+        {
+            lock (gate)
+            {
+                if (read) return true;
+                try
+                {
+                    if (path != null && File.Exists(path))
+                        foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+                        {
+                            string[] parts = line.Split(new char[] { ' ' }, 3);
+                            int count;
+                            if (parts.Length < 3 || line[0] == '#' || !Int32.TryParse(parts[1], out count) || count < 1 || parts[2].Trim().Length == 0) continue;
+                            List<KeyValuePair<string, int>> choices;
+                            if (!typos.TryGetValue(parts[0], out choices)) typos[parts[0]] = choices = new List<KeyValuePair<string, int>>();
+                            choices.Add(new KeyValuePair<string, int>(parts[2].Trim(), count));
+                        }
+                    return read = true;
+                }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
+            }
+        }
+
+        /// <summary>Call it inside the lock, before any change.</summary>
+        private bool Ready()
+        {
+            if (Load()) return true;
+            LastError = PersonalWords.Unreadable;
+            return false;
+        }
+
+        private static string Key(string typed) { return Vocabulary.Plain(typed).ToLowerInvariant(); }
 
         /// <returns>Null when this typo was never corrected.</returns>
         internal LearnedTypo Find(string typed)
@@ -819,6 +1020,7 @@ namespace Endless
         {
             lock (gate)
             {
+                if (!Ready()) return;
                 foreach (LearnedTypo typo in more)
                 {
                     string key = Key(typo.Typed);
@@ -842,6 +1044,7 @@ namespace Endless
             if (!finished && (key.Length < 4 || meant.StartsWith(key, StringComparison.OrdinalIgnoreCase))) return;
             lock (gate)
             {
+                if (!Ready()) return;
                 List<KeyValuePair<string, int>> old, fresh = new List<KeyValuePair<string, int>>();
                 int count = 1;
                 if (typos.TryGetValue(key, out old))
@@ -858,6 +1061,7 @@ namespace Endless
             string key = Key(typed);
             lock (gate)
             {
+                if (!Ready()) return null;
                 List<KeyValuePair<string, int>> old;
                 if (!typos.TryGetValue(key, out old)) return null;
                 typos.Remove(key);
@@ -868,7 +1072,7 @@ namespace Endless
 
         internal void Restore(string typed, List<KeyValuePair<string, int>> choices)
         {
-            lock (gate) { typos[Key(typed)] = choices; Save(); }
+            lock (gate) { if (!Ready()) return; typos[Key(typed)] = choices; Save(); }
         }
 
         private void Save()

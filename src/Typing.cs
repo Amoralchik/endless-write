@@ -27,6 +27,18 @@ namespace Endless
         internal bool Finished { get { return Trailing.Length > 0; } }
     }
 
+    /// <summary>Text the user typed, for Phrases or for counting unknown words.</summary>
+    internal sealed class Lesson
+    {
+        internal string Text;
+        /// <summary>Where the new part starts. What is before it was handed over already.</summary>
+        internal int From;
+        internal int Epoch;
+        internal IntPtr Layout;
+        /// <summary>Only for counting words that no list knows, see RepeatedWords. Not for Phrases.</summary>
+        internal bool Counting;
+    }
+
     /// <summary>
     /// Follows the text in front of the caret from key presses alone, so it works in every app.
     /// When the caret jumps (click, arrows, paste) it admits it does not know, until told.
@@ -44,8 +56,10 @@ namespace Endless
         private readonly StringBuilder line = new StringBuilder();
         private bool known, afterFocus, insideWord;
         private int epoch, settled;
+        private int own, taught, counted;    // Where the text typed by hand starts, and how much of it Teach and Count have handed over.
 
         internal int Version { get; private set; }
+        internal int Epoch { get { return epoch; } }
         internal bool Idle { get { return line.Length == 0; } }
 
         internal void Reset(bool isKnown, bool fromFocus)
@@ -54,7 +68,7 @@ namespace Endless
             known = isKnown;
             afterFocus = fromFocus;
             insideWord = false;
-            settled = 0;
+            settled = own = taught = counted = 0;
             epoch++;
             Version++;
         }
@@ -72,7 +86,11 @@ namespace Endless
             }
             line.Append(c);
             if (line.Length <= MaxLine) return;
-            settled = Math.Max(0, settled - (line.Length - MaxLine));
+            int gone = line.Length - MaxLine;
+            settled = Math.Max(0, settled - gone);
+            own = Math.Max(0, own - gone);
+            taught = Math.Max(0, taught - gone);
+            counted = Math.Max(0, counted - gone);
             line.Remove(0, line.Length - MaxLine);
         }
 
@@ -81,17 +99,60 @@ namespace Endless
             if (line.Length == 0) { Reset(false, false); return; }
             Version++;
             line.Length--;
-            settled = Math.Min(settled, line.Length);
+            Shorten();
         }
 
         /// <summary>Everything up to here stays as it is.</summary>
-        internal void Settle() { settled = line.Length; }
+        internal void Settle() { settled = own = taught = counted = line.Length; }
+
+        private void Shorten()
+        {
+            settled = Math.Min(settled, line.Length);
+            own = Math.Min(own, line.Length);
+            taught = Math.Min(taught, line.Length);
+            counted = Math.Min(counted, line.Length);
+        }
+
+        /// <summary>So much is waiting that the start would soon be lost, and a word was just finished.</summary>
+        internal bool Full { get { return line.Length - taught >= MaxLine / 2 && line[line.Length - 1] == ' '; } }
+
+        /// <summary>What was typed by hand since the last time. Null when there is nothing.</summary>
+        /// <param name="done">The text ends here, so its last word is whole.</param>
+        /// <param name="going">The user is still typing, and may yet correct the last word.</param>
+        internal Lesson Teach(bool done, bool going) { return HandOver(ref taught, done, going); }
+
+        /// <summary>The same for counting words. Kept apart, because that is asked for after every word.</summary>
+        internal Lesson Count(bool done, bool going)
+        {
+            Lesson lesson = HandOver(ref counted, done, going);
+            if (lesson != null) lesson.Counting = true;
+            return lesson;
+        }
+
+        private Lesson HandOver(ref int given, bool done, bool going)
+        {
+            if (!known) return null;
+            string text = line.ToString();
+            int end = text.Length;
+            if (going) end = text.TrimEnd(' ').Length;
+            if (!done) while (end > 0 && text[end - 1] != ' ') end--;
+            // Typed right after a word that was there before: the rest of that word is no word.
+            while (own > 0 && own < end && text[own - 1] != ' ') own++;
+            int from = Math.Max(own, given);
+            if (from >= end) return null;
+            given = end;
+            Lesson lesson = new Lesson();
+            lesson.Text = text.Substring(own, end - own);
+            lesson.From = from - own;
+            lesson.Epoch = epoch;
+            return lesson;
+        }
 
         internal void Replace(string old, string fresh)
         {
             Version++;
             line.Length = Math.Max(0, line.Length - old.Length);
-            settled = Math.Min(settled, line.Length);
+            Shorten();
             line.Append(fresh);
         }
 
@@ -105,6 +166,7 @@ namespace Endless
         {
             if (forEpoch != epoch || known) return;
             line.Insert(0, textBefore);
+            own = taught = counted = textBefore.Length;
             known = true;
             insideWord = letterAfter;
             Version++;
