@@ -121,7 +121,6 @@
         <CheckBox x:Name="Arrows" Margin="0,14,0,0"><StackPanel><TextBlock Text="Left and Right work without pressing Up first"/><TextBlock x:Name="ArrowsNote" Style="{StaticResource Note}"/></StackPanel></CheckBox>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
         <CheckBox x:Name="AutoCorrect"><StackPanel><TextBlock Text="Fix obvious mistakes when I press space"/><TextBlock Style="{StaticResource Note}" Text="Only when it is quite sure. Backspace right after a fix brings your text back."/></StackPanel></CheckBox>
-        <CheckBox x:Name="FixApostrophes"><StackPanel><TextBlock Text="Put in missing Ukrainian apostrophes when I press space"/><TextBlock Style="{StaticResource Note}" Text="“здоровя” becomes “здоров'я”, even if other mistakes are only suggested. Backspace brings your text back."/></StackPanel></CheckBox>
         <CheckBox x:Name="Punctuate"><StackPanel><TextBlock Text="Help with punctuation"/><TextBlock Style="{StaticResource Note}" Text="Suggests missing commas. Two spaces end the sentence with a full stop or question mark; Backspace brings the spaces back."/></StackPanel></CheckBox>
         <CheckBox x:Name="FixMixups"><StackPanel><TextBlock Text="Notice mixed-up words"/><TextBlock Style="{StaticResource Note}" Text="Suggests a fix for clear cases, such as “your” for “you’re”, “then” for “than”, or “тся” for “ться”."/></StackPanel></CheckBox>
         <CheckBox x:Name="NextWord"><StackPanel><TextBlock Text="Suggest the next word after a space"/><TextBlock Style="{StaticResource Note}" Text="In languages where you added next words, on the Languages page, and from your own phrases."/></StackPanel></CheckBox>
@@ -156,9 +155,21 @@
           <Button DockPanel.Dock="Right" MinWidth="108" Tag="{Binding}" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
           <Button x:Name="PairsButton" DockPanel.Dock="Right" MinWidth="150" Margin="0,0,8,0" Tag="{Binding}" Content="{Binding PairsAction}" ToolTip="Suggests the next word, and picks better words by looking at the one before" Visibility="{Binding PairsShown, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding PairsName}"/>
           <TextBlock DockPanel.Dock="Right" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,12,0" Text="{Binding PairsNote}" Visibility="{Binding PairsShown, Converter={StaticResource Show}}"/>
+          <Button x:Name="LanguageOptions" DockPanel.Dock="Right" Style="{StaticResource Icon}" Margin="0,0,8,0" Tag="{Binding}" Content="&#xE713;" ToolTip="{Binding OptionsName}" Visibility="{Binding HasOptions, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding OptionsName}"/>
           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}"/><TextBlock Style="{StaticResource Note}" Text="{Binding Status}" Visibility="{Binding HasStatus, Converter={StaticResource Show}}"/></StackPanel>
         </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
+
+    <!-- Opened from a row of the Languages page. Each language with settings has a panel here, named after its code; see LanguageRow.HasOptions. -->
+    <ScrollViewer x:Name="PageLanguage" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,12">
+        <DockPanel Margin="0,0,0,10"><Button x:Name="LanguageBack" DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE76B;" Margin="-10,0,6,0" AutomationProperties.Name="Back to all languages" ToolTip="Back"/>
+          <TextBlock x:Name="LanguageTitle" Style="{StaticResource Heading}" VerticalAlignment="Center"/></DockPanel>
+        <StackPanel x:Name="Language_uk">
+          <CheckBox x:Name="FixApostrophes"><StackPanel><TextBlock Text="Put in missing apostrophes when I press space"/><TextBlock Style="{StaticResource Note}" Text="“здоровя” becomes “здоров'я”, even if other mistakes are only suggested. Backspace brings your text back."/></StackPanel></CheckBox>
+        </StackPanel>
+      </StackPanel></Grid>
+    </ScrollViewer>
 
     <DockPanel x:Name="PageWords" Grid.Row="1" Grid.Column="1" Margin="28,24,20,20" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="My words"/>

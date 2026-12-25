@@ -70,7 +70,7 @@ of the icon and **Settings, Typing** say so, with what to do about it. The app n
 - Misspelled beginnings work too: `definat` suggests *definitely*.
 - It can look at the word before: after *good*, `mo` offers *morning*. After a space it suggests the next word. For this, press **Add next words** for your languages in Settings, Languages.
 - It can learn your phrases: type `see you at the Hormuz office` once, and `see you at the` offers *Hormuz* first. This is off until you switch on **Learn my own phrases** in Settings, Typing.
-- Ukrainian apostrophes: `памятаю` offers *пам'ятаю*. One switch in Settings, Typing puts them in by itself when you press space.
+- Ukrainian apostrophes: `памятаю` offers *пам'ятаю*. One switch puts them in by itself when you press space: open Settings, Languages, and press the gear next to Ukrainian.
 - It learns your typos: once you correct one from the strip or with Fix my message, the same word comes first next time. After three times it also
   counts as an obvious mistake, for automatic fixes if you switched them on.
 - Wrong keyboard layout? `ghbdtn` offers *привет*, and `руддщ` offers *hello*. The strip says so, and taking the word also
@@ -136,7 +136,7 @@ It then appears next to the other styles. There are examples to start from. Your
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space (clear-cut commas included), missing Ukrainian apostrophes, punctuation, noticing mixed-up words, suggesting the next word, learning your own phrases, noticing the wrong keyboard layout and switching it, the space after a chosen word, pausing in full-screen games, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
+automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, learning your own phrases, noticing the wrong keyboard layout and switching it, the space after a chosen word, pausing in full-screen games, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
 for example when another program already uses it.
 
 **Learn my own phrases**, on the Typing page, remembers which word you type after each word and after each pair of words, and offers it first next time.
@@ -157,7 +157,7 @@ To change that, delete it in Settings, My words. A comma, full stop or shortcut 
 
 **Languages**: English, Russian and Ukrainian are included. 28 more can be downloaded. The language is recognised from
 the letters and the keyboard layout, and languages in the Latin alphabet can be mixed freely. Typo fixes are best when the
-language is also added in Windows, because its spell checker is used too.
+language is also added in Windows, because its spell checker is used too. The gear next to a language opens the settings that are only for it; so far Ukrainian has them.
 
 **Add next words** is an optional download of up to 100 MB for each language. The app reads film subtitles while they arrive, keeps
 only a list of a few MB saying which words follow each other, and uses it to pick better words and suggest the next one.

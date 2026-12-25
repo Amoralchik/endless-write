@@ -45,6 +45,9 @@ namespace Endless
         public string PairsName { get { return PairsAction + ", " + Info.Name; } }
         public string PairsNote { get { return Pairs || Percent >= 0 ? "" : "Download, " + Endless.Packs.PairsSize(Info.Code) + " MB"; } }
         public bool HasStatus { get { return Status.Length > 0; } }
+        /// <summary>It has settings of its own, in the panel Language_ and its code.</summary>
+        public bool HasOptions { get { return InUse && Info.Code == "uk"; } }
+        public string OptionsName { get { return "Settings for " + Info.Name; } }
     }
 
     public sealed class WordRow : Row
@@ -213,6 +216,7 @@ namespace Endless
                 {
                     foreach (string other in pages) Part<FrameworkElement>("Page" + other).Visibility = other == mine ? Visibility.Visible : Visibility.Collapsed;
                     if (mine == "Words") { personal.Reload(); FillWords(); }
+                    Part<FrameworkElement>("PageLanguage").Visibility = Visibility.Collapsed;
                     practice = null;
                     if (mine == "Model") FillModel();
                     if (mine == "Typos") FillTypos();
@@ -267,9 +271,14 @@ namespace Endless
             Part<ItemsControl>("Languages").AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs e)
             {
                 LanguageRow row = ((FrameworkElement)e.OriginalSource).DataContext as LanguageRow;
-                if (row != null && (string)((FrameworkElement)e.OriginalSource).Name == "PairsButton") ActPairs(row);
+                string button = ((FrameworkElement)e.OriginalSource).Name;
+                if (row != null && button == "PairsButton") ActPairs(row);
+                else if (row != null && button == "LanguageOptions") { optionsButton = (FrameworkElement)e.OriginalSource; ShowLanguage(row.Info); }
                 else if (row != null) Act(row);
             }));
+            Part<Button>("LanguageBack").Click += delegate { ShowLanguage(null); };
+            Part<FrameworkElement>("PageLanguage").KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; ShowLanguage(null); } };
+            Part<RadioButton>("NavLanguages").Click += delegate { if (Part<FrameworkElement>("PageLanguage").IsVisible) ShowLanguage(null); };
 
             FillWords();
             ItemsControl words = Part<ItemsControl>("Words");
@@ -1158,6 +1167,29 @@ namespace Endless
                     if (learning.TryGetValue(info.Code, out running)) row = running; // The window was closed meanwhile.
                     if (row.Installed == installed) LanguageRows.Add(row);
                 }
+        }
+
+        private FrameworkElement optionsButton; // Gets the focus back.
+
+        /// <summary>Shows the settings of one language, or the list again when it is null.</summary>
+        private void ShowLanguage(LanguageInfo info)
+        {
+            Part<FrameworkElement>("PageLanguages").Visibility = info == null ? Visibility.Visible : Visibility.Collapsed;
+            Part<ScrollViewer>("PageLanguage").Visibility = info == null ? Visibility.Collapsed : Visibility.Visible;
+            if (info == null)
+            {
+                Window.UpdateLayout(); // Only what is visible can have the focus.
+                if (optionsButton != null) optionsButton.Focus();
+                return;
+            }
+            Part<TextBlock>("LanguageTitle").Text = info.Name;
+            foreach (LanguageInfo other in Packs.All)
+            {
+                FrameworkElement panel = Part<FrameworkElement>("Language_" + other.Code);
+                if (panel != null) panel.Visibility = other == info ? Visibility.Visible : Visibility.Collapsed;
+            }
+            Window.UpdateLayout();
+            Part<Button>("LanguageBack").Focus();
         }
 
         private readonly Dictionary<string, LanguageRow> learning = new Dictionary<string, LanguageRow>();
