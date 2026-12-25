@@ -11,6 +11,11 @@ The app shows this list on the last page of its settings.
 - Take a word directly: Alt+1, Alt+2 and Alt+3 take the first, second and third suggestion.
 - Full-screen games: suggestions and fixes pause while you play, and come back afterwards. You can switch this off in Settings, Typing.
 - Similar programs: the app tells you once when a program such as Punto Switcher, Grammarly or Lightkey is running too, and Settings, Typing says what to do.
+- Screen readers: the suggestions can now be read, and the highlighted word is announced when you stop typing for a moment. You can switch this off in Settings, Typing.
+- Clearer settings: related settings and lists are grouped in cards on every page, with shorter explanations.
+- High contrast: when a contrast theme is on in Windows, the suggestions, windows and menu use its colours, with clear outlines.
+- Easier without a mouse: screen readers say what each switch in the settings does, the keyboard keeps its place after you edit or delete a word, shortcut or style, My typos scrolls with the arrow keys, and faint texts are easier to read.
+- Safer with your text: automatic fixes need to see your text on the screen first, and fixing or rewriting a message only touches the text box it came from. Settings, words and phrases are no longer lost when a file cannot be read or saved.
 
 ## 1.4
 

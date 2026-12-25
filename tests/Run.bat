@@ -1,5 +1,5 @@
 @echo off
-rem All tests that do not touch the keyboard. The settings window is opened off-screen.
+rem All tests that do not touch the keyboard. The settings window is opened off-screen, and the strip shows for a few seconds.
 rem "Run.bat download" also downloads one language into a temporary folder.
 setlocal
 set "FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
@@ -14,6 +14,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 "%FW%\csc.exe" -nologo -codepage:65001 -main:Endless.BackupTests -out:"%OUT%\BackupTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" -resource:"%S%\SettingsWindow.xaml",SettingsWindow.xaml -resource:"%S%\Styles.xaml",Styles.xaml -resource:"%S%\Rewriter.xaml",Rewriter.xaml -resource:"%S%\Checker.xaml",Checker.xaml -resource:"%S%\..\CHANGELOG.md",CHANGELOG.md -resource:"%S%\..\LICENSE",LICENSE "%S%\*.cs" "%~dp0BackupTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -main:Endless.PredictorTests -out:"%OUT%\PredictorTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" -resource:"%S%\SettingsWindow.xaml",SettingsWindow.xaml -resource:"%S%\Styles.xaml",Styles.xaml -resource:"%S%\Rewriter.xaml",Rewriter.xaml -resource:"%S%\Checker.xaml",Checker.xaml -resource:"%S%\..\CHANGELOG.md",CHANGELOG.md -resource:"%S%\..\LICENSE",LICENSE "%S%\*.cs" "%~dp0PredictorTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -main:Endless.LocalModelsTests -out:"%OUT%\LocalModelsTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" -resource:"%S%\SettingsWindow.xaml",SettingsWindow.xaml -resource:"%S%\Styles.xaml",Styles.xaml -resource:"%S%\Rewriter.xaml",Rewriter.xaml -resource:"%S%\Checker.xaml",Checker.xaml -resource:"%S%\..\CHANGELOG.md",CHANGELOG.md -resource:"%S%\..\LICENSE",LICENSE "%S%\*.cs" "%~dp0LocalModelsTests.cs" || exit /b 1
+"%FW%\csc.exe" -nologo -codepage:65001 -main:Endless.StripTests -out:"%OUT%\StripTests.exe" "@%S%\references.rsp" -lib:"%FW%\WPF" "%S%\*.cs" "%~dp0StripTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\EngineTests.exe" "%S%\Speller.cs" "%S%\Typos.cs" "%S%\Vocabulary.cs" "%S%\Engine.cs" "%S%\Phrases.cs" "%S%\Packs.cs" "%S%\Pairs.cs" "%~dp0EngineTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\TypingTests.exe" "%S%\Typing.cs" "%~dp0TypingTests.cs" || exit /b 1
 "%FW%\csc.exe" -nologo -codepage:65001 -optimize -out:"%OUT%\PunctuationTests.exe" "%S%\Punctuation.cs" "%~dp0PunctuationTests.cs" || exit /b 1
@@ -36,6 +37,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 "%OUT%\PracticeTests.exe" || exit /b 1
 "%OUT%\LayoutTests.exe" || exit /b 1
 "%OUT%\KeyTests.exe" || exit /b 1
+"%OUT%\StripTests.exe" || exit /b 1
 "%OUT%\AiTests.exe" || exit /b 1
 "%OUT%\CheckerTests.exe" || exit /b 1
 "%OUT%\BackupTests.exe" "%~dp0..\data" || exit /b 1

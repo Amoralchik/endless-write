@@ -13,6 +13,7 @@ namespace Endless
     {
         internal static readonly Color Brand = Color.FromArgb(93, 95, 239);
         internal Color Back, Border, Text, Muted, Accent, OnAccent, Hover;
+        internal bool HighContrast;          // The colours come from Windows, and shades alone must not mean anything.
 
         internal const string Windows = "windows", Light = "light", Dark = "dark", Violet = "violet";
         internal static readonly string[] Modes = new string[] { Windows, Light, Dark };
@@ -29,10 +30,25 @@ namespace Endless
 
         internal static Theme Current()
         {
+            // Whoever needs a contrast theme needs it here too, whatever is chosen in our settings.
+            if (Native.HighContrast()) return Contrasting(Native.SystemColour(5), Native.SystemColour(8), Native.SystemColour(13), Native.SystemColour(14));
             Settings choice = Choice;
             string mode = choice == null ? Windows : choice.Theme, colour = choice == null ? Violet : choice.Colour;
             bool light = mode == Windows ? Read(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) != 0 : mode == Light;
             return Make(light, colour == Windows ? WindowsColour() : Colours[colour]);
+        }
+
+        /// <summary>For the contrast themes of Windows: only their own colours, and no softer text.</summary>
+        internal static Theme Contrasting(Color back, Color text, Color accent, Color onAccent)
+        {
+            Theme t = new Theme();
+            t.HighContrast = true;
+            t.Back = back;
+            t.Border = t.Text = t.Muted = text;
+            t.Accent = accent;
+            t.OnAccent = onAccent;
+            t.Hover = Color.FromArgb(40, text);
+            return t;
         }
 
         /// <summary>The accent colour chosen in Windows settings.</summary>
@@ -104,8 +120,38 @@ namespace Endless
         private Point anchor;
         private volatile bool visible;
         private Rectangle screenBounds;
+        private int shadowNow;               // In real pixels.
+
+        /// <summary>Typing changes the suggestions with every letter, so a screen reader only hears those that stay a moment.</summary>
+        private const int Pause = 500;
+        private readonly Timer quiet = new Timer();
+        private Spoken.Voice voice;
+        private string told;                 // What was announced last while the strip is open.
 
         internal event Action<Offer, int> Clicked;
+
+        /// <summary>Whether screen readers are told what the strip shows.</summary>
+        internal Func<bool> Speaks = delegate { return true; };
+        /// <summary>What screen readers say for the strip; null while it is hidden.</summary>
+        internal string Said { get { return offer == null ? null : Spoken.Describe(offer, highlighted, choosing, acceptHint); } }
+        internal int ChoiceCount { get { return offer == null ? 0 : offer.Count; } }
+        internal int Chosen { get { return highlighted; } }
+        internal string ChoiceName(int index) { return index < ChoiceCount ? Spoken.Label(offer, index) : ""; }
+        internal string ChoiceKeys(int index) { return offer != null && index < 3 && index < offer.Words.Length ? "Alt+" + (index + 1) : null; }
+
+        internal Rectangle ChoiceBounds(int index)
+        {
+            if (index >= ChoiceCount || index >= chips.Count) return Rectangle.Empty;
+            Rectangle chip = chips[index];
+            chip.Offset(screenBounds.X - shadowNow, screenBounds.Y - shadowNow);
+            return chip;
+        }
+
+        internal void Take(int index)
+        {
+            Action<Offer, int> handler = Clicked;
+            if (index >= 0 && index < ChoiceCount && handler != null) handler(offer, index);
+        }
 
         internal Popup()
         {
@@ -113,6 +159,31 @@ namespace Endless
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             Text = "Endless Write suggestions";
+            quiet.Interval = Pause;
+            quiet.Tick += delegate { Tell(); };
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new Spoken(this); }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            voice = new Spoken.Voice(Handle);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) quiet.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private void Tell()
+        {
+            quiet.Stop();
+            string text = Said;
+            if (text == null || text == told || !Speaks()) return;
+            told = text;
+            voice.Say(text);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -167,12 +238,16 @@ namespace Endless
                 Show();
             }
             Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);
+            quiet.Stop();
+            quiet.Start();
         }
 
         internal void Dismiss()
         {
             if (!visible) return;
             visible = false;
+            quiet.Stop();
+            told = null;
             anchorWord = null;
             offer = null;
             Hide();
@@ -184,6 +259,7 @@ namespace Endless
             choosing = index >= 0;
             highlighted = Math.Max(0, index);
             Redraw();
+            if (choosing) Tell(); // The user moved, and waits to hear where to.
         }
 
         private void Redraw()
@@ -199,6 +275,7 @@ namespace Endless
                 // Windows puts its own strip above the line, so go below it while both are on.
                 if ((besideWindows && anchorCaret.Bottom + gap + height <= area.Bottom) || y < area.Top) y = anchorCaret.Bottom + gap;
                 screenBounds = new Rectangle(x, y, width, height);
+                shadowNow = shadow;
                 Upload(image, x - shadow, y - shadow);
             }
         }
@@ -249,7 +326,7 @@ namespace Endless
                     hintWidth = (int)Math.Ceiling(g.MeasureString(hint, small, 1000, format).Width) + (int)(10 * scale);
                     for (int i = 0; i < offer.Count; i++)
                     {
-                        textWidths[i] = (int)Math.Ceiling(g.MeasureString(Label(offer, i), i == highlighted ? strong : font, 4000, format).Width);
+                        textWidths[i] = (int)Math.Ceiling(g.MeasureString(Spoken.Label(offer, i), i == highlighted ? strong : font, 4000, format).Width);
                         int width = textWidths[i] + 2 * side + (showHint && i == highlighted ? hintWidth + (int)(8 * scale) - (int)(4 * scale) : 0);
                         chips.Add(new Rectangle(x, shadow + edge, width, chipHeight));
                         x += width + (int)(2 * scale);
@@ -285,12 +362,12 @@ namespace Endless
                         Color color = on ? theme.OnAccent : i >= offer.Words.Length ? theme.Muted : theme.Text;
                         Font face = on ? strong : font;
                         using (SolidBrush brush = new SolidBrush(color))
-                            g.DrawString(Label(offer, i), face, brush, chip.X + side, chip.Y + (chip.Height - face.GetHeight(g)) / 2, format);
+                            g.DrawString(Spoken.Label(offer, i), face, brush, chip.X + side, chip.Y + (chip.Height - face.GetHeight(g)) / 2, format);
                         if (!on || !showHint) continue;
                         float keyHeight = 17 * scale;
                         RectangleF key = new RectangleF(chip.X + side + textWidths[i] + 8 * scale, chip.Y + (chip.Height - keyHeight) / 2, hintWidth, keyHeight);
                         using (GraphicsPath path = Round(key, 4 * scale))
-                        using (SolidBrush brush = new SolidBrush(Color.FromArgb(56, theme.OnAccent))) g.FillPath(brush, path);
+                        using (SolidBrush brush = new SolidBrush(Color.FromArgb(56, theme.OnAccent.GetBrightness() > 0.5f ? Color.Black : Color.White))) g.FillPath(brush, path);
                         using (SolidBrush brush = new SolidBrush(theme.OnAccent))
                             g.DrawString(hint, small, brush, key.X + 5 * scale, key.Y + (key.Height - small.GetHeight(g)) / 2, format);
                     }
@@ -311,11 +388,6 @@ namespace Endless
                 format.Dispose();
                 return image;
             }
-        }
-
-        private static string Label(Offer offer, int index)
-        {
-            return index < offer.Words.Length ? offer.Words[index] : "Add \u201C" + offer.Word + "\u201D";
         }
 
         internal static GraphicsPath Round(RectangleF r, float radius)
@@ -355,8 +427,7 @@ namespace Endless
         protected override void OnMouseUp(MouseEventArgs e)
         {
             int index = ChipAt(e.Location);
-            Action<Offer, int> handler = Clicked;
-            if (e.Button == MouseButtons.Left && index >= 0 && offer != null && handler != null) handler(offer, index);
+            if (e.Button == MouseButtons.Left) Take(index);
         }
     }
 }

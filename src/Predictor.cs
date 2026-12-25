@@ -277,21 +277,39 @@ namespace Endless
                 question["content"] = " " + String.Join("\n ", unknown.ToArray());
                 question["add_special"] = false;
                 question["with_pieces"] = true;
-                IDictionary<string, object> answer = (IDictionary<string, object>)new JavaScriptSerializer().DeserializeObject(Send("/tokenize", new JavaScriptSerializer().Serialize(question), 300));
-                int at = 0;
-                bool first = true;
+                Dictionary<string, int> numbers = Numbers(Send("/tokenize", new JavaScriptSerializer().Serialize(question), 300), unknown);
+                if (numbers == null) return null;
                 if (firsts.Count > 20000) firsts.Clear();
-                foreach (object item in (object[])answer["tokens"])
-                {
-                    IDictionary<string, object> token = (IDictionary<string, object>)item;
-                    string piece = token["piece"] as string;
-                    if (piece == "\n") { at++; first = true; continue; }
-                    if (first && at < unknown.Count) found[unknown[at]] = firsts[unknown[at]] = Convert.ToInt32(token["id"], CultureInfo.InvariantCulture);
-                    first = false;
-                }
+                foreach (KeyValuePair<string, int> pair in numbers) found[pair.Key] = firsts[pair.Key] = pair.Value;
                 return found;
             }
             catch (WebException) { return null; }
+        }
+
+        /// <summary>Reads the answer of /tokenize. Null when it has another form, as in older versions of llama.cpp.</summary>
+        internal static Dictionary<string, int> Numbers(string answer, List<string> words)
+        {
+            IDictionary<string, object> parsed;
+            try { parsed = new JavaScriptSerializer().DeserializeObject(answer) as IDictionary<string, object>; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            object value;
+            object[] tokens = parsed != null && parsed.TryGetValue("tokens", out value) ? value as object[] : null;
+            if (tokens == null) return null;
+            Dictionary<string, int> numbers = new Dictionary<string, int>(StringComparer.Ordinal);
+            int at = 0;
+            bool first = true;
+            foreach (object item in tokens)
+            {
+                IDictionary<string, object> token = item as IDictionary<string, object>;
+                object piece, id;
+                // Half a letter comes as a list of bytes instead of a text.
+                if (token == null || !token.TryGetValue("piece", out piece) || !token.TryGetValue("id", out id) || !(id is int)) return null;
+                if (piece as string == "\n") { at++; first = true; continue; }
+                if (first && at < words.Count) numbers[words[at]] = (int)id;
+                first = false;
+            }
+            return numbers;
         }
 
         private string Send(string path, string body, int timeout)

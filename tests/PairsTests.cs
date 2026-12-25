@@ -20,6 +20,10 @@ namespace Endless { static class PairsTests {
             Check(!e.Advise("from", true, "en", "the").Misspelled, "a real word stays fine");
             Func<string, string, string> next = (w, l) => String.Join(",", e.Next(w, l).ToArray()); Check(next("See", "en") == "you" && next("from", "ru") == "London" && next("тебя", "ru") == "люблю" && next("як", "uk") == "справи", "next words: " + next("See", "en") + " " + next("from", "ru") + " " + next("тебя", "ru") + " " + next("як", "uk")); Check(next("tea", "en") == "" && next("", "en") == "" && plain.Next("see", "en").Count == 0, "no guess");
             packs.RemovePairs("en"); Check(!packs.HasPairs("en") && packs.HasPairs("ru"), "removed");
+            // A server that does not say how long the file is: only the beginning is read
+            using (var server = new System.Net.HttpListener()) { server.Prefixes.Add("http://127.0.0.1:18475/"); server.Start(); string usual = Packs.Subtitles; Packs.Subtitles = "http://127.0.0.1:18475/{0}/{1}"; long sent = 0; byte[] noise = new byte[1 << 20]; new Random(1).NextBytes(noise); for (int i = 0; i < noise.Length; i++) noise[i] = (byte)(i % 80 == 79 ? 10 : 'a' + noise[i] % 26);
+                var serve = new System.Threading.Thread(() => { try { var c = server.GetContext(); c.Response.SendChunked = true; using (var zip = new System.IO.Compression.GZipStream(c.Response.OutputStream, System.IO.Compression.CompressionLevel.NoCompression)) for (int i = 0; i < 60; i++) { zip.Write(noise, 0, noise.Length); sent += noise.Length; } } catch (Exception) { } }) { IsBackground = true }; serve.Start();
+                File.WriteAllText(Path.Combine(folder, "ca.txt"), "casa 100\ngat 50\n"); try { packs.DownloadPairs(Packs.Find("ca"), p => { }, () => false); Check(false, "too little text"); } catch (InvalidDataException x) { Check(x.Message.Contains("too little"), x.Message); } serve.Join(5000); Packs.Subtitles = usual; Check(sent > 10000000 && sent < 40000000, "stopped after the beginning: " + sent); }
         } finally { Directory.Delete(folder, true); }
         Console.WriteLine(failures == 0 ? "PASS pairs" : failures + " FAILED"); return failures;
     } } }

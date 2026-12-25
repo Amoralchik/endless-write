@@ -19,6 +19,7 @@ namespace Endless
         private Passage passage;
         private Action mainAction;
         private bool tried;                  // Something was already sent, so other choices may be sent at once too.
+        private bool settled;                // The text needs no more care when the window closes.
 
         internal Window Window;
 
@@ -54,12 +55,18 @@ namespace Endless
         internal void Build(Passage taken)
         {
             passage = taken;
-            tried = false;
+            tried = settled = false;
             Window = Ui.Load("Rewriter.xaml");
             Window.SourceInitialized += delegate { Ui.Place(Window, passage.Near); };
             Window.SizeChanged += delegate { Ui.Place(Window, passage.Near); };
             Window.Closing += delegate { Stop(); };
-            Window.Closed += delegate { Window = null; };
+            Dispatcher ui = Dispatcher.CurrentDispatcher;
+            Window.Closed += delegate
+            {
+                Window = null;
+                // Closed with Alt+F4: the text must not stay selected. Later, because this window is only just going away.
+                if (!settled && taken.Whole) ui.BeginInvoke((Action)taken.Leave);
+            };
             Part<Button>("Main").Click += delegate { mainAction(); };
             Part<Button>("Close").Click += delegate { Dismiss(); };
             Part<Button>("Again").Click += delegate { Run(); };
@@ -207,7 +214,7 @@ namespace Endless
         {
             string fresh = Ai.Fit(passage.Text, Part<TextBox>("Draft").Text);
             Window.Hide();
-            if (passage.Replace(fresh)) { Window.Close(); return; }
+            if (passage.Replace(fresh)) { settled = true; Window.Close(); return; }
             Passage.Put(fresh, false);
             Window.Show();
             Window.Activate();
@@ -217,6 +224,7 @@ namespace Endless
         private void Dismiss()
         {
             Passage left = passage;
+            settled = true;
             Window.Close();
             left.Leave();
         }

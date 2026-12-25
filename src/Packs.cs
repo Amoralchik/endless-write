@@ -104,7 +104,7 @@ namespace Endless
                         if (stopped = stopped || stop()) return null;
                         int percent = (int)(counted.Done * 100 / most);
                         if (percent != shown) { shown = percent; progress(Math.Min(99, percent)); }
-                        if (counted.Done >= most && most < response.ContentLength) return null;
+                        if (counted.Done >= most && most != response.ContentLength) return null;
                         string line = reader.ReadLine();
                         return line != null && line.Length > 2000 ? "" : line;
                     }, vocabulary, clean);

@@ -96,6 +96,7 @@ namespace Endless
 
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")] internal static extern IntPtr GetOpenClipboardWindow();
         [DllImport("user32.dll")] internal static extern bool PeekMessage(out MSG message, IntPtr window, uint min, uint max, uint remove);
 
         [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr window, out RECT area);
@@ -112,6 +113,26 @@ namespace Endless
             info.Size = Marshal.SizeOf(typeof(GuiThreadInfo));
             GetGUIThreadInfo(0, ref info);
             return info;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HighContrastInfo { internal int Size; internal uint Flags; internal IntPtr Scheme; }
+
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(uint action, int size, ref HighContrastInfo info, uint change);
+        [DllImport("user32.dll")] private static extern int GetSysColor(int index);
+
+        /// <summary>Whether a contrast theme is on. Asked anew each time, because .NET remembers old answers for a while.</summary>
+        internal static bool HighContrast()
+        {
+            HighContrastInfo info = new HighContrastInfo();
+            info.Size = Marshal.SizeOf(typeof(HighContrastInfo));
+            return SystemParametersInfo(0x42, info.Size, ref info, 0) && (info.Flags & 1) != 0;
+        }
+
+        internal static Color SystemColour(int index)
+        {
+            int value = GetSysColor(index); // Blue, green, red.
+            return Color.FromArgb(value & 255, value >> 8 & 255, value >> 16 & 255);
         }
 
         internal static float ScaleAt(Point point)

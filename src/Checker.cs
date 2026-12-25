@@ -25,6 +25,7 @@ namespace Endless
         private List<Flaw> flaws;
         private readonly List<Hyperlink> links = new List<Hyperlink>();
         private Action mainAction;
+        private bool settled;                // The text needs no more care when the window closes.
 
         internal Window Window;
         internal ContextMenu Menu;           // The choices for one mistake, while they are open.
@@ -61,10 +62,17 @@ namespace Endless
         {
             passage = taken;
             flaws = null;
+            settled = false;
             Window window = Window = Ui.Load("Checker.xaml");
             Window.SourceInitialized += delegate { Ui.Place(Window, passage.Near); };
             Window.SizeChanged += delegate { Ui.Place(Window, passage.Near); };
-            Window.Closed += delegate { Window = null; };
+            Dispatcher ui = Dispatcher.CurrentDispatcher;
+            Window.Closed += delegate
+            {
+                Window = null;
+                // Closed with Alt+F4: the text must not stay selected. Later, because this window is only just going away.
+                if (!settled && taken.Whole) ui.BeginInvoke((Action)taken.Leave);
+            };
             Part<Button>("Main").Click += delegate { mainAction(); };
             Part<Button>("Close").Click += delegate { Dismiss(); };
             Part<Button>("Copy").Click += delegate
@@ -76,7 +84,6 @@ namespace Endless
             Part<TextBlock>("Caption").Text = passage.Whole ? "Your text" : "Selected text";
             Part<TextBlock>("Message").Text = passage.Text.Trim();
             Show("Looking for mistakes\u2026", "Fix", null);
-            Dispatcher ui = Dispatcher.CurrentDispatcher;
             search(passage.Text, layout, delegate(List<Flaw> found)
             {
                 ui.BeginInvoke((Action)delegate
@@ -232,6 +239,7 @@ namespace Endless
             if (passage.Replace(fresh))
             {
                 Learn();
+                settled = true;
                 Window.Close();
                 return;
             }
@@ -251,6 +259,7 @@ namespace Endless
         private void Dismiss()
         {
             Passage left = passage;
+            settled = true;
             Window.Close();
             left.Leave();
         }

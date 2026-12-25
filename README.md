@@ -136,7 +136,7 @@ It then appears next to the other styles. There are examples to start from. Your
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, learning your own phrases, noticing the wrong keyboard layout and switching it, the space after a chosen word, pausing in full-screen games, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
+automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, learning your own phrases, noticing the wrong keyboard layout and switching it, the space after a chosen word, pausing in full-screen games, telling screen readers about suggestions, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
 for example when another program already uses it.
 
 **Learn my own phrases**, on the Typing page, remembers which word you type after each word and after each pair of words, and offers it first next time.
@@ -144,7 +144,7 @@ What followed the same two words once is offered first; what followed only the s
 It learns when a message or text is finished, leaves out words that look like typos, and never offers rude words by itself. It works in every language, also without **Add next words**.
 **Forget all phrases** below the switch deletes them at once. Switching it off stops learning and offering, but keeps what is there.
 
-**Look**: light, dark or the same as Windows, and the colour of the highlighted word, switches and buttons: one of eight, or your Windows colour. The suggestions, both windows and the menu all follow it.
+**Look**: light, dark or the same as Windows, and the colour of the highlighted word, switches and buttons: one of eight, or your Windows colour. The suggestions, both windows and the menu all follow it. A Windows contrast theme always goes first.
 
 **Backup and about**: **Back up** saves your words, typos, shortcuts, AI styles and settings in one file, and **Restore** brings them back, for example on a new computer.
 Restoring adds to what you have and deletes nothing. Settings are taken from the backup, and so are shortcuts and styles with the same name. A copy of how it was before is kept in the folder of your settings.
@@ -239,6 +239,7 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Games.cs` | Notices a full-screen game |
 | `src/Rivals.cs` | Notices similar programs that are running |
 | `src/HotKey.cs` | The key combinations that work in every app |
+| `src/Spoken.cs` | What screen readers get from the strip |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |
 | `src/Packs.cs` | Downloads and cleans languages |

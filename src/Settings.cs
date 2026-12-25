@@ -92,7 +92,7 @@ namespace Endless
 
         private readonly string path;
         internal string File { get { return path; } }
-        private readonly object gate = new object();
+        private readonly object gate = new object(), file = new object();
         private readonly HashSet<string> blocked = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
 
         internal volatile bool AutoCorrect;
@@ -109,6 +109,7 @@ namespace Endless
         internal volatile bool NextWord = true;
         /// <summary>Rest while a full-screen game is in front, see Games.</summary>
         internal volatile bool PauseInGames = true;
+        internal volatile bool Announce = true; // Tell screen readers about the suggestions.
         /// <summary>Let a model on this computer choose between the words, see Predictor.</summary>
         internal volatile bool LocalModel;
         /// <summary>The model file for that. Empty for the recommended one.</summary>
@@ -193,6 +194,7 @@ namespace Endless
                 else if (name == "mixed-up-words") FixMixups = value == "on";
                 else if (name == "next-word") NextWord = value == "on";
                 else if (name == "pause-in-games") PauseInGames = value == "on";
+                else if (name == "announce") Announce = value == "on";
                 else if (name == "local-model") LocalModel = value == "on";
                 else if (name == "suggest-file") SuggestFile = value;
                 else if (name == "llama-path") LlamaPath = value;
@@ -314,6 +316,7 @@ namespace Endless
             text.AppendLine("mixed-up-words=" + (FixMixups ? "on" : "off"));
             text.AppendLine("next-word=" + (NextWord ? "on" : "off"));
             text.AppendLine("pause-in-games=" + (PauseInGames ? "on" : "off"));
+            text.AppendLine("announce=" + (Announce ? "on" : "off"));
             if (keys)
             {
                 text.AppendLine("learn-phrases=" + (LearnPhrases ? "on" : "off"));
@@ -349,9 +352,18 @@ namespace Endless
 
         internal void Save()
         {
-            try { System.IO.File.WriteAllLines(path, Lines(true).ToArray(), Encoding.UTF8); }
-            catch (IOException error) { Log.Error("settings", error); }
-            catch (UnauthorizedAccessException error) { Log.Error("settings", error); }
+            // Several windows save, each on its own thread. The lines are made inside the lock, so that the last one has them all.
+            lock (file)
+            {
+                try
+                {
+                    string temporary = path + ".new";
+                    System.IO.File.WriteAllLines(temporary, Lines(true).ToArray(), Encoding.UTF8);
+                    if (System.IO.File.Exists(path)) System.IO.File.Replace(temporary, path, null); else System.IO.File.Move(temporary, path);
+                }
+                catch (IOException error) { Log.Error("settings", error); }
+                catch (UnauthorizedAccessException error) { Log.Error("settings", error); }
+            }
         }
     }
 }

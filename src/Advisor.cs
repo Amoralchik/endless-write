@@ -252,12 +252,14 @@ namespace Endless
                 field = TextField.Inspect();
                 if (field.Password || !field.Editable) return null;
             }
-            if (mark != null && mark.EndsSentence) { keyboard.Correct(offer); return null; }
+            // Without asking, only text that was seen on the screen gets changed.
+            bool seen = field.Before != null && Ends(field.Before, offer.Old);
+            if (mark != null && mark.EndsSentence) { if (seen) keyboard.Correct(offer); return null; }
             step = "caret";
             if (field.Caret.IsEmpty) return null;
             offer.Caret = field.Caret;
 
-            if (offer.Certain && (settings.AutoCorrect || (offer.Apostrophe && settings.FixApostrophes)) && offer.Old.EndsWith(" ")) keyboard.Correct(offer);
+            if (seen && offer.Certain && (settings.AutoCorrect || (offer.Apostrophe && settings.FixApostrophes)) && offer.Old.EndsWith(" ")) keyboard.Correct(offer);
             return offer;
         }
 

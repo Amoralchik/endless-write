@@ -18,6 +18,7 @@ namespace Endless
         internal Rectangle Near;             // Where on the screen the text is.
         internal string Text = "";
         internal bool Whole;                 // Nothing was selected, so we selected all of the box.
+        private TextField box;               // The text box it came from.
         private int started = 'I';           // The letter that started this; it has to be up before we press keys.
         internal string Problem;             // Why there is no text, in words for the user.
 
@@ -45,20 +46,31 @@ namespace Endless
             if (!field.Selected.IsEmpty) passage.Near = field.Selected;
             else if (!field.Caret.IsEmpty) passage.Near = field.Caret;
             if (!passage.KeysReleased()) { passage.Problem = "Let go of the keys and press " + keys + " once more."; return passage; }
+            passage.box = field;
+            const string Moved = "The text box changed before it could be read. Click in it and try again.";
+            // Waiting for the keys takes a moment, and a password box may have the keyboard by now.
+            if (!passage.There()) { passage.Problem = Moved; return passage; }
 
             IDataObject saved = Save();
             try
             {
                 // Before is only known when there is just a caret and no selection.
-                if (field.Before == null) passage.Text = Copy();
-                if (passage.Text.Length == 0)
+                string text = field.Before == null ? Copy() : "";
+                // Never take everything in place of a selection that could not be read.
+                if (text != null && text.Length == 0 && field.HasSelection) text = null;
+                if (text != null && text.Length == 0)
                 {
+                    if (!passage.There()) { passage.Problem = Moved; return passage; }
                     passage.Whole = true;
                     Press(A);
-                    passage.Text = Copy();
+                    text = Copy();
                 }
+                if (text == null) passage.Problem = "The text could not be copied. Another program may be using the clipboard. Try again.";
+                else if (!passage.There()) passage.Problem = Moved;
+                else passage.Text = text;
             }
             finally { Restore(saved); }
+            if (passage.Problem != null) return passage;
             if (passage.Text.Trim().Length == 0) passage.Problem = "There is no text here yet. Write something first.";
             else if (passage.Text.Length > Ai.MaxText) passage.Problem = "That is " + passage.Text.Length.ToString("N0") + " characters; " + Ai.MaxText.ToString("N0") + " is the most at once. Select a smaller piece.";
             return passage;
@@ -67,13 +79,13 @@ namespace Endless
         /// <summary>Puts the new text in place of the old, unless the old is no longer there.</summary>
         internal bool Replace(string fresh)
         {
-            if (!Return() || !KeysReleased()) return false;
+            if (!Return() || !KeysReleased() || !There()) return false;
             IDataObject saved = Save();
             try
             {
                 if (Whole) Press(A);
                 if (Copy() != Text) return false;
-                if (!Put(fresh, true)) return false;
+                if (!Put(fresh, true) || !There()) return false;
                 Press(V);
                 Wait(500); // Apps fetch the text in their own time.
                 return true;
@@ -86,6 +98,20 @@ namespace Endless
         {
             if (!Return() || !Whole || !KeysReleased()) return;
             Press(Right);
+        }
+
+        /// <summary>Whether the keyboard is in the text box this came from. A box that just got it back needs a moment.</summary>
+        private bool There()
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                if (i > 0) Wait(50);
+                if (Native.GetForegroundWindow() != Window) return false;
+                TextField now = TextField.Inspect();
+                if (now.Password) return false;
+                if (box.Same(now)) return true;
+            }
+            return false;
         }
 
         private bool Return()
@@ -157,19 +183,31 @@ namespace Endless
 
         // ---- Clipboard ------------------------------------------------------------------------------
 
+        /// <returns>Empty when nothing is selected, and null when it could not be read.</returns>
         private static string Copy()
         {
             uint before = Native.GetClipboardSequenceNumber();
+            bool failed = false;
             Press(C);
             for (int i = 0; i < 25; i++)
             {
                 Wait(20);
-                if (Native.GetClipboardSequenceNumber() == before) continue;
+                if (Native.GetClipboardSequenceNumber() == before)
+                {
+                    // While another program holds it, the app cannot copy.
+                    failed |= Native.GetOpenClipboardWindow() != IntPtr.Zero;
+                    continue;
+                }
                 Wait(30); // Some apps clear it first and fill it a moment later.
-                try { return Clipboard.GetText(TextDataFormat.UnicodeText); }
-                catch (ExternalException) { } // Another program is looking at it: try again.
+                try
+                {
+                    string text = Clipboard.GetText(TextDataFormat.UnicodeText);
+                    if (text.Length > 0) return text;
+                    failed = false;
+                }
+                catch (ExternalException) { failed = true; } // Another program is looking at it: try again.
             }
-            return "";
+            return failed ? null : "";
         }
 
         internal static bool Put(string text, bool passing)

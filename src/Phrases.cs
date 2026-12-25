@@ -44,7 +44,7 @@ namespace Endless
         private int count;
         private long clock;
         private bool changed;
-        private bool unread;                 // The file is there but could not be opened, so it must not be replaced.
+        private bool unread;                 // The file is there but could not be read, so it must not be replaced.
 
         /// <summary>Learn and offer phrases. What was learned before stays when this goes off, until Wipe.</summary>
         internal volatile bool On;
@@ -58,7 +58,7 @@ namespace Endless
             saver = new Timer(delegate { Flush(); });
             if (path == null || !File.Exists(path)) return;
             try { Read(Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser))); }
-            catch (CryptographicException) { LastError = "they were saved by another Windows account, or are damaged"; }
+            catch (CryptographicException) { LastError = "they were saved by another Windows account, or are damaged"; unread = true; }
             catch (IOException error) { LastError = error.Message; unread = true; }
             catch (UnauthorizedAccessException error) { LastError = error.Message; unread = true; }
         }
@@ -219,10 +219,17 @@ namespace Endless
                     if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
                     LastError = null;
                 }
-                catch (IOException error) { LastError = error.Message; }
-                catch (UnauthorizedAccessException error) { LastError = error.Message; }
-                catch (CryptographicException error) { LastError = error.Message; }
+                catch (IOException error) { NotSaved(error); }
+                catch (UnauthorizedAccessException error) { NotSaved(error); }
+                catch (CryptographicException error) { NotSaved(error); }
             }
+        }
+
+        /// <summary>The next Flush tries again.</summary>
+        private void NotSaved(Exception error)
+        {
+            LastError = error.Message;
+            lock (gate) changed = true;
         }
     }
 }

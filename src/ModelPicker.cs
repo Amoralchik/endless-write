@@ -154,11 +154,21 @@ namespace Endless
                 catch (UnauthorizedAccessException) { }
                 catch (ArgumentException) { }
                 catch (NotSupportedException) { }
-                bool own = folder != null && file.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+                bool own = Owns(file);
                 return new LocalModel { Name = System.IO.Path.GetFileNameWithoutExtension(file), File = file, Size = size, Small = suggestions, Own = own, Source = own ? "Downloaded here" : "Model file" };
             }
             string name = suggestions ? "" : settings.AiModel(AiService.Local);
             return name.Length == 0 ? null : new LocalModel { Name = name, Address = settings.AiAddress, Source = "Another program" };
+        }
+
+        /// <summary>Whether the file is in the folder for downloaded models. Only those may be deleted.</summary>
+        internal bool Owns(string file)
+        {
+            if (folder == null || String.IsNullOrEmpty(file)) return false;
+            try { return System.IO.Path.GetFullPath(file).StartsWith(System.IO.Path.GetFullPath(folder).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase); }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (IOException) { return false; }
         }
 
         private static bool Same(LocalModel a, LocalModel b)
@@ -301,7 +311,7 @@ namespace Endless
 
                 StackPanel top = new StackPanel { Margin = new Thickness(16, 16, 12, 16) };
                 TextBlock tag = Words(best ? "Recommended" : facts == null ? model.Source : facts.Tag ?? facts.Maker, "Note", new Thickness(0, 0, 0, 2));
-                if (best) { tag.SetResourceReference(TextBlock.ForegroundProperty, "Accent"); tag.FontWeight = FontWeights.SemiBold; }
+                if (best) { tag.SetResourceReference(TextBlock.ForegroundProperty, "Text"); tag.FontWeight = FontWeights.SemiBold; }
                 top.Children.Add(tag);
                 TextBlock name = Words(model.Title, "Sub", new Thickness(0, 0, 0, 4));
                 name.FontSize = 16;
@@ -527,6 +537,7 @@ namespace Endless
 
         private void Delete(LocalModel model)
         {
+            if (!Owns(model.File)) { messages[model.Small ? 1 : 0] = "Only models that were downloaded here can be deleted."; return; }
             if (Same(model, Chosen(model.Small)))
             {
                 if (model.Small)

@@ -96,6 +96,7 @@ namespace Endless
             IntPtr handle = popup.Handle;
             keyboard = new Keyboard(settings);
             keyboard.OverPopup = popup.Covers;
+            popup.Speaks = delegate { return settings.Announce; };
             keyboard.Cleared += delegate { OnUi(popup.Dismiss); };
             keyboard.SelectionMoved += delegate(int index) { OnUi(delegate { popup.Highlight(index); }); };
             keyboard.Picked += delegate(string word) { ThreadPool.QueueUserWorkItem(delegate { if (word.IndexOf(' ') < 0) personal.Add(word); }); };

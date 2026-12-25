@@ -668,16 +668,19 @@ namespace Endless
             return true;
         }
 
+        internal const string Unreadable = "the file could not be read";
+
         /// <summary>Picks up edits made outside the app.</summary>
-        internal void Reload()
+        /// <returns>False when the file could not be read. Then it must not be replaced either.</returns>
+        internal bool Reload()
         {
             lock (gate)
             {
                 try
                 {
-                    if (path == null || !File.Exists(path)) return;
+                    if (path == null || !File.Exists(path)) return true;
                     DateTime written = File.GetLastWriteTimeUtc(path);
-                    if (written == loaded) return;
+                    if (written == loaded) return true;
                     Dictionary<string, int> fresh = new Dictionary<string, int>(StringComparer.Ordinal);
                     foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
                     {
@@ -689,9 +692,10 @@ namespace Endless
                     }
                     words = fresh;
                     loaded = written;
+                    return true;
                 }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
             }
         }
 
@@ -713,7 +717,7 @@ namespace Endless
         {
             lock (gate)
             {
-                Reload();
+                if (!Reload()) { LastError = Unreadable; return; }
                 Dictionary<string, int> next = new Dictionary<string, int>(words, StringComparer.Ordinal);
                 int count = 0, before = 0;
                 if (gone != null)
@@ -736,7 +740,7 @@ namespace Endless
         {
             lock (gate)
             {
-                Reload();
+                if (!Reload()) { LastError = Unreadable; return; }
                 Dictionary<string, int> next = new Dictionary<string, int>(words, StringComparer.Ordinal);
                 foreach (KeyValuePair<string, int> pair in more)
                 {
@@ -780,6 +784,7 @@ namespace Endless
         private readonly object gate = new object();
         // Replaced as a whole, never modified.
         private volatile HashSet<string> words = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool read;
 
         /// <summary>Set when the words could not be saved.</summary>
         internal volatile string LastError;
@@ -789,15 +794,35 @@ namespace Endless
         internal KeptWords(string path)
         {
             this.path = path;
-            try
+            Load();
+        }
+
+        /// <summary>Reads the file, unless that was done before.</summary>
+        /// <returns>False when it could not be read. Then it must not be replaced either.</returns>
+        internal bool Load()
+        {
+            lock (gate)
             {
-                if (path == null || !File.Exists(path)) return;
-                HashSet<string> found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) if (PersonalWords.IsWord(line.Trim())) found.Add(line.Trim());
-                words = found;
+                if (read) return true;
+                try
+                {
+                    HashSet<string> found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (path != null && File.Exists(path))
+                        foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) if (PersonalWords.IsWord(line.Trim())) found.Add(line.Trim());
+                    words = found;
+                    return read = true;
+                }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>Call it inside the lock, before any change.</summary>
+        private bool Ready()
+        {
+            if (Load()) return true;
+            LastError = PersonalWords.Unreadable;
+            return false;
         }
 
         private static string Key(string word) { return Vocabulary.Plain(word).ToLowerInvariant(); }
@@ -810,12 +835,22 @@ namespace Endless
         {
             string key = Key(word);
             if (!PersonalWords.IsWord(key)) return;
-            lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Add(key)) Save(next); }
+            lock (gate)
+            {
+                if (!Ready()) return;
+                HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
+                if (next.Add(key)) Save(next);
+            }
         }
 
         internal void Remove(string word)
         {
-            lock (gate) { HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase); if (next.Remove(Key(word))) Save(next); }
+            lock (gate)
+            {
+                if (!Ready()) return;
+                HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
+                if (next.Remove(Key(word))) Save(next);
+            }
             Action<string> handler = Removed;
             if (handler != null) handler(word);
         }
@@ -824,6 +859,7 @@ namespace Endless
         {
             lock (gate)
             {
+                if (!Ready()) return;
                 HashSet<string> next = new HashSet<string>(words, StringComparer.OrdinalIgnoreCase);
                 foreach (string word in more) next.Add(Key(word));
                 Save(next);
@@ -897,25 +933,46 @@ namespace Endless
         private readonly object gate = new object();
         // Latest choice first. The lists are never modified once they are in here.
         private Dictionary<string, List<KeyValuePair<string, int>>> typos = new Dictionary<string, List<KeyValuePair<string, int>>>(StringComparer.Ordinal);
+        private bool read;
 
         internal LearnedTypos(string path)
         {
             this.path = path;
-            try
+            Load();
+        }
+
+        /// <summary>Reads the file, unless that was done before.</summary>
+        /// <returns>False when it could not be read. Then it must not be replaced either.</returns>
+        internal bool Load()
+        {
+            lock (gate)
             {
-                if (path == null || !File.Exists(path)) return;
-                foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+                if (read) return true;
+                try
                 {
-                    string[] parts = line.Split(new char[] { ' ' }, 3);
-                    int count;
-                    if (parts.Length < 3 || line[0] == '#' || !Int32.TryParse(parts[1], out count) || count < 1 || parts[2].Trim().Length == 0) continue;
-                    List<KeyValuePair<string, int>> choices;
-                    if (!typos.TryGetValue(parts[0], out choices)) typos[parts[0]] = choices = new List<KeyValuePair<string, int>>();
-                    choices.Add(new KeyValuePair<string, int>(parts[2].Trim(), count));
+                    if (path != null && File.Exists(path))
+                        foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+                        {
+                            string[] parts = line.Split(new char[] { ' ' }, 3);
+                            int count;
+                            if (parts.Length < 3 || line[0] == '#' || !Int32.TryParse(parts[1], out count) || count < 1 || parts[2].Trim().Length == 0) continue;
+                            List<KeyValuePair<string, int>> choices;
+                            if (!typos.TryGetValue(parts[0], out choices)) typos[parts[0]] = choices = new List<KeyValuePair<string, int>>();
+                            choices.Add(new KeyValuePair<string, int>(parts[2].Trim(), count));
+                        }
+                    return read = true;
                 }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>Call it inside the lock, before any change.</summary>
+        private bool Ready()
+        {
+            if (Load()) return true;
+            LastError = PersonalWords.Unreadable;
+            return false;
         }
 
         private static string Key(string typed) { return Vocabulary.Plain(typed).ToLowerInvariant(); }
@@ -963,6 +1020,7 @@ namespace Endless
         {
             lock (gate)
             {
+                if (!Ready()) return;
                 foreach (LearnedTypo typo in more)
                 {
                     string key = Key(typo.Typed);
@@ -986,6 +1044,7 @@ namespace Endless
             if (!finished && (key.Length < 4 || meant.StartsWith(key, StringComparison.OrdinalIgnoreCase))) return;
             lock (gate)
             {
+                if (!Ready()) return;
                 List<KeyValuePair<string, int>> old, fresh = new List<KeyValuePair<string, int>>();
                 int count = 1;
                 if (typos.TryGetValue(key, out old))
@@ -1002,6 +1061,7 @@ namespace Endless
             string key = Key(typed);
             lock (gate)
             {
+                if (!Ready()) return null;
                 List<KeyValuePair<string, int>> old;
                 if (!typos.TryGetValue(key, out old)) return null;
                 typos.Remove(key);
@@ -1012,7 +1072,7 @@ namespace Endless
 
         internal void Restore(string typed, List<KeyValuePair<string, int>> choices)
         {
-            lock (gate) { typos[Key(typed)] = choices; Save(); }
+            lock (gate) { if (!Ready()) return; typos[Key(typed)] = choices; Save(); }
         }
 
         private void Save()

@@ -20,19 +20,23 @@ namespace Endless
         internal string Before;              // Up to LookBack characters of the current line; null when unreadable.
         internal bool LetterAfter;
         internal Rectangle Selected;         // End of the selected text; empty when nothing is selected or it is unknown.
+        internal bool HasSelection;          // Some text is certainly selected.
+        private IntPtr window;               // The window with the keyboard. Browsers have only one for all their boxes.
+        private int[] id;                    // Which box it is inside that window; null when unknown.
+        private bool sure;                   // The id belongs to a text box, and not to something around it.
 
-        private static int cachedPid;
-        private static string cachedName = "";
+        // Replaced as a whole: several threads ask.
+        private static volatile Tuple<int, string> lastApp = Tuple.Create(0, "");
 
         internal static string AppName(int pid)
         {
-            if (pid == cachedPid) return cachedName;
+            Tuple<int, string> last = lastApp;
+            if (pid == last.Item1) return last.Item2;
             string name = "";
             try { using (Process process = Process.GetProcessById(pid)) name = process.ProcessName; }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
-            cachedPid = pid;
-            cachedName = name;
+            lastApp = Tuple.Create(pid, name);
             return name;
         }
 
@@ -43,12 +47,20 @@ namespace Endless
             return AppName(pid);
         }
 
+        /// <summary>Whether the other one is the same text box as this, as far as Windows can tell.</summary>
+        internal bool Same(TextField other)
+        {
+            if (window != other.window) return false;
+            return !sure || id == null || other.id == null || System.Linq.Enumerable.SequenceEqual(id, other.id);
+        }
+
         /// <summary>Slow apps can take a while to answer, so call this from a worker thread only.</summary>
         internal static TextField Inspect()
         {
             TextField field = new TextField();
             field.App = ForegroundApp();
             Native.GuiThreadInfo gui = Native.Gui();
+            field.window = gui.Focus;
             Rectangle classic = Rectangle.Empty;
             if (gui.Caret != IntPtr.Zero && gui.CaretRect.Bottom > gui.CaretRect.Top)
             {
@@ -88,6 +100,7 @@ namespace Endless
             Editable = (style & 0x800) == 0;
             if (!Editable || Native.SendMessageTimeout(window, GetSelection, IntPtr.Zero, IntPtr.Zero, AbortIfHung, Timeout, out result) == IntPtr.Zero) return true;
             int start = (int)((long)result & 0xFFFF), end = (int)(((long)result >> 16) & 0xFFFF);
+            HasSelection = start != end;
             if (start != end || start == 0xFFFF) return true; // Selected text, or too long for this message.
             StringBuilder text = new StringBuilder(end + 2);
             if (Native.GetTextTimeout(window, GetText, new IntPtr(end + 2), text, AbortIfHung, Timeout, out result) == IntPtr.Zero || text.Length < end) return true;
@@ -104,11 +117,12 @@ namespace Endless
             if (element == null) return;
             AutomationElement.AutomationElementInformation info = element.Current;
             if (info.IsPassword) { Password = true; return; }
+            id = element.GetRuntimeId();
 
             object pattern;
             bool readOnly = false, hasValue = element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern);
             if (hasValue) readOnly = ((ValuePattern)pattern).Current.IsReadOnly;
-            if (info.ControlType == ControlType.Edit && !readOnly) Editable = true;
+            if (info.ControlType == ControlType.Edit && !readOnly) Editable = sure = true;
 
             if (!element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return;
             TextPattern text = (TextPattern)pattern;
@@ -119,11 +133,12 @@ namespace Endless
             {
                 // Rich editors without a proper role still say whether their text can be changed.
                 object locked = caret.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
-                Editable = locked is bool && !(bool)locked;
+                Editable = sure = locked is bool && !(bool)locked;
             }
             if (!Editable) return;
             if (caret.CompareEndpoints(TextPatternRangeEndpoint.Start, caret, TextPatternRangeEndpoint.End) != 0)
             {
+                HasSelection = true;
                 Selected = First(caret.GetBoundingRectangles(), true);
                 return;
             }

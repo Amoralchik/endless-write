@@ -255,6 +255,7 @@ namespace Endless
             Switch("SwitchLayout", settings.SwitchLayout, delegate(bool on) { settings.SwitchLayout = on; settings.Save(); });
             Part<CheckBox>("SwitchLayout").IsEnabled = settings.FixLayout;
             Switch("PauseInGames", settings.PauseInGames, delegate(bool on) { settings.PauseInGames = on; settings.Save(); });
+            Switch("Announce", settings.Announce, delegate(bool on) { settings.Announce = on; settings.Save(); });
             Switch("Startup", App.StartsWithWindows, delegate(bool on) { App.StartsWithWindows = on; });
 
             BuildKeys();
@@ -311,6 +312,7 @@ namespace Endless
                 else personal.Restore(removedWord, removedCount);
                 Tell("\u201C" + removedWord + "\u201D is back.", false);
                 FillWords();
+                box.Focus();
             };
         }
 
@@ -331,6 +333,7 @@ namespace Endless
         {
             Ui.Paint(Window, theme);
             painted = theme;
+            Part<TextBlock>("ContrastNote").Visibility = theme.HighContrast ? Visibility.Visible : Visibility.Collapsed;
             System.Drawing.Color windows = Theme.WindowsColour();
             Part<System.Windows.Shapes.Ellipse>("WindowsColour").Fill = new SolidColorBrush(Color.FromRgb(windows.R, windows.G, windows.B));
             DrawPreview();
@@ -374,6 +377,58 @@ namespace Endless
             float scale = Native.ScaleAt(new System.Drawing.Point(0, 0));
             using (System.Drawing.Bitmap strip = Popup.Draw(offer, 0, -1, false, AcceptKey.Label(settings.Accept, true), settings.ArrowsEnter, scale, painted, new List<System.Drawing.Rectangle>()))
                 Part<Image>("Preview").Source = Part<Image>("LookPreview").Source = Ui.Picture(strip, scale);
+        }
+
+        /// <summary>
+        /// Rows are made anew when something changes, which would throw the keyboard back to the start of the window.
+        /// Goes to a button of the row, or its first text box when there is no tag; without such a row, to the other part.
+        /// </summary>
+        private void FocusRow(string list, int index, string tag, string otherwise)
+        {
+            ItemsControl items = Part<ItemsControl>(list);
+            Window.UpdateLayout();
+            FrameworkElement target = null;
+            if (index >= 0)
+            {
+                DependencyObject row = items.ItemContainerGenerator.ContainerFromIndex(index);
+                if (row == null)
+                {
+                    VirtualizingPanel panel = Inside(items, delegate(FrameworkElement e) { return e is VirtualizingPanel; }) as VirtualizingPanel;
+                    if (panel != null) { panel.BringIndexIntoViewPublic(index); Window.UpdateLayout(); }
+                    row = items.ItemContainerGenerator.ContainerFromIndex(index);
+                }
+                if (row != null) target = Inside(row, delegate(FrameworkElement e) { return e.IsVisible && (tag == null ? e is TextBox : e is Button && (string)e.Tag == tag); });
+            }
+            if (target == null) target = Part<FrameworkElement>(otherwise);
+            target.Focus();
+            TextBox box = target as TextBox;
+            if (box != null) box.CaretIndex = box.Text.Length;
+        }
+
+        private static int FindIndex<T>(IList<T> rows, Predicate<T> wanted)
+        {
+            for (int i = 0; i < rows.Count; i++) if (wanted(rows[i])) return i;
+            return -1;
+        }
+
+        private static FrameworkElement Inside(DependencyObject parent, Predicate<FrameworkElement> wanted)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                FrameworkElement element = child as FrameworkElement;
+                if (element != null && wanted(element)) return element;
+                element = Inside(child, wanted);
+                if (element != null) return element;
+            }
+            return null;
+        }
+
+        /// <summary>After deleting: to Undo, when there is something to undo.</summary>
+        private void FocusUndo(string undo, string otherwise)
+        {
+            Button button = Part<Button>(undo);
+            (button.Visibility == Visibility.Visible ? (UIElement)button : Part<TextBox>(otherwise)).Focus();
         }
 
         private void Switch(string name, bool on, Action<bool> change)
@@ -439,8 +494,8 @@ namespace Endless
 
         private IntPtr WindowsChanged(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            const int SettingChange = 0x001A, ColourChange = 0x0320;
-            if ((message == SettingChange || message == ColourChange) && Window != null) Window.Dispatcher.BeginInvoke((Action)delegate { if (Window != null) Paint(Theme.Current()); });
+            const int SettingChange = 0x001A, ColourChange = 0x0320, SystemColourChange = 0x0015;
+            if ((message == SettingChange || message == ColourChange || message == SystemColourChange) && Window != null) Window.Dispatcher.BeginInvoke((Action)delegate { if (Window != null) Paint(Theme.Current()); });
             return IntPtr.Zero;
         }
 
@@ -1004,12 +1059,13 @@ namespace Endless
                 mine.Click += delegate { EditStyle(null, (string)mine.Content, (string)mine.Tag); };
             }
             Part<Button>("SaveStyle").Click += delegate { SaveStyle(); };
-            Part<Button>("CancelStyle").Click += delegate { TellStyle("", false); EditStyle(null, "", ""); FillStyles(); };
+            Part<Button>("CancelStyle").Click += delegate { TellStyle("", false); EditStyle(null, "", ""); FillStyles(); Part<TextBox>("StyleName").Focus(); };
             Part<Button>("UndoStyle").Click += delegate
             {
                 bool back = settings.OwnStyles.Save(removedStyle.Name, removedStyle.Text, null, removedPlace);
                 TellStyle(back ? "\u201C" + removedStyle.Name + "\u201D is back." : "", false);
                 FillStyles();
+                Part<TextBox>("StyleName").Focus();
             };
             ItemsControl list = Part<ItemsControl>("OwnStyles");
             list.ItemsSource = StyleRows;
@@ -1065,6 +1121,7 @@ namespace Endless
             TellStyle(isNew ? "Added \u201C" + name + "\u201D. It is chosen the next time you press " + settings.RewriteKey + "." : "Saved \u201C" + name + "\u201D.", false);
             EditStyle(null, "", "");
             FillStyles();
+            Part<TextBox>("StyleName").Focus();
         }
 
         private void DeleteStyle(OwnStyle style)
@@ -1075,6 +1132,7 @@ namespace Endless
             if (gone && editedStyle == style.Name) EditStyle(null, "", "");
             TellStyle(gone ? "Deleted \u201C" + style.Name + "\u201D." : "", gone);
             FillStyles();
+            FocusUndo("UndoStyle", "StyleName");
         }
 
         // ---- Languages ----------------------------------------------------------------------------
@@ -1336,6 +1394,7 @@ namespace Endless
                 shortcuts.Save(removedShortcut.Key, removedShortcut.Value);
                 TellShortcut("\u201C" + removedShortcut.Key + "\u201D is back.", false);
                 FillShortcuts();
+                Part<TextBox>("ShortcutName").Focus();
             };
         }
 
@@ -1394,6 +1453,7 @@ namespace Endless
                 shortcuts.Remove(row.Name);
                 TellShortcut("Deleted \u201C" + row.Name + "\u201D.", true);
                 FillShortcuts();
+                FocusUndo("UndoShortcut", "ShortcutName");
             }
             else if (action == "save")
             {
@@ -1402,6 +1462,7 @@ namespace Endless
                 shortcuts.Save(name, text, row.Name);
                 TellShortcut("Saved \u201C" + name + "\u201D.", false);
                 FillShortcuts();
+                FocusRow("Shortcuts", FindIndex(ShortcutRows, delegate(ShortcutRow r) { return r.Name == name; }), "edit", "ShortcutName");
             }
             else
             {
@@ -1409,6 +1470,7 @@ namespace Endless
                 row.DraftName = row.Name;
                 row.DraftText = row.Text;
                 row.Refresh();
+                FocusRow("Shortcuts", ShortcutRows.IndexOf(row), row.Edit ? null : "edit", "ShortcutName");
             }
         }
 
@@ -1507,10 +1569,11 @@ namespace Endless
                 else
                 {
                     removedTypo = personal.Typos.Forget(row.Word);
-                    if (removedTypo == null) { FillWords(); return; } // Gone already.
+                    if (removedTypo == null) { FillWords(); Part<TextBox>("NewWord").Focus(); return; } // Gone already.
                 }
                 Tell("Deleted \u201C" + row.Shown + "\u201D.", true);
                 FillWords();
+                FocusUndo("Undo", "NewWord");
             }
             else if (action == "save")
             {
@@ -1520,12 +1583,14 @@ namespace Endless
                 if (word != row.Word) personal.Rename(row.Word, word);
                 Tell("Saved \u201C" + word + "\u201D.", false);
                 FillWords();
+                FocusRow("Words", FindIndex(WordRows, delegate(WordRow r) { return r.CanEdit && r.Word == word; }), "edit", "NewWord");
             }
             else
             {
                 row.Edit = action == "edit";
                 row.Draft = row.Word;
                 row.Refresh();
+                FocusRow("Words", WordRows.IndexOf(row), row.Edit ? null : "edit", "NewWord");
             }
         }
     }
