@@ -44,6 +44,9 @@ namespace Endless
         internal readonly double Total;
         internal string Sample { get { return words.Count > 0 ? words[0] : ""; } }
 
+        /// <summary>The same word with a plain apostrophe. Phones, Word and some keyboards write the curly one or the letter-like one.</summary>
+        internal static string Plain(string word) { return word.Replace('\u2019', '\'').Replace('\u02BC', '\''); }
+
         /// <summary>Apostrophes and ё are often left out, so words are indexed without them.</summary>
         internal static string Key(string word)
         {

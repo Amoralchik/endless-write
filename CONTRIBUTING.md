@@ -57,11 +57,13 @@ fails before you changed anything, add that language in Windows settings.
 | Commas and sentence ends | `tests/PunctuationTests.cs` |
 | Following the text before the caret | `tests/TypingTests.cs` |
 | Which keys take a word | `tests/KeyTests.cs` |
+| Noticing full-screen games and similar programs | `tests/KeyTests.cs` |
 | Shortcuts | `tests/ShortcutsTests.cs` |
 | Mixed-up words | `tests/MixupsTests.cs` |
 | Next words and the word before | `tests/PairsTests.cs` |
+| Learning the user's own phrases | `tests/PhrasesTests.cs` |
 | The local model | `tests/PredictorTests.cs` (add `MODEL_FOLDER` to try a real one) |
-| Models for rewriting on this computer | `tests/LocalModelsTests.cs` (add `MODEL_FILE` to rewrite with a real one) |
+| Models for rewriting on this computer, and choosing models | `tests/LocalModelsTests.cs` (add `MODEL_FILE` to rewrite with a real one) |
 | Text typed on the wrong layout | `tests/SlipTests.cs` |
 | Reading keyboard layouts | `tests/LayoutTests.cs` |
 | Practising typos | `tests/PracticeTests.cs` |
@@ -74,7 +76,7 @@ fails before you changed anything, add that language in Windows settings.
 words are ranked, so that the engine is not just tuned to `typos.txt`. The number is the mistakes per word, then the language:
 
 ```powershell
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -optimize -out:HeldOut.exe src\Speller.cs src\Typos.cs src\Vocabulary.cs src\Engine.cs src\Packs.cs src\Pairs.cs tests\HeldOut.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -optimize -out:HeldOut.exe src\Speller.cs src\Typos.cs src\Vocabulary.cs src\Engine.cs src\Phrases.cs src\Packs.cs src\Pairs.cs tests\HeldOut.cs
 ```
 
 ```powershell
@@ -102,6 +104,8 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 
 - **Typed text stays private.** Never write it to the log or to disk, apart from the words the user added or picked,
   the typos they corrected themselves, single words they brought back after a fix, and the shortcuts they made.
+  Phrases are the one exception: only after the user switched them on, only two or three neighbouring words at a time,
+  encrypted, never from a password box or a blocked app, and never in a backup.
 - **Offline by default.** The internet is used only when the user downloads a language or its next words, checks for updates, or uses AI rewriting. Text is sent
   only after they press Rewrite.
 - **Password boxes are ignored.**
@@ -118,6 +122,9 @@ The table under *For developers* in the [README](README.md#for-developers) says 
 - **A word is missing or should not be there:** `data/en.txt`, `ru.txt` and `uk.txt` are made by `tests/BuildVocabulary.cs`
   from the `_50k` files. Change the rules there rather than the result, or your change is lost at the next rebuild.
 - Leave the `_50k` files as they are.
+- **Ukrainian words with an apostrophe:** `uk_50k.txt` has none, because it was cut at each apostrophe (`п'ять` became `п` and `ять`).
+  `BuildVocabulary.cs` joins the halves again and estimates how common each word is. The estimates are rough. A word in
+  `uk.fix.txt` counts as common, so adding `любовю любов'ю` there and rebuilding also corrects its rank.
 
 Before you commit a rebuilt list, check it for personal words. Windows adds words you type often to its dictionary, and
 the rebuild uses that dictionary.

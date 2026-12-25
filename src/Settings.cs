@@ -96,6 +96,10 @@ namespace Endless
         private readonly HashSet<string> blocked = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
 
         internal volatile bool AutoCorrect;
+        /// <summary>Put missing Ukrainian apostrophes in without asking, also without AutoCorrect.</summary>
+        internal volatile bool FixApostrophes;
+        /// <summary>Remember which words the user types after which, see Phrases.</summary>
+        internal volatile bool LearnPhrases;
         internal volatile bool AddSpace = true;
         internal volatile bool Punctuate = true;
         internal volatile bool ArrowsChoose;
@@ -103,8 +107,12 @@ namespace Endless
         internal volatile bool FixMixups = true;
         /// <summary>Suggest a word after a space, in languages with downloaded word pairs.</summary>
         internal volatile bool NextWord = true;
+        /// <summary>Rest while a full-screen game is in front, see Games.</summary>
+        internal volatile bool PauseInGames = true;
         /// <summary>Let a model on this computer choose between the words, see Predictor.</summary>
         internal volatile bool LocalModel;
+        /// <summary>The model file for that. Empty for the recommended one.</summary>
+        internal volatile string SuggestFile = "";
         /// <summary>The llama.cpp the user picked. Empty to look for one.</summary>
         internal volatile string LlamaPath = "";
         /// <summary>Notice text typed on the wrong keyboard layout, and switch the layout when it is fixed.</summary>
@@ -115,6 +123,7 @@ namespace Endless
         /// <summary>"windows" follows Windows. Otherwise one of Theme.Modes and Theme.Colours.</summary>
         internal volatile string Theme = Endless.Theme.Windows, Colour = Endless.Theme.Violet;
         private readonly HashSet<string> languagesOff = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> told = new HashSet<string>(StringComparer.Ordinal); // Similar programs, see Rivals.
         internal readonly bool FirstRun;
         /// <summary>Keys that turn suggestions on or off, that start rewriting, and that check a message.</summary>
         internal volatile HotKey ToggleKey = HotKey.Toggle, RewriteKey = HotKey.Rewrite, CheckKey = HotKey.Check;
@@ -150,8 +159,10 @@ namespace Endless
                 if (equals < 0 || line.IndexOfAny(new char[] { '\r', '\n' }) >= 0) return false;
                 string name = line.Substring(0, equals).Trim();
                 if (name.StartsWith("ai-key-", StringComparison.Ordinal)) return false;
+                // Whether to remember what is typed is only for the user to say.
+                if (name == "learn-phrases") return false;
                 // A backup must not choose a program to run.
-                if (name == "llama-path" || name == "local-model" || name == "ai-file") return false;
+                if (name == "llama-path" || name == "local-model" || name == "suggest-file" || name == "ai-file") return false;
                 // The window says "on this computer" for this address, so a file from elsewhere may not point it to another one.
                 Uri uri;
                 return (name != "ai-address" && name != "ai-other") || (Uri.TryCreate(Ai.FullAddress(line.Substring(equals + 1)), UriKind.Absolute, out uri) && uri.IsLoopback);
@@ -174,12 +185,16 @@ namespace Endless
                 if (equals < 0) continue;
                 string name = line.Substring(0, equals).Trim(), value = line.Substring(equals + 1).Trim();
                 if (name == "autocorrect") AutoCorrect = value == "on";
+                else if (name == "apostrophes") FixApostrophes = value == "on";
+                else if (name == "learn-phrases") LearnPhrases = value == "on";
                 else if (name == "addspace") AddSpace = value == "on";
                 else if (name == "punctuation") Punctuate = value == "on";
                 else if (name == "arrows") ArrowsChoose = value == "on";
                 else if (name == "mixed-up-words") FixMixups = value == "on";
                 else if (name == "next-word") NextWord = value == "on";
+                else if (name == "pause-in-games") PauseInGames = value == "on";
                 else if (name == "local-model") LocalModel = value == "on";
+                else if (name == "suggest-file") SuggestFile = value;
                 else if (name == "llama-path") LlamaPath = value;
                 else if (name == "layout") FixLayout = value == "on";
                 else if (name == "switch-layout") SwitchLayout = value == "on";
@@ -199,6 +214,7 @@ namespace Endless
                 else if (name.StartsWith("ai-model-")) aiModels[name.Substring(9)] = value;
                 else if (name.StartsWith("ai-key-")) aiKeys[name.Substring(7)] = value;
                 else if (name == "language-off") languagesOff.Add(value);
+                else if (name == "told") told.Add(value);
                 else if (name == "block") blocked.Add(value);
                 else if (name == "allow") blocked.Remove(value);
             }
@@ -231,6 +247,15 @@ namespace Endless
         internal void SetLanguageOff(string code, bool off)
         {
             lock (gate) { if (off) languagesOff.Add(code); else languagesOff.Remove(code); }
+            Save();
+        }
+
+        /// <summary>Whether the user has heard that this similar program is running.</summary>
+        internal bool IsTold(string program) { lock (gate) return told.Contains(program); }
+
+        internal void SetTold(string program)
+        {
+            lock (gate) told.Add(program);
             Save();
         }
 
@@ -276,20 +301,24 @@ namespace Endless
             Save();
         }
 
-        /// <param name="keys">Whether to include the encrypted API keys and the local model. Another computer could not read them.</param>
+        /// <param name="keys">Whether to include the encrypted API keys, the local model, learning phrases and which programs were mentioned. They only suit this computer.</param>
         internal List<string> Lines(bool keys)
         {
             StringBuilder text = new StringBuilder();
             text.AppendLine("autocorrect=" + (AutoCorrect ? "on" : "off"));
+            text.AppendLine("apostrophes=" + (FixApostrophes ? "on" : "off"));
             text.AppendLine("addspace=" + (AddSpace ? "on" : "off"));
             text.AppendLine("punctuation=" + (Punctuate ? "on" : "off"));
             text.AppendLine("accept=" + Accept);
             text.AppendLine("arrows=" + (ArrowsChoose ? "on" : "off"));
             text.AppendLine("mixed-up-words=" + (FixMixups ? "on" : "off"));
             text.AppendLine("next-word=" + (NextWord ? "on" : "off"));
+            text.AppendLine("pause-in-games=" + (PauseInGames ? "on" : "off"));
             if (keys)
             {
+                text.AppendLine("learn-phrases=" + (LearnPhrases ? "on" : "off"));
                 text.AppendLine("local-model=" + (LocalModel ? "on" : "off"));
+                if (SuggestFile.Length > 0) text.AppendLine("suggest-file=" + SuggestFile);
                 if (LlamaPath.Length > 0) text.AppendLine("llama-path=" + LlamaPath);
             }
             text.AppendLine("layout=" + (FixLayout ? "on" : "off"));
@@ -309,6 +338,7 @@ namespace Endless
             {
                 foreach (KeyValuePair<string, string> pair in aiModels) text.AppendLine("ai-model-" + pair.Key + "=" + pair.Value);
                 if (keys) foreach (KeyValuePair<string, string> pair in aiKeys) text.AppendLine("ai-key-" + pair.Key + "=" + pair.Value);
+                if (keys) foreach (string program in told) text.AppendLine("told=" + program);
                 foreach (string code in languagesOff) text.AppendLine("language-off=" + code);
                 HashSet<string> defaults = new HashSet<string>(DefaultBlocked, StringComparer.OrdinalIgnoreCase);
                 foreach (string app in blocked) if (!defaults.Contains(app)) text.AppendLine("block=" + app);

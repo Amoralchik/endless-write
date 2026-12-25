@@ -51,9 +51,14 @@ choice. Do not switch it off just for this app.
 Just type. A small strip of suggestions appears above the caret, or below it while Windows' own suggestions are
 also switched on. To see only one strip, right-click the icon and choose **Windows suggestions are on too**.
 
+Other programs that suggest, fix or replace words can clash with this one, because both may change the same word. The app tells you
+once when it sees Lightkey, Punto Switcher, Grammarly, LanguageTool, PhraseExpress, Espanso or Beeftext running. While one is, the menu
+of the icon and **Settings, Typing** say so, with what to do about it. The app never closes or changes them.
+
 | Key | What it does |
 |---|---|
 | **Tab** (can be changed) | Take the highlighted word |
+| **Alt+1**, **Alt+2**, **Alt+3** | Take the first, second or third word directly (the digits above the letters, not the number pad) |
 | **Up**, then **Left / Right**, **Enter** | Choose another word |
 | **Left / Right** without **Up** | The same, if switched on in Settings, Typing |
 | **Esc** | Hide the strip for this word |
@@ -64,6 +69,8 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 
 - Misspelled beginnings work too: `definat` suggests *definitely*.
 - It can look at the word before: after *good*, `mo` offers *morning*. After a space it suggests the next word. For this, press **Add next words** for your languages in Settings, Languages.
+- It can learn your phrases: type `see you at the Hormuz office` once, and `see you at the` offers *Hormuz* first. This is off until you switch on **Learn my own phrases** in Settings, Typing.
+- Ukrainian apostrophes: `памятаю` offers *пам'ятаю*. One switch in Settings, Typing puts them in by itself when you press space.
 - It learns your typos: once you correct one from the strip or with Fix my message, the same word comes first next time. After three times it also
   counts as an obvious mistake, for automatic fixes if you switched them on.
 - Wrong keyboard layout? `ghbdtn` offers *привет*, and `руддщ` offers *hello*. The strip says so, and taking the word also
@@ -77,6 +84,8 @@ also switched on. To see only one strip, right-click the icon and choose **Windo
 - Shortcuts for texts you type often: in Settings, Shortcuts, let `addr` stand for your address or `omw` for *on my way*.
   The text then comes first on the strip whenever you type the short word.
 - For a word it does not know, choose **Add "word"** at the end of the strip to keep it.
+- It stops marking and correcting an unknown word, such as a name, once you have typed it three times and left it as it is. Obvious mistakes and typos you corrected before are still
+  fixed. This is remembered only until the app closes; **Add "word"** keeps it for good.
 
 ## Fix a whole message
 
@@ -96,13 +105,23 @@ are not touched. Like with rewriting, formatting such as bold is lost. It follow
 Optional, and off until you set it up in Settings, **AI rewriting**. Choose where the AI runs:
 
 - **Anthropic** or **OpenRouter**: paste an API key from your account there. You pay them for each rewrite.
-- **On this computer**: free and private. The list shows the models of [Ollama](https://ollama.com), LM Studio and llama.cpp while they run, the model files already on your disk, and one to download.
+- **On this computer**: free and private. The list shows the models of [Ollama](https://ollama.com), LM Studio and llama.cpp while they run, the model files already on your disk, and 11 to download. See [Choose a model](#choose-a-model).
   A model file is started with your [llama.cpp](https://github.com/ggml-org/llama.cpp) when you rewrite, and closed after five minutes without work. Use **Another server** for other programs with an OpenAI-compatible server.
+
+### Choose a model
+
+**Change** on the pages Local model and AI rewriting compares the model you use with two others: the memory it needs, whether that fits your computer, its languages and its licence.
+Switch between suggestions and rewriting at the top. **More models** opens the whole list, where you can search by name, maker, licence or program (`gemma3` also finds *gemma-3-4b*), download, delete, or add a GGUF file of your own.
+Only the recommended models have been tested with this app so far. The language counts come from their makers, and memory is an estimate. Newer models may need a newer llama.cpp.
+
+### Services with a key
 
 **Save key** checks the key and stores it encrypted. Search for a model below it, and press **Test** to see that it works and how long it takes.
 Models that always think before they answer can take a minute; the list marks them for OpenRouter. All others are told not to think, which is much faster.
 
-Then press **Ctrl+Alt+I** in a text box. It takes the selected text, or everything in the box when nothing is selected, up to
+### Rewrite a text
+
+Press **Ctrl+Alt+I** in a text box. It takes the selected text, or everything in the box when nothing is selected, up to
 10,000 characters. Choose a style (Improve, Only fix mistakes, Simple, Business, Academic, Casual, LARP) and a tone, press
 **Enter** to rewrite, look at the result, and press **Enter** again to replace your text. **Esc** leaves it as it was.
 Formatting such as bold is lost in rewritten text.
@@ -117,14 +136,19 @@ It then appears next to the other styles. There are examples to start from. Your
 ## Settings
 
 **Typing**: which key takes the highlighted word (Tab, Enter, Tab or Enter, Right arrow, Ctrl+Space, or only after Up),
-automatic fixes on space (clear-cut commas included), punctuation, noticing mixed-up words, suggesting the next word, noticing the wrong keyboard layout and switching it, the space after a chosen word, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
+automatic fixes on space (clear-cut commas included), missing Ukrainian apostrophes, punctuation, noticing mixed-up words, suggesting the next word, learning your own phrases, noticing the wrong keyboard layout and switching it, the space after a chosen word, pausing in full-screen games, starting with Windows, and the keys that work in every app. Click a combination there to choose another,
 for example when another program already uses it.
+
+**Learn my own phrases**, on the Typing page, remembers which word you type after each word and after each pair of words, and offers it first next time.
+What followed the same two words once is offered first; what followed only the same single word has to come twice, and until then it comes last.
+It learns when a message or text is finished, leaves out words that look like typos, and never offers rude words by itself. It works in every language, also without **Add next words**.
+**Forget all phrases** below the switch deletes them at once. Switching it off stops learning and offering, but keeps what is there.
 
 **Look**: light, dark or the same as Windows, and the colour of the highlighted word, switches and buttons: one of eight, or your Windows colour. The suggestions, both windows and the menu all follow it.
 
 **Backup and about**: **Back up** saves your words, typos, shortcuts, AI styles and settings in one file, and **Restore** brings them back, for example on a new computer.
 Restoring adds to what you have and deletes nothing. Settings are taken from the backup, and so are shortcuts and styles with the same name. A copy of how it was before is kept in the folder of your settings.
-The file is not encrypted. API keys and downloaded languages are not in it, so add those again. An address for a local AI is only restored if it is on this computer.
+The file is not encrypted. API keys, downloaded languages and learned phrases are not in it, so add those again; phrases are left out because they say more about your messages. An address for a local AI is only restored if it is on this computer.
 The page also has the version, what changed in it, links to this project, and the licences. **Check for updates** there asks GitHub for the newest version when you press it, and offers to open the download page. It never checks or installs by itself.
 Enter takes a word only when it looks unfinished or misspelled, so on a finished word it still sends your message.
 Automatic fixes only touch words with one clear answer; anything less certain stays a suggestion.
@@ -140,11 +164,11 @@ only a list of a few MB saying which words follow each other, and uses it to pic
 
 <img src="docs/languages.png" width="660" alt="The Languages page, with English, Russian and Ukrainian switched on and more to download">
 
-**Local model**: optional, and off until you set it up. A small AI model (Gemma 3 270M) reads the sentence so far and picks the suggestions that fit it.
-It needs [llama.cpp](https://github.com/ggml-org/llama.cpp), a free program. The page says whether you have it, lets you choose another copy, and downloads the model (292 MB).
-In a test with 40 chat sentences for each language, the right next word was among the three suggestions 44% of the time instead of 23% in English, and 22% instead of 20% in Russian. After two letters the right
+**Local model**: optional, and off until you set it up. A small AI model, usually Gemma 3 270M, reads the sentence so far and picks the suggestions that fit it.
+It needs [llama.cpp](https://github.com/ggml-org/llama.cpp), a free program. The page says whether you have it, lets you choose another copy, and downloads the model (292 MB) or [another one](#choose-a-model) under 2 GB.
+In a test with Gemma 3 270M and 40 chat sentences for each language, the right next word was among the three suggestions 44% of the time instead of 23% in English, and 22% instead of 20% in Russian. After two letters the right
 word came first 40% instead of 34% in English, 38% instead of 31% in Russian, and 35% instead of 33% in Ukrainian. Next words in Ukrainian and all other languages do not use it.
-It runs on the processor, and uses about 550 MB of memory while it is on. It never makes an automatic fix by itself.
+It runs on the processor, and Gemma 3 270M uses about 550 MB of memory while it is on. It never makes an automatic fix by itself.
 
 **My words**: find, add, edit and delete your own words. Words you take from the suggestions are added by themselves.
 The typos you corrected are listed below them, and can be deleted. So are the words you brought back after an automatic fix.
@@ -158,21 +182,32 @@ message in a chat; pasted lines are joined with commas. The app never corrects a
 
 Suggestions are off at first in terminals, code editors and password managers.
 
+They also pause while a full-screen game is in front, so **Tab** and the other keys reach the game. Only the three **Ctrl+Alt** combinations still work. The icon near the clock turns grey until you leave the game. A game counts when it is in the list
+Windows keeps for its Game Bar, comes from Steam, or takes over the whole screen by itself. For a game that is missed, right-click the icon after typing in it and switch off **Suggest in**.
+To get suggestions in the chat of a game, switch off **Pause in full-screen games** in Settings, Typing.
+
 Windows adds words you type often to your personal dictionary, typos included. Endless Write knows this and still
 offers a fix when such a word is one slip away from a common one.
 
 ## Privacy
 
+To notice similar programs, the app compares the names of your running programs with a short list, once a minute. It keeps only which of those it has told you about.
+
 The app sees key presses, because that is how it knows the current word. It keeps the last 200 characters in memory only,
-and forgets them when you press Enter, click, or change windows. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, when you download a model from Hugging Face, when you press **Check for updates**, and for AI rewriting.
+and forgets them when you press Enter, click, or change windows. It also counts words it does not know, in memory only and never from password boxes or apps where suggestions are off, until it closes. It uses the internet only when you press Download in Languages, to fetch that word list from GitHub, or **Add next words**, to fetch subtitles from the OPUS collection, when you download a model from Hugging Face, when you press **Check for updates**, and for AI rewriting.
+
+**Learned phrases** are off until you switch them on. The app then saves words together with the one or two words typed before them, and how often. From enough of these somebody could
+piece together parts of your messages, so the file is encrypted for your Windows account, which keeps out other accounts but not programs running as you. It is never sent anywhere and is not in backups.
+Only letters are learned, no numbers, addresses, links or @names, and nothing from password boxes, from your shortcut texts, or from apps where suggestions are off. Something secret that you type as ordinary words
+in an ordinary text box is learned like any other text. **Forget all phrases** in Settings, Typing deletes the file. At most 20,000 entries are kept.
 
 The local model gets the text before the caret, up to those 200 characters. It runs in llama.cpp on this computer, which only accepts questions from this app. To list models for rewriting, the AI rewriting page asks Ollama, LM Studio and llama.cpp on this computer what they have, and looks at the model files in their folders.
 
 AI rewriting sends the text shown in its window to the service you chose, and only after you press Rewrite; after that,
 choosing another style or tone sends it again. With a model on this computer, nothing leaves it. The list of models is fetched from the service, without any of your text. API keys are saved encrypted for your
 Windows account. For fixing and rewriting, the text is read with copy and paste, so it can show up in the Win+V clipboard history; what was on the clipboard is put back. Password boxes are ignored.
-Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected, with how often, the words you brought back after an automatic fix, your shortcuts with their texts, your own AI styles, downloaded languages, and a small log that never contains text.
-None of this is encrypted except the API keys, so do not make a shortcut for a password.
+Saved in `%LOCALAPPDATA%\EndlessWrite`: your settings, the words you added or picked, the typos you corrected, with how often, the words you brought back after an automatic fix, your shortcuts with their texts, your own AI styles, your phrases if you switched them on, downloaded languages, and a small log that never contains text.
+None of this is encrypted except the API keys and the phrases, so do not make a shortcut for a password.
 
 ## Limits
 
@@ -196,9 +231,13 @@ Windows learns the test typos. `--profile FOLDER --trace` logs timings, never te
 | `src/Shortcuts.cs` | Short words that stand for a longer text |
 | `src/Mixups.cs` | Real words in the wrong place |
 | `src/Pairs.cs` | Which words follow each other |
+| `src/Phrases.cs` | The user's own phrases |
 | `src/Llama.cs` | Finds and starts llama.cpp, and downloads models |
 | `src/LocalModels.cs` | Finds models on this computer, and runs one for rewriting |
+| `src/ModelPicker.cs` | The panel that compares and lists models |
 | `src/Predictor.cs` | Runs the local model and asks which words fit |
+| `src/Games.cs` | Notices a full-screen game |
+| `src/Rivals.cs` | Notices similar programs that are running |
 | `src/HotKey.cs` | The key combinations that work in every app |
 | `src/Layouts.cs` | Text typed on the wrong keyboard layout |
 | `src/Punctuation.cs` | Commas and sentence ends |

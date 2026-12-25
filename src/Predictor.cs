@@ -18,13 +18,8 @@ namespace Endless
     /// </summary>
     internal sealed class Predictor : IDisposable
     {
-        internal const string ModelName = "Gemma 3 270M";
         internal const string ModelTerms = "https://ai.google.dev/gemma/terms";
         internal const string RuntimePage = "https://github.com/ggml-org/llama.cpp/releases/latest";
-        internal const long ModelBytes = 291543744;
-        /// <summary>Tests replace these with a pretend server.</summary>
-        internal static string ModelAddress = "https://huggingface.co/ggml-org/gemma-3-270m-GGUF/resolve/main/gemma-3-270m-Q8_0.gguf";
-        internal static string ModelHash = "e00cf79514204dfe2f4d6943f277ffea7fd8a4c8e955b4b7a869cfc157694881";
 
         internal const string Off = "off", Starting = "starting", Ready = "ready", Failed = "failed";
         private const int Asked = 4000;      // Words, or beginnings of words, in each answer.
@@ -35,7 +30,7 @@ namespace Endless
         private readonly string folder;
         private readonly object gate = new object();
         private readonly LinkedList<KeyValuePair<string, Fit>> answers = new LinkedList<KeyValuePair<string, Fit>>();
-        private readonly Dictionary<string, int> firsts = new Dictionary<string, int>(StringComparer.Ordinal);
+        private volatile Dictionary<string, int> firsts = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private readonly string secret = Guid.NewGuid().ToString("N");
         private Process process;
@@ -58,18 +53,10 @@ namespace Endless
 
         // ---- What is there -----------------------------------------------------------------------
 
-        internal string ModelPath { get { return Path.Combine(folder, "gemma-3-270m-Q8_0.gguf"); } }
+        /// <summary>The usual model, when no other was chosen.</summary>
+        internal string UsualPath { get { return Path.Combine(folder, "gemma-3-270m-Q8_0.gguf"); } }
+        internal string ModelPath { get { string chosen = settings.SuggestFile; return chosen.Length > 0 ? chosen : UsualPath; } }
         internal bool HasModel { get { return File.Exists(ModelPath); } }
-
-        /// <summary>Throws with a readable message.</summary>
-        /// <returns>False when it was stopped.</returns>
-        internal bool Download(Action<int> progress, Func<bool> stop) { return Llama.Fetch(ModelAddress, ModelPath, ModelBytes, ModelHash, progress, stop); }
-
-        internal void RemoveModel()
-        {
-            Stop();
-            File.Delete(ModelPath);
-        }
 
         // ---- Running it --------------------------------------------------------------------------
 
@@ -117,6 +104,7 @@ namespace Endless
                 state = Off;
                 waiting = null;
                 answers.Clear();
+                firsts = new Dictionary<string, int>(StringComparer.Ordinal); // Every model cuts words in its own way.
                 Llama.End(old);
             }
             wake.Set();
@@ -274,7 +262,7 @@ namespace Endless
         /// <summary>The number of the first piece of each word, as the model cuts them. Null when it does not answer.</summary>
         private Dictionary<string, int> Firsts(List<string> words)
         {
-            Dictionary<string, int> found = new Dictionary<string, int>(StringComparer.Ordinal);
+            Dictionary<string, int> found = new Dictionary<string, int>(StringComparer.Ordinal), firsts = this.firsts;
             List<string> unknown = new List<string>();
             foreach (string word in words)
             {

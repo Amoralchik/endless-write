@@ -13,6 +13,24 @@
           <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsMouseOver" Value="True"/><Condition Property="Tag" Value="close"/></MultiTrigger.Conditions><Setter TargetName="B" Property="Background" Value="#D83A42"/><Setter Property="Foreground" Value="White"/></MultiTrigger>
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="Choice" TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem"><Border x:Name="B" CornerRadius="8" Padding="12,8" Background="Transparent"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="Bold"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="ItemContainerStyle" Value="{StaticResource Choice}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox"><Grid>
+        <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+          <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Grid><Border Background="{DynamicResource Field}" CornerRadius="10"/><Border x:Name="H" CornerRadius="10"/></Grid>
+            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Background" Value="{DynamicResource Hover}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template></ToggleButton>
+        <StackPanel Orientation="Horizontal" Margin="12,6" IsHitTestVisible="False"><ContentPresenter Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center"/><TextBlock x:Name="C" Style="{StaticResource Glyph}" FontSize="10" Text="&#xE70D;" Margin="10,2,0,0" Foreground="{DynamicResource Muted}"/></StackPanel>
+        <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" VerticalOffset="4" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False">
+          <Border Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="4" MinWidth="{TemplateBinding ActualWidth}"><ItemsPresenter/></Border></Popup></Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter TargetName="C" Property="Visibility" Value="Collapsed"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource Quiet}"><Setter Property="Width" Value="34"/><Setter Property="Padding" Value="0"/><Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontWeight" Value="Normal"/></Style>
   </Window.Resources>
 
   <Grid>
@@ -81,6 +99,9 @@
     <ScrollViewer x:Name="PageTyping" Grid.Row="1" Grid.Column="1" Margin="0,4,12,12" VerticalScrollBarVisibility="Auto" Focusable="False">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition MaxWidth="900"/></Grid.ColumnDefinitions><StackPanel Margin="28,20,20,12">
         <TextBlock Style="{StaticResource Heading}" Text="Typing"/>
+        <Border x:Name="RivalPanel" Background="{DynamicResource Field}" CornerRadius="10" Padding="16,12" Margin="0,10,0,0" Visibility="Collapsed">
+          <DockPanel><TextBlock Style="{StaticResource Glyph}" Text="&#xE7BA;" VerticalAlignment="Top" Margin="0,2,12,0"/>
+            <StackPanel><TextBlock x:Name="RivalTitle" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock x:Name="RivalNote" Style="{StaticResource Note}"/></StackPanel></DockPanel></Border>
         <!-- Drawn by the real strip, so it always shows what the user will see. -->
         <Border Background="{DynamicResource Base}" CornerRadius="12" Padding="20,14,20,18" Margin="0,10,0,10">
           <StackPanel><Image x:Name="Preview" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="40,0,0,0"/>
@@ -96,16 +117,21 @@
         </WrapPanel>
         <TextBlock x:Name="KeyNote" Style="{StaticResource Note}" MinHeight="38"/>
         <TextBlock Style="{StaticResource Sub}" Text="Choose a different word" Margin="0,14,0,4"/>
-        <TextBlock Style="{StaticResource Note}" Text="Press Up to enter the suggestions, Left or Right to move, then Enter to take the word. Esc hides them."/>
+        <TextBlock Style="{StaticResource Note}" Text="Press Alt+1, Alt+2 or Alt+3 to take the first, second or third word. Or press Up to enter the suggestions, Left or Right to move, then Enter to take the word. Esc hides them."/>
         <CheckBox x:Name="Arrows" Margin="0,14,0,0"><StackPanel><TextBlock Text="Left and Right work without pressing Up first"/><TextBlock x:Name="ArrowsNote" Style="{StaticResource Note}"/></StackPanel></CheckBox>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
         <CheckBox x:Name="AutoCorrect"><StackPanel><TextBlock Text="Fix obvious mistakes when I press space"/><TextBlock Style="{StaticResource Note}" Text="Only when it is quite sure. Backspace right after a fix brings your text back."/></StackPanel></CheckBox>
+        <CheckBox x:Name="FixApostrophes"><StackPanel><TextBlock Text="Put in missing Ukrainian apostrophes when I press space"/><TextBlock Style="{StaticResource Note}" Text="“здоровя” becomes “здоров'я”, even if other mistakes are only suggested. Backspace brings your text back."/></StackPanel></CheckBox>
         <CheckBox x:Name="Punctuate"><StackPanel><TextBlock Text="Help with punctuation"/><TextBlock Style="{StaticResource Note}" Text="Suggests missing commas. Two spaces end the sentence with a full stop or question mark; Backspace brings the spaces back."/></StackPanel></CheckBox>
         <CheckBox x:Name="FixMixups"><StackPanel><TextBlock Text="Notice mixed-up words"/><TextBlock Style="{StaticResource Note}" Text="Suggests a fix for clear cases, such as “your” for “you’re”, “then” for “than”, or “тся” for “ться”."/></StackPanel></CheckBox>
-        <CheckBox x:Name="NextWord"><StackPanel><TextBlock Text="Suggest the next word after a space"/><TextBlock Style="{StaticResource Note}" Text="Only in languages where you added next words, on the Languages page."/></StackPanel></CheckBox>
+        <CheckBox x:Name="NextWord"><StackPanel><TextBlock Text="Suggest the next word after a space"/><TextBlock Style="{StaticResource Note}" Text="In languages where you added next words, on the Languages page, and from your own phrases."/></StackPanel></CheckBox>
+        <CheckBox x:Name="LearnPhrases"><StackPanel><TextBlock Text="Learn my own phrases"/><TextBlock Style="{StaticResource Note}" Text="Remembers which word you type after a word and after two words, and offers it first next time. Kept on this computer only, encrypted for your Windows account. Password boxes and apps without suggestions are left out."/></StackPanel></CheckBox>
+        <DockPanel Margin="0,2,0,6" LastChildFill="True"><Button x:Name="ForgetPhrases" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" Content="Forget all phrases"/>
+          <TextBlock x:Name="PhrasesNote" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,16,0" AutomationProperties.LiveSetting="Polite"/></DockPanel>
         <CheckBox x:Name="FixLayout"><StackPanel><TextBlock Text="Notice when I type on the wrong keyboard layout"/><TextBlock Style="{StaticResource Note}" Text="Offers the word you meant: “ghbdtn” becomes “привет”. Works between the keyboard languages you have in Windows."/></StackPanel></CheckBox>
         <CheckBox x:Name="SwitchLayout"><StackPanel><TextBlock Text="Switch the keyboard layout when I take that word"/><TextBlock Style="{StaticResource Note}" Text="So you can go on typing in the right language."/></StackPanel></CheckBox>
         <CheckBox x:Name="AddSpace"><TextBlock Text="Add a space after a chosen word"/></CheckBox>
+        <CheckBox x:Name="PauseInGames"><StackPanel><TextBlock Text="Pause in full-screen games"/><TextBlock Style="{StaticResource Note}" Text="Suggestions and fixes come back when you leave the game. Other full-screen apps are not affected."/></StackPanel></CheckBox>
         <CheckBox x:Name="Startup"><TextBlock Text="Start with Windows"/></CheckBox>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,20,0,20"/>
         <TextBlock Style="{StaticResource Sub}" Text="Keys that work in every app" Margin="0,0,0,6"/>
@@ -256,7 +282,7 @@
           <Button x:Name="RuntimeGet" DockPanel.Dock="Right" Content="Get llama.cpp" VerticalAlignment="Center"/>
           <TextBlock x:Name="RuntimeMark" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="18" Width="32" VerticalAlignment="Center"/>
           <StackPanel Margin="0,0,16,0"><TextBlock x:Name="RuntimeText" Style="{StaticResource Sub}"/><TextBlock x:Name="RuntimeNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
-        <DockPanel Margin="0,20,0,0"><Button x:Name="ModelAction" DockPanel.Dock="Right" MinWidth="108" VerticalAlignment="Center"/>
+        <DockPanel Margin="0,20,0,0"><Button x:Name="ModelAction" DockPanel.Dock="Right" MinWidth="108" VerticalAlignment="Center" AutomationProperties.Name="Choose a model for suggestions"/>
           <TextBlock x:Name="ModelMark" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="18" Width="32" VerticalAlignment="Center"/>
           <StackPanel Margin="0,0,16,0"><TextBlock x:Name="ModelText" Style="{StaticResource Sub}"/><TextBlock x:Name="ModelNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,22,0,14"/>
@@ -298,7 +324,7 @@
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,20"/>
         <DockPanel><Button x:Name="RestoreBackup" DockPanel.Dock="Right" Content="Restore&#x2026;" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Restore a backup"/><Button x:Name="MakeBackup" DockPanel.Dock="Right" Content="Back up&#x2026;" VerticalAlignment="Center" AutomationProperties.Name="Make a backup"/>
           <StackPanel Margin="0,0,16,0"><TextBlock Style="{StaticResource Sub}" Text="Backup"/>
-            <TextBlock Style="{StaticResource Note}" Text="Your words, typos, shortcuts, AI styles and settings in one file, for example for a new computer. API keys and downloaded languages are not in it. Restoring deletes nothing; shortcuts and styles with the same name are replaced."/></StackPanel></DockPanel>
+            <TextBlock Style="{StaticResource Note}" Text="Your words, typos, shortcuts, AI styles and settings in one file, for example for a new computer. API keys, downloaded languages and learned phrases are not in it. Restoring deletes nothing; shortcuts and styles with the same name are replaced."/></StackPanel></DockPanel>
         <TextBlock x:Name="BackupNote" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
         <Border Height="1" Background="{DynamicResource Line}" Margin="0,14,0,20"/>
         <TextBlock Style="{StaticResource Sub}" Text="What changed"/>
@@ -338,20 +364,19 @@
       </StackPanel>
       <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="Model" Margin="0,0,0,6"/>
       <DockPanel DockPanel.Dock="Top" MinHeight="34">
+        <Button x:Name="AiChange" DockPanel.Dock="Right" Margin="8,0,0,0" AutomationProperties.Name="Choose a model for rewriting"/>
         <Button x:Name="AiTry" DockPanel.Dock="Right" Content="Test" Margin="8,0,0,0" AutomationProperties.Name="Test the model"/>
         <TextBlock x:Name="AiModel" VerticalAlignment="Center"/>
       </DockPanel>
       <TextBlock DockPanel.Dock="Top" x:Name="AiNote" Style="{StaticResource Note}" Margin="0,4,0,10" AutomationProperties.LiveSetting="Polite"/>
-      <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+      <Grid DockPanel.Dock="Top" x:Name="AiSearchRow" Margin="0,0,0,6">
         <TextBox x:Name="AiSearch" Padding="26,0,0,0" AutomationProperties.Name="Search models"/>
         <Path Data="M 6,1 A 5,5 0 1 1 5.99,1 M 9.7,9.7 L 14,14" Stroke="{DynamicResource Muted}" StrokeThickness="1.6" Width="15" Height="15" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
         <TextBlock x:Name="AiSearchHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="36,0,12,0" Text="Search models"/>
       </Grid>
       <WrapPanel DockPanel.Dock="Top" x:Name="AiLocalTools" Margin="0,4,0,0">
         <Button x:Name="AiSetUp" Style="{StaticResource Primary}" Content="Set up llama.cpp" Margin="0,0,8,8"/>
-        <Button x:Name="AiPickFile" Content="Choose a file&#x2026;" Margin="0,0,8,8" AutomationProperties.Name="Choose a model file"/>
         <Button x:Name="AiOtherServer" Content="Another server&#x2026;" Margin="0,0,8,8"/>
-        <Button x:Name="AiRefresh" Content="Look again" Margin="0,0,8,8" AutomationProperties.Name="Look for models again"/>
       </WrapPanel>
       <DockPanel DockPanel.Dock="Top" x:Name="AiAddressRow" Margin="0,0,0,8">
         <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Note}" Margin="0,4,0,0" Text="Ollama, LM Studio and llama.cpp are found by themselves while they run. For another program with an OpenAI-compatible server, type its address. Your text goes to that address."/>
@@ -360,12 +385,60 @@
       <CheckBox DockPanel.Dock="Top" x:Name="AiQuick" Margin="0,4,8,6"><TextBlock Text="Only models that can answer without thinking first (faster)"/></CheckBox>
       <TextBlock DockPanel.Dock="Top" x:Name="AiListNote" Style="{StaticResource Note}" Margin="0,2,0,4" AutomationProperties.LiveSetting="Polite"/>
       <ItemsControl x:Name="AiModels" Margin="-12,0,0,0"><ItemsControl.ItemTemplate><DataTemplate>
-        <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{Binding Head}" Margin="12,14,0,6" Visibility="{Binding HasHead, Converter={StaticResource Show}}"/>
         <Border Style="{StaticResource Row}" Padding="12,6"><DockPanel>
           <Button DockPanel.Dock="Right" MinWidth="84" Tag="use" Content="{Binding Action}" IsEnabled="{Binding Ready}" AutomationProperties.Name="{Binding ActionName}"/>
-          <Button DockPanel.Dock="Right" Tag="delete" Style="{StaticResource Quiet}" Content="Delete" Visibility="{Binding CanDelete, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding DeleteName}"/>
           <StackPanel VerticalAlignment="Center" Margin="0,0,12,0"><TextBlock Text="{Binding Id}"/><TextBlock Style="{StaticResource Note}" Text="{Binding Speed}" Visibility="{Binding HasSpeed, Converter={StaticResource Show}}"/></StackPanel>
-        </DockPanel></Border></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+        </DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     </DockPanel>
+
+    <!-- Compares models, and lists all of them. See ModelPicker.cs. -->
+    <Grid x:Name="Picker" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle" AutomationProperties.Name="Choose a model">
+      <Border x:Name="PickerShade" Background="#A6000000"/>
+      <Border x:Name="PickerPanel" Background="{DynamicResource Back}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14" MaxWidth="900" Margin="24,12,24,24"><Grid>
+        <DockPanel x:Name="PickerCompare" Margin="24,18,24,14">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <Button x:Name="PickerClose" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE711;" AutomationProperties.Name="Close" ToolTip="Close"/>
+            <Button x:Name="PickerFind" DockPanel.Dock="Right" Style="{StaticResource Icon}" AutomationProperties.Name="Search all models" ToolTip="Search all models"><Path Data="M 6,1 A 5,5 0 1 1 5.99,1 M 9.7,9.7 L 14,14" Stroke="{DynamicResource Muted}" StrokeThickness="1.6" Width="15" Height="15"/></Button>
+            <TextBlock Style="{StaticResource Sub}" FontSize="17" Text="Model for" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <ComboBox x:Name="PickerJob" HorizontalAlignment="Left" FontSize="16" FontWeight="SemiBold" AutomationProperties.Name="What the model is for"><ComboBoxItem Content="Suggestions"/><ComboBoxItem Content="Rewriting"/></ComboBox>
+          </DockPanel>
+          <Button x:Name="PickerMore" DockPanel.Dock="Bottom" Style="{StaticResource Quiet}" Margin="-12,6,-12,0" HorizontalAlignment="Stretch"><Button.Template><ControlTemplate TargetType="Button"><Border x:Name="B" CornerRadius="10" Background="Transparent" Padding="12,10"><DockPanel>
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Glyph}" FontSize="11" Text="&#xE76C;"/><ContentPresenter VerticalAlignment="Center"/></DockPanel></Border>
+            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template><TextBlock x:Name="PickerMoreText"/></Button>
+          <TextBlock x:Name="PickerNote" DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Note}" FontSize="12" Margin="0,10,0,0" Text="Memory is an estimate. Models come from Hugging Face, and by downloading one you accept its licence."/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><Grid x:Name="PickerTable"/></ScrollViewer>
+        </DockPanel>
+        <DockPanel x:Name="PickerAll" Margin="24,18,14,14" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,10,12">
+            <Button x:Name="PickerBack" DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE76B;" Margin="-10,0,6,0" AutomationProperties.Name="Back to the comparison" ToolTip="Back"/>
+            <Button x:Name="PickerCloseAll" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE711;" Margin="8,0,0,0" AutomationProperties.Name="Close" ToolTip="Close"/>
+            <Button x:Name="PickerFile" DockPanel.Dock="Right" Content="Add model file&#x2026;"/>
+            <TextBlock x:Name="PickerAllTitle" Style="{StaticResource Sub}" FontSize="17" VerticalAlignment="Center"/>
+          </DockPanel>
+          <Grid DockPanel.Dock="Top" Margin="0,0,10,6">
+            <TextBox x:Name="PickerSearch" Padding="26,0,0,0" AutomationProperties.Name="Search models"/>
+            <Path Data="M 6,1 A 5,5 0 1 1 5.99,1 M 9.7,9.7 L 14,14" Stroke="{DynamicResource Muted}" StrokeThickness="1.6" Width="15" Height="15" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
+            <TextBlock x:Name="PickerSearchHint" Style="{StaticResource Note}" FontSize="14" IsHitTestVisible="False" VerticalAlignment="Center" Margin="36,0,12,0"/>
+          </Grid>
+          <TextBlock x:Name="PickerAllNote" DockPanel.Dock="Top" Style="{StaticResource Note}" Margin="0,6,10,4" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Note}" FontSize="12" Margin="0,10,10,0" Text="Models come from Hugging Face. By downloading one you accept its licence."/>
+          <ItemsControl x:Name="PickerList" VirtualizingPanel.ScrollUnit="Pixel"><ItemsControl.ItemTemplate><DataTemplate><StackPanel>
+            <TextBlock Style="{StaticResource Note}" Text="{Binding Head}" Margin="0,14,0,2" Visibility="{Binding HasHead, Converter={StaticResource Show}}"/>
+            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,12"><DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <Button Tag="delete" Style="{StaticResource Quiet}" Content="Delete" Visibility="{Binding CanDelete, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding DeleteName}"/>
+                <Button Tag="page" Style="{StaticResource Quiet}" Content="Details" Visibility="{Binding HasPage, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding PageName}"/>
+                <Grid MinWidth="106" Margin="6,0,0,0">
+                  <Button Tag="use" Content="Use" Visibility="{Binding CanUse, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding UseName}"/>
+                  <Button Tag="stop" Content="{Binding Progress}" Visibility="{Binding Loading, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding StopName}"/>
+                  <Button Tag="get" Visibility="{Binding CanGet, Converter={StaticResource Show}}" AutomationProperties.Name="{Binding GetName}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE896;" Margin="0,1,8,0"/><TextBlock Text="{Binding Size}"/></StackPanel></Button>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding InUse, Converter={StaticResource Show}}"><Ellipse Width="9" Height="9" Fill="{DynamicResource Accent}" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock Text="In use" FontWeight="SemiBold"/></StackPanel>
+                </Grid></StackPanel>
+              <StackPanel VerticalAlignment="Center"><TextBlock Style="{StaticResource Sub}" Text="{Binding Name}"/><TextBlock Style="{StaticResource Note}" Text="{Binding About}" Margin="0,2,0,4"/><TextBlock Style="{StaticResource Note}" FontSize="12" Opacity="0.85" Text="{Binding Meta}" Visibility="{Binding HasMeta, Converter={StaticResource Show}}"/></StackPanel>
+            </DockPanel></Border></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+        </DockPanel>
+      </Grid></Border>
+    </Grid>
   </Grid>
 </Window>

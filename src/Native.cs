@@ -17,6 +17,9 @@ namespace Endless
         internal struct RECT { internal int Left, Top, Right, Bottom; }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal struct MonitorInfo { internal int Size; internal RECT Whole, Work; internal uint Flags; }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal struct POINT { internal int X, Y; internal POINT(int x, int y) { X = x; Y = y; } }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -94,6 +97,14 @@ namespace Endless
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
         [DllImport("user32.dll")] internal static extern bool PeekMessage(out MSG message, IntPtr window, uint min, uint max, uint remove);
+
+        [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr window, out RECT area);
+        [DllImport("user32.dll")] internal static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] internal static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        [DllImport("shell32.dll")] internal static extern int SHQueryUserNotificationState(out int state);
+        [DllImport("kernel32.dll")] internal static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")] internal static extern bool QueryFullProcessImageName(IntPtr process, uint flags, System.Text.StringBuilder path, ref int size);
+        [DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr handle);
 
         internal static GuiThreadInfo Gui()
         {

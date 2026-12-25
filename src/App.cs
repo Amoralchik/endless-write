@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Endless Write")]
 [assembly: AssemblyProduct("Endless Write")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 namespace Endless
 {
@@ -80,7 +80,7 @@ namespace Endless
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly Icon active, resting;
         private readonly HotkeyWindow hotkey = new HotkeyWindow();
-        private readonly ToolStripMenuItem on, here, builtIn;
+        private readonly ToolStripMenuItem on, here, builtIn, rival;
         private string menuApp = "";
 
         internal App(string folder, EventWaitHandle open)
@@ -88,6 +88,7 @@ namespace Endless
             settings = new Settings(Path.Combine(folder, "settings.txt"));
             Theme.Choice = settings;
             personal = new PersonalWords(Path.Combine(folder, "my-words.txt"));
+            personal.Phrases.On = settings.LearnPhrases;
             shortcuts = new Shortcuts(Path.Combine(folder, "my-shortcuts.txt"));
             string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
             packs = new Packs(Path.Combine(folder, "languages"), data);
@@ -130,6 +131,7 @@ namespace Endless
             window = new SettingsWindow(settings, personal, shortcuts, packs, advisor.ReloadLanguages, predictor, Path.Combine(folder, "model"));
             Item(menu, "Settings\u2026", window.Open).Font = new Font(menu.Font, FontStyle.Bold);
             builtIn = Item(menu, "Windows suggestions are on too: open their setting\u2026", delegate { Process.Start("ms-settings:typing"); });
+            rival = Item(menu, "", window.ShowTyping);
             Item(menu, "Exit", ExitThread);
             menu.Opening += delegate { RefreshMenu(); };
 
@@ -138,6 +140,7 @@ namespace Endless
             tray.Text = "Endless Write";
             tray.Visible = true;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) window.Open(); };
+            tray.BalloonTipClicked += delegate { window.ShowTyping(); };
             ThreadPool.RegisterWaitForSingleObject(open, delegate { window.Open(); }, null, -1, false);
             rewriter = new Rewriter(settings, window.ShowAi, window.ShowStyles);
             checker = new Checker(settings, personal, advisor.Check);
@@ -149,6 +152,8 @@ namespace Endless
             window.ChangeKey = delegate(int id, HotKey key) { return (bool)popup.Invoke((Func<bool>)delegate { return ChangeKey(id, key); }); };
             Log.Write("Started");
             predictor.Apply();
+            Games.Watch(delegate { return settings.PauseInGames; }, delegate(bool playing) { keyboard.SetInGame(playing); OnUi(ShowState); });
+            Rivals.Watch(delegate(List<Rival> running) { OnUi(delegate { Warn(running); }); });
 
             if (settings.FirstRun)
             {
@@ -191,7 +196,7 @@ namespace Endless
         private void Present(Offer offer)
         {
             if (offer == null) { keyboard.SetShown(null); popup.Dismiss(); return; }
-            if (offer.Version != keyboard.Version || keyboard.Paused) { advisor.Hidden(); return; }
+            if (offer.Version != keyboard.Version || keyboard.Resting) { advisor.Hidden(); return; }
             popup.Present(offer, AcceptKey.Label(settings.Accept, offer.Misspelled), settings.ArrowsEnter);
             Log.Trace("shown v" + offer.Version);
             keyboard.SetShown(offer);
@@ -213,6 +218,19 @@ namespace Endless
             here.Text = "Suggest in " + menuApp;
             here.Checked = menuApp.Length > 0 && !settings.IsBlocked(menuApp);
             builtIn.Visible = Popup.WindowsSuggestionsOn();
+            List<Rival> running = Rivals.Running();
+            rival.Visible = running.Count > 0;
+            if (running.Count > 0) rival.Text = Rivals.Title(running) + ": what to do\u2026";
+        }
+
+        /// <summary>Speaks up once for each program. After that, only the menu and the settings mention it.</summary>
+        private void Warn(List<Rival> running)
+        {
+            if (keyboard.Resting) return; // Nothing can clash now, and a game should not be disturbed.
+            List<Rival> fresh = running.FindAll(delegate(Rival one) { return !settings.IsTold(one.Name); });
+            if (fresh.Count == 0) return;
+            foreach (Rival one in fresh) settings.SetTold(one.Name);
+            tray.ShowBalloonTip(8000, Rivals.Title(fresh), "Endless Write does a similar job, so a word may be changed twice. Click here to see what to do.", ToolTipIcon.None);
         }
 
         private void Toggle()
@@ -220,9 +238,14 @@ namespace Endless
             keyboard.Paused = !keyboard.Paused;
             keyboard.SetShown(null);
             popup.Dismiss();
-            tray.Icon = keyboard.Paused ? resting : active;
-            tray.Text = keyboard.Paused ? "Endless Write \u2014 off" : "Endless Write";
+            ShowState();
             window.ShowRunning();
+        }
+
+        private void ShowState()
+        {
+            tray.Icon = keyboard.Resting ? resting : active;
+            tray.Text = keyboard.Paused ? "Endless Write \u2014 off" : keyboard.InGame ? "Endless Write \u2014 paused during the game" : "Endless Write";
         }
 
         internal static bool StartsWithWindows
@@ -267,6 +290,7 @@ namespace Endless
             for (int id = 1; id <= HotKey.Jobs; id++) Native.UnregisterHotKey(hotkey.Handle, id);
             keyboard.Dispose();
             predictor.Dispose();
+            personal.Phrases.Flush();
             Ai.Server.Dispose();
             Log.Write("Stopped");
             base.ExitThreadCore();

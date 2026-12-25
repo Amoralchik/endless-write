@@ -2,6 +2,16 @@
 
 The app shows this list on the last page of its settings.
 
+## 1.5
+
+- Unknown words: a name or other word the app does not know is no longer marked or corrected once you have typed it three times. Obvious mistakes still are. It lasts until the app closes; add the word to My words to keep it.
+- Choose a model: compare three side by side, or search all of them, for suggestions and for rewriting. There are 4 models to download for suggestions and 11 for rewriting, and your own GGUF files work for both.
+- Ukrainian apostrophes: `п'ять`, `здоров'я`, `пам'ятаю` and about 800 more words are now suggested while you type, also without the Ukrainian spell checker of Windows. A switch in Settings, Typing puts missing apostrophes in by itself.
+- Learn my own phrases: the app can remember which words you type after each other and offer them first. It is off until you switch it on in Settings, Typing, and one button forgets everything.
+- Take a word directly: Alt+1, Alt+2 and Alt+3 take the first, second and third suggestion.
+- Full-screen games: suggestions and fixes pause while you play, and come back afterwards. You can switch this off in Settings, Typing.
+- Similar programs: the app tells you once when a program such as Punto Switcher, Grammarly or Lightkey is running too, and Settings, Typing says what to do.
+
 ## 1.4
 
 - Local model: a small AI model on your computer can pick the words that fit your sentence. Optional, offline, and set up in Settings, Local model. It needs llama.cpp.
