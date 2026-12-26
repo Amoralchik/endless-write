@@ -1,0 +1,681 @@
+/// Turns the word being typed into a few good suggestions.
+namespace endless.engine
+
+pub const MAX_WORDS: u64 = 3
+
+priv const LN10: f64 = 2.302585092994046
+
+/// How much a word counts on its own, next to how often it follows the word before it.
+priv const ON_ITS_OWN: f64 = 0.2
+priv const NEXT_SHARE: f64 = 0.2
+/// Cost of the usual slips: a letter doubled, left out, swapped or hit next to the right one.
+priv const LIKELY_SLIP: f32 = 0.8
+
+// Fine when typed, but not to be suggested out of the blue.
+priv const RUDE: [str; 14] = [
+    "fuck", "shit", "bitch", "cunt", "nigg", "whore", "slut", "бля", "хуй", "хуе", "хуё", "пизд", "еба", "сука",
+]
+
+pub struct Advice {
+    /// True when the word looks wrong as it stands.
+    pub misspelled: bool = false
+    pub words: Vec<str> = []
+    /// The same words as they are in the dictionary, without the capitals of the typed word.
+    pub originals: Vec<str> = []
+    /// The first word is so likely that it is safe to apply without asking.
+    pub certain: bool = false
+    /// Certain, and all it does is put a missing apostrophe into a Ukrainian word.
+    pub apostrophe: bool = false
+}
+
+/// The word to advise on, and what is known around it.
+pub struct Question {
+    /// Letters and apostrophes only.
+    pub word: str
+    /// The word was followed by a space, so only corrections make sense.
+    pub finished: bool
+    /// Language of the active keyboard layout, such as "en".
+    pub layout: str
+    /// The word before, see `endless.pairs.previous`. `.None` when it says nothing.
+    pub previous: Option<str> = .None
+    /// The one or two words before, see `endless.pairs.context`.
+    pub phrase: str = ""
+}
+
+pub struct Tongue {
+    pub code: str
+    script: u8
+    /// 0 without a spell checker.
+    pub speller: i32 = 0
+    pub vocabulary: Option<endless.vocab.Vocabulary> = .None
+    pub pairs: Option<endless.pairs.Pairs> = .None
+    fixes: Map<str, str>
+    /// What the fixes lead to. Some of it is not in the word list, so it would be unknown without a spell checker.
+    fixed: Set<str>
+}
+
+pub struct Engine {
+    pub tongues: Vec<Tongue>
+    pub store: endless.store.Store
+    costs: endless.typos.Costs
+}
+
+@derive(Copy)
+priv struct Score { score: f64, cost: f32 }
+
+/// Suggestions with their scores, before a model had its say and before the best are chosen.
+pub struct Draft {
+    advice: Advice
+    /// Nothing more to decide.
+    done: bool
+    word: str = ""
+    finished: bool = false
+    tongue: u64 = 0
+    order: Vec<str> = []
+    scores: Map<str, Score>
+    habits: Vec<str> = []
+    lone: bool = false
+    suspicious: bool = false
+    length: u64 = 0
+    first: str = ""
+    second: str = ""
+    first_choice: str = ""
+    known: str = ""
+}
+
+// ---- Loading ---------------------------------------------------------------------------------------
+
+/// `data` holds the word lists that come with the app, `packs` the downloaded ones.
+pub fn Engine.load(data: str, packs: str, off: [str], move store: endless.store.Store) -> Engine
+    needs { std.sys.Fs, endless.win.Win }
+{
+    let e = Engine { tongues: [], store: move store, costs: endless.typos.Costs.new() }
+    e.languages(data, packs, off)
+    move e
+}
+
+/// Loads the languages again, when the user has got a new one or switched one off.
+pub fn Engine.languages(mut e: Engine, data: str, packs: str, off: [str]) needs { std.sys.Fs, endless.win.Win } {
+    e.tongues.clear()
+    for l in endless.packs.all() {
+        if endless.engine.contains(off, l.code) { continue }
+        if l.built_in() || (packs != "" && (std.sys.Fs.exists(endless.packs.list_path(packs, l.code)) ?? false)) {
+            e.add(l, if l.built_in() { data } else { packs }, packs)
+        }
+    }
+}
+
+pub fn contains(list: [str], wanted: str) -> bool {
+    for s in list { if s == wanted { return true } }
+    false
+}
+
+priv fn Engine.add(mut e: Engine, l: endless.packs.Language, folder: str, packs: str) needs { std.sys.Fs, endless.win.Win } {
+    let speller = endless.win.Win.spell_open(l.tag)
+    if speller == 0 && l.code == "en" { speller = endless.win.Win.spell_open("en-GB") }
+    let t = Tongue { code: l.code.clone(), script: 'L', speller, fixes: Map.new(), fixed: Set.new() }
+    if (endless.files.read(endless.packs.list_path(folder, l.code)) ?? .None) is .Some(text) {
+        t.vocabulary = .Some(endless.vocab.Vocabulary.parse(text))
+    }
+    if (endless.files.read(endless.files.join(folder, "${l.code}.fix.txt")) ?? .None) is .Some(text) {
+        for line in text.lines_views() {
+            if line.starts_with("#") { continue }
+            let fix = line.split_once(" ") catch { std.NotFound => continue }
+            let _ = t.fixed.insert(fix.after.trim())
+            t.fixes.insert(fix.before.clone(), fix.after.trim())
+        }
+    }
+    if packs != "" {
+        if (endless.files.read(endless.packs.pairs_path(packs, l.code)) ?? .None) is .Some(text) {
+            t.pairs = .Some(endless.pairs.Pairs.parse(text))
+        }
+    }
+    if t.vocabulary is .Some(v) { t.script = endless.text.script(v.sample()) }
+    if l.code == "ru" || l.code == "uk" { t.script = 'C' }
+    if t.speller != 0 || t.vocabulary is .Some(_) { e.tongues.push(move t) }
+}
+
+pub fn Engine.describe(e: Engine) -> str {
+    let parts: Vec<str> = []
+    for t in e.tongues {
+        let spelling = if t.speller != 0 { "yes" } else { "no" }
+        let completions = if t.vocabulary is .Some(_) { "yes" } else { "no" }
+        let next = if t.pairs is .Some(_) { ", next words" } else { "" }
+        parts.push("${t.code} (spelling $spelling, completions $completions$next)")
+    }
+    std.text.join(parts, ", ")
+}
+
+// ---- What a word is ------------------------------------------------------------------------------------
+
+priv fn Tongue.lists(t: Tongue, word: str) -> bool { if t.vocabulary is .Some(v) { v.contains(word) } else { false } }
+
+priv fn Tongue.frequency(t: Tongue, word: str) -> f64 { if t.vocabulary is .Some(v) { v.frequency_of(word) } else { 0.0 } }
+
+priv fn Tongue.total(t: Tongue) -> f64 { if t.vocabulary is .Some(v) { v.total } else { 0.0 } }
+
+priv fn Tongue.followers(t: Tongue, word: str) -> Vec<endless.pairs.Follower> {
+    if t.pairs is .Some(p) { p.after(word) } else { [] }
+}
+
+priv fn Tongue.correct(t: Tongue, word: str) -> bool needs { endless.win.Win } {
+    t.speller != 0 && endless.win.Win.spell_correct(t.speller, word) != 0
+}
+
+priv fn Tongue.only_learned(t: Tongue, word: str) -> bool needs { endless.win.Win } {
+    t.speller != 0 && endless.win.Win.spell_learned(t.speller, word) != 0
+}
+
+/// Languages the word could be in, most likely first.
+priv fn Engine.candidates(e: Engine, word: str, layout: str) -> Vec<u64> {
+    let script = endless.text.script(word)
+    let found: Vec<u64> = []
+    for i in 0..e.tongues.len() { if e.tongues[i].script == script { found.push(i) } }
+    if found.len() < 2 { return move found }
+    let low = endless.text.lower(word)
+    let likely = if endless.text.has_any(low, "іїєґ") { "uk" } else if endless.text.has_any(low, "ыэё") { "ru" } else { layout.clone() }
+    let general = likely.split("_")[0].clone()
+    let usual = if script == 'C' { "ru" } else { "en" }
+    found.sort_by_key { i =>
+        let code = e.tongues[i].code.clone()
+        if code == likely { 0 } else if code == general { 1 } else if code == usual { 2 } else { 3 + endless.packs.place(code) }
+    }
+    // People mix languages freely in the Latin alphabet, often on one layout. Elsewhere the layout tells them apart.
+    if script != 'L' { found.truncate(1) }
+    move found
+}
+
+priv fn Engine.known(e: Engine, t: Tongue, word: str) -> bool needs { endless.win.Win } {
+    let low = endless.text.lower(word)
+    if e.store.words.contains(word) { return true }
+    if t.fixes.contains(low) { return false }
+    if t.lists(word) || t.lists(low) || t.fixed.contains(low) { return true }
+    // Windows may have picked the typo up as a word by now.
+    if e.store.typos.has(word) { return false }
+    // Windows accepts anything written in capitals, so check longer words as ordinary ones.
+    if endless.text.count(word) > 3 && word == endless.text.upper(word) {
+        return t.correct(endless.text.capital(low))
+    }
+    t.correct(word)
+}
+
+pub fn Engine.has(e: Engine, code: str) -> bool {
+    e.tongues.any { t => t.code == code && t.vocabulary is .Some(_) }
+}
+
+/// Whether a word is in the word list of a language that is on.
+pub fn Engine.exists(e: Engine, word: str, code: str) -> bool { e.tongues.any { t => t.code == code && t.lists(word) } }
+
+/// How common a word is, from 0 (no word at all) to about 7, comparable between languages. Words that Windows
+/// learned from typing do not count, because text typed on the wrong layout ends up there too.
+/// `code` is "" for every language with these letters.
+pub fn Engine.commonness(e: Engine, word: str, code: str) -> f64 needs { endless.win.Win } {
+    if e.store.words.contains(word) || (code == "" && e.store.typos.has(word)) { return 7.0 }
+    let best: f64 = 0.0
+    let script = endless.text.script(word)
+    let low = endless.text.lower(word)
+    for t in e.tongues {
+        if if code == "" { t.script != script } else { t.code != code } { continue }
+        if t.vocabulary is .Some(v) { best = std.f64.max(best, std.f64.max(v.commonness(word), v.commonness(low))) }
+        // Rare words that only the spell checker knows, and short ones in capitals, which may stand for anything.
+        let accepted: f64 = if endless.text.count(word) > 1 && word == endless.text.upper(word) { 6.0 } else { 4.0 }
+        if best < accepted && code == "" && t.speller != 0 && e.known(t, word) && t.correct(word) && !t.only_learned(word) {
+            best = accepted
+        }
+    }
+    best
+}
+
+/// How common the most common word is that starts like this.
+pub fn Engine.best_start(e: Engine, start: str, code: str) -> f64 {
+    let best: f64 = 0.0
+    let script = endless.text.script(start)
+    for t in e.tongues {
+        if if code == "" { t.script != script } else { t.code != code } { continue }
+        if t.vocabulary is .Some(v) { best = std.f64.max(best, v.best_start(start)) }
+    }
+    best
+}
+
+// ---- Advice ---------------------------------------------------------------------------------------------
+
+pub fn Engine.advise(e: Engine, q: Question) -> Advice needs { endless.win.Win } { e.finish(e.draft(q), .None) }
+
+/// The short way to ask about a finished word.
+pub fn Engine.check(e: Engine, word: str, layout: str) -> Advice needs { endless.win.Win } {
+    e.advise(Question { word: word.clone(), finished: true, layout: layout.clone() })
+}
+
+priv fn done(move advice: Advice) -> Draft { Draft { advice: move advice, done: true, scores: Map.new() } }
+
+pub fn Engine.draft(e: Engine, q: Question) -> Draft needs { endless.win.Win } {
+    let advice = Advice {}
+    let word = endless.text.plain(q.word)
+    let letters = endless.text.count(word)
+    if letters == 0 || letters > 30 { return done(move advice) }
+    let candidates = e.candidates(word, q.layout)
+    if candidates.len() == 0 { return done(move advice) }
+    let at = candidates[0]
+    for c in candidates { if e.known(e.tongues[c], word) { at = c; break } }
+    let t: view Tongue = e.tongues[at]
+    let low = endless.text.lower(word)
+
+    let lone = word == "i" && t.code == "en"
+    let correct = letters < 2 || e.known(t, word)
+    advice.misspelled = lone || !correct
+    // Windows learned this word from typing. It may be a name, or a habitual typo: suspicious only
+    // when a common word is a single slip away, and never certain.
+    let suspicious = !advice.misspelled && letters > 3 && t.speller != 0 && t.vocabulary is .Some(_) &&
+        !e.store.words.contains(word) && !t.lists(word) && !t.lists(low) && t.only_learned(word) &&
+        (e.common_neighbour(t, word) || t.with_apostrophe(low) != "")
+    // Without a spell checker the word list has typos of its own ("vieleicht").
+    if !advice.misspelled && t.speller == 0 && letters > 2 && !e.store.words.contains(word) && !t.fixed.contains(low) {
+        suspicious = e.far_more_common_twin(t, word, low)
+    }
+    if suspicious { advice.misspelled = true }
+    // Left as it is again and again, so it is meant that way. Not once the user has said what else it should be.
+    if advice.misspelled && !lone && e.store.repeated.contains(word) && !e.store.typos.has(word) { advice.misspelled = false }
+    if q.finished && !advice.misspelled { return done(move advice) }
+
+    let habits = if q.finished { Vec.new<str>() } else { e.continued(q.phrase, word) }
+    if letters < 2 && !lone {
+        for h in habits {
+            advice.words.push(endless.text.match_case(word, h))
+            advice.originals.push(h.clone())
+        }
+        return done(move advice)
+    }
+
+    let scores: Map<str, Score> = Map.new()
+    let typed = endless.vocab.key(word)
+    let length = typed.len()
+    // A correct beginning only gets completions; guessing at "typos" there is just noise.
+    let max_cost: f32 = if !advice.misspelled { 0.0 } else if length <= 2 { 0.8 } else if length <= 4 { 1.35 } else if length <= 7 { 2.1 } else { 2.8 }
+    let apostrophes = endless.text.apostrophes(word)
+    let followers: Vec<endless.pairs.Follower> = if q.previous is .Some(p) { t.followers(p) } else { [] }
+    let ctx = Context { shares: Map.new(), total: t.total() }
+    for f in followers { ctx.shares.insert(endless.text.lower(f.word), f.share) }
+
+    for c in candidates {
+        let searched: view Tongue = e.tongues[c]
+        if !advice.misspelled && c != at { continue }
+        let .Some(v) = searched.vocabulary else { continue }
+        for hit in v.search(e.costs, word, max_cost) {
+            if q.finished && hit.remaining > 0 { continue }
+            let w = v.words[hit.word.to_u64()].clone()
+            let score = ctx.score(w, hit.frequency) - penalty(hit.cost)
+            if c != at { score -= 0.5 }
+            if hit.remaining > 0 { score -= 0.25 + 0.06 * hit.remaining.to_f64() }
+            if endless.text.apostrophes(w) != apostrophes { score -= 0.15 }
+            consider(mut scores, w, score, hit.cost)
+        }
+    }
+
+    // Words that fit here may be too rare for the search above to return them.
+    for f in followers {
+        let key = endless.vocab.key(f.word)
+        let completes = key.len() > typed.len() && endless.vocab.starts_with(key, typed)
+        if if completes { q.finished } else { !advice.misspelled } { continue }
+        let cost: f32 = if completes { 0.0 } else { e.costs.distance(typed, key) }
+        if cost > max_cost { continue }
+        let score = ctx.score(f.word, t.frequency(f.word)) - penalty(cost)
+        if completes { score -= 0.25 + 0.06 * (key.len() - typed.len()).to_f64() }
+        if endless.text.apostrophes(f.word) != apostrophes { score -= 0.15 }
+        consider(mut scores, f.word, score, cost)
+    }
+
+    let own_words = e.store.words.counts.keys_view()
+    let own_counts = e.store.words.counts.values_view()
+    for i in 0..own_words.len() {
+        let key = endless.vocab.key(own_words[i])
+        let completes = key.len() > typed.len() && endless.vocab.starts_with(key, typed)
+        if completes && q.finished { continue }
+        let cost: f32 = if completes { 0.0 } else { e.costs.distance(typed, key) }
+        if cost > max_cost { continue }
+        // Words picked before get more likely each time, up to a point.
+        let picked = 5.5 + std.f64.min(1.5, 0.3 * own_counts[i].to_f64())
+        consider(mut scores, own_words[i], ctx.score(own_words[i], picked) - penalty(cost), cost)
+    }
+
+    let first_choice = ""
+    if advice.misspelled && t.speller != 0 && !lone {
+        let rank: u64 = 0
+        let listed = endless.win.text_of { mut out => endless.win.Win.spell_suggest(t.speller, word, 6, mut out) }
+        for candidate in listed.lines() {
+            // Skip obscure acronyms: "alot" was never meant as "ALOT".
+            if endless.text.count(candidate) > 1 && candidate == endless.text.upper(candidate) && word != endless.text.upper(word) { continue }
+            if rank == 0 { first_choice = candidate.clone() }
+            let cost = e.costs.distance(typed, endless.vocab.key(candidate.replace(" ", "")))
+            if candidate.contains(" ") { cost += 0.5 }
+            let frequency: f64 = 5.0
+            let bonus: f64 = 3.0 - 0.6 * rank.to_f64()
+            if t.vocabulary is .Some(_) {
+                frequency = ctx.score(candidate, std.f64.max(2.5, t.frequency(candidate)))
+                bonus = if rank == 0 { 1.0 } else { 0.4 / rank.to_f64() }
+            }
+            consider(mut scores, candidate, frequency + bonus - penalty(cost), cost)
+            rank += 1
+        }
+    }
+
+    let known = ""
+    if advice.misspelled {
+        known = t.fixes.lookup(low) ?? ""
+        if known != "" {
+            consider(mut scores, known, 100.0, 0.0)
+        } else {
+            known = t.with_apostrophe(low)
+            if known != "" { consider(mut scores, known, 90.0, 0.0) }
+        }
+        if known != "" { first_choice = known.clone() }
+    }
+
+    let order = scores.keys()
+    order.sort_by { (a: str, b: str) -> Ordering => by_score(value(scores, a), value(scores, b), a, b) }
+    let first = ""
+    let second = ""
+    for candidate in order {
+        let cased = endless.text.match_case(word, candidate)
+        if t.fixes.contains(candidate) || cased == word || (first != "" && cased == endless.text.match_case(word, first)) { continue }
+        if first == "" { first = candidate.clone() } else { second = candidate.clone(); break }
+    }
+    Draft {
+        advice: move advice, done: false, word: move word, finished: q.finished, tongue: at, order: move order, scores: move scores
+        habits: move habits, lone, suspicious, length, first: move first, second: move second, first_choice: move first_choice
+        known: move known
+    }
+}
+
+/// The best words as they would be shown, for the local model to judge. Empty when its opinion is not wanted here:
+/// only languages in which it was measured to help, with whole chat sentences.
+pub fn Engine.to_judge(e: Engine, d: Draft) -> Vec<str> {
+    if d.done || d.order.len() < 2 { return [] }
+    let code: view str = e.tongues[d.tongue].code
+    if code != "en" && code != "ru" && code != "uk" { return [] }
+    let out: Vec<str> = []
+    for w in d.order[0..std.num.min(12, d.order.len())] { out.push(endless.text.match_case(d.word, w)) }
+    move out
+}
+
+/// Chooses the words to show. `chances` is what the model makes of `to_judge`: the logarithm of the chance of each.
+pub fn Engine.finish(e: Engine, move d: Draft, chances: Option<Vec<f64>>) -> Advice {
+    if d.done { return d.advice.clone() }
+    let word: view str = d.word
+    let t: view Tongue = e.tongues[d.tongue]
+    let order = d.order.clone()
+    if chances is .Some(c) { if c.len() <= order.len() { reorder(mut order, d.scores, c, if d.advice.misspelled { 0.3 } else { 0.5 }) } }
+    if d.habits.len() > 0 {
+        // The user's own habit says more than any list.
+        order.retain { w => !endless.phrases.has(d.habits, w) }
+        let front = d.habits.clone()
+        front.append_move(move order)
+        order = move front
+    }
+    let advice = d.advice.clone()
+    for candidate in order {
+        let cased = endless.text.match_case(word, candidate)
+        if cased == word || t.fixes.contains(candidate) || endless.engine.contains(advice.words, cased) { continue }
+        advice.words.push(cased)
+        advice.originals.push(candidate.clone())
+        if advice.words.len() == MAX_WORDS { break }
+    }
+
+    // Two independent judges must agree, and nothing else may come close. A word with two mistakes often looks
+    // like a rare word with one, or like a common one with an unlikely mistake, so both need to be ruled out.
+    let first: view str = d.first
+    if advice.misspelled && !d.suspicious && first != "" {
+        let best = value_of(d.scores, first)
+        let gap = if d.second == "" { 1000.0 } else { best.score - value(d.scores, d.second) }
+        advice.certain = d.lone || (d.length >= 3 && first == d.first_choice && best.cost <= 0.95 &&
+            (d.known != "" || e.usual(t, first)) && gap >= if best.cost <= LIKELY_SLIP { 1.6 } else { 3.2 })
+    }
+    // In a short word a letter may be missing just as well: "бюсь" can be "б'юсь" or "боюсь". The common ones are in the list of fixes.
+    if endless.text.count(word) < 5 && d.known != "" && first == d.known && !t.fixes.contains(endless.text.lower(word)) { advice.certain = false }
+    // The model may put another word first, but it never makes a fix certain.
+    if advice.words.len() > 0 && first != "" && advice.originals[0] != first { advice.certain = false }
+    if advice.misspelled { e.prefer_learned(mut advice, word, d.finished) }
+    if e.store.kept.contains(word) { advice.certain = false }
+    advice.apostrophe = advice.certain && t.code == "uk" && endless.text.apostrophes(word) == 0 &&
+        endless.text.apostrophes(advice.originals[0]) == 1 &&
+        endless.text.lower(advice.originals[0].replace("'", "")) == endless.text.lower(word)
+    move advice
+}
+
+priv struct Context { shares: Map<str, f64>, total: f64 }
+
+/// Mixes how common a word is with how often it follows the word before it.
+priv fn Context.score(c: Context, word: str, frequency: f64) -> f64 {
+    if c.shares.len() == 0 { return frequency }
+    let share = c.shares.lookup(endless.text.lower(word)) ?? 0.0
+    std.f64.log10(ON_ITS_OWN * std.f64.exp(frequency * LN10) + (1.0 - ON_ITS_OWN) * share * c.total)
+}
+
+/// Two mistakes in one word are more than twice as unlikely as one.
+priv fn penalty(cost: f32) -> f64 { 2.1 * cost.to_f64() + 0.25 * cost.to_f64() * cost.to_f64() }
+
+priv fn consider(mut scores: Map<str, Score>, word: str, score: f64, cost: f32) {
+    if scores.get_view(word) is .Some(old) { if old.score >= score { return } }
+    scores.insert(word.clone(), Score { score, cost })
+}
+
+priv fn value_of(scores: Map<str, Score>, word: str) -> Score { scores.lookup(word) ?? Score { score: 0.0, cost: 0.0 } }
+priv fn value(scores: Map<str, Score>, word: str) -> f64 { value_of(scores, word).score }
+
+/// The highest score first; of equals, by the alphabet.
+priv fn by_score(x: f64, y: f64, a: str, b: str) -> Ordering { if x > y { .Less } else if x < y { .Greater } else { a.cmp(b) } }
+
+/// Lets the model choose among the best words, never add one.
+priv fn reorder(mut order: Vec<str>, scores: Map<str, Score>, chances: Vec<f64>, weight: f64) {
+    let mixed: Map<str, f64> = Map.new()
+    let best: Vec<str> = []
+    for i in 0..chances.len() {
+        mixed.insert(order[i].clone(), value(scores, order[i]) + weight * chances[i])
+        best.push(order[i].clone())
+    }
+    best.sort_by { (a: str, b: str) -> Ordering => by_score(mixed.lookup(a) ?? 0.0, mixed.lookup(b) ?? 0.0, a, b) }
+    for i in 0..best.len() { order[i] = best[i].clone() }
+}
+
+/// What the user usually types here that starts like this word. One place stays free for other words.
+priv fn Engine.continued(e: Engine, phrase: str, word: str) -> Vec<str> {
+    let typed = endless.vocab.key(word)
+    let found = e.store.phrases.after(phrase).strong
+    found.retain { c => let k = endless.vocab.key(c); k.len() > typed.len() && endless.vocab.starts_with(k, typed) }
+    found.truncate(MAX_WORDS - 1)
+    move found
+}
+
+/// The Ukrainian word that this one is without its apostrophe, or "". Works for every form of a word that the word
+/// list or the spell checker knows, so not each one has to be in the list of fixes.
+priv fn Tongue.with_apostrophe(t: Tongue, low: str) -> str needs { endless.win.Win } {
+    let cs = endless.text.chars(low)
+    if t.code != "uk" || cs.len() < 3 || low.contains("'") { return "" }
+    let found = ""
+    for i in 1..cs.len() {
+        if !endless.text.contains_char("яюєї", cs[i]) || !endless.text.contains_char("бпвмфркздтнс", cs[i - 1]) { continue }
+        let candidate = "${endless.text.from_chars(cs[0..i])}'${endless.text.from_chars(cs[i..])}"
+        if !t.lists(candidate) && !t.fixed.contains(candidate) && !(t.correct(candidate) && !t.only_learned(candidate)) { continue }
+        if found != "" { return "" }
+        found = move candidate
+    }
+    move found
+}
+
+priv fn Engine.far_more_common_twin(e: Engine, t: Tongue, word: str, low: str) -> bool {
+    let .Some(v) = t.vocabulary else { return false }
+    let own = std.f64.max(v.frequency_of(word), v.frequency_of(low))
+    v.search(e.costs, word, 0.72).any { h => h.remaining == 0 && h.frequency - own >= if h.cost <= 0.5 { 1.7 } else { 2.5 } }
+}
+
+priv fn Engine.common_neighbour(e: Engine, t: Tongue, word: str) -> bool {
+    let .Some(v) = t.vocabulary else { return false }
+    v.search(e.costs, word, 0.95).any { h => h.remaining == 0 && h.frequency >= 4.0 }
+}
+
+/// Common enough to be put in without asking.
+priv fn Engine.usual(e: Engine, t: Tongue, word: str) -> bool {
+    !(t.vocabulary is .Some(_)) || t.frequency(word) >= 3.5 || e.store.words.contains(word)
+}
+
+/// What the user meant by this typo before goes first.
+priv fn Engine.prefer_learned(e: Engine, mut advice: Advice, word: str, finished: bool) {
+    let .Some(learned) = e.store.typos.find(word) else { return }
+    let cased = endless.text.match_case(word, learned.meant)
+    if cased == word { return }
+    let at = advice.words.find_index { w => w == cased }
+    if at != .Some(0) {
+        let gone = at ?? if advice.words.len() == MAX_WORDS { MAX_WORDS - 1 } else { MAX_WORDS }
+        let words: Vec<str> = [cased]
+        let originals: Vec<str> = [learned.meant.clone()]
+        for i in 0..advice.words.len() {
+            if i == gone { continue }
+            words.push(advice.words[i].clone())
+            originals.push(advice.originals[i].clone())
+        }
+        advice.words = move words
+        advice.originals = move originals
+        advice.certain = false
+    }
+    if finished && endless.text.count(word) >= 3 && learned.sure() { advice.certain = true }
+}
+
+// ---- Learning ------------------------------------------------------------------------------------------------
+
+/// For phrases: 1 for a word, 0 for one that may be a mistake, -1 for one that is.
+pub fn Engine.judge(e: Engine, word: str, layout: str) -> i64 needs { endless.win.Win } {
+    let a = e.check(word, layout)
+    if !a.misspelled { return 1 }
+    if a.certain || e.store.typos.has(word) { return -1 }
+    if endless.text.is_upper(endless.text.first(word)) { 1 } else { 0 } // Most likely a name.
+}
+
+/// Counts the words that no list knows. Obvious mistakes are left out, or a habitual typo would soon pass for a word.
+/// Words before `from`, a place in bytes, were counted already.
+pub fn Engine.count_unknown(mut e: Engine, text: str, from: u64, layout: str) needs { endless.win.Win } {
+    for span in endless.pairs.words_in(text) {
+        let word = endless.text.plain(text[span.from..span.to])
+        if span.from < from || endless.text.count(word) > 30 { continue }
+        if !e.store.repeated.contains(word) && !e.mistake(word, layout) { e.store.repeated.add(word) }
+    }
+}
+
+/// False for a word that is unknown but has no clear fix. True for known words too: there is nothing to count.
+priv fn Engine.mistake(e: Engine, word: str, layout: str) -> bool needs { endless.win.Win } {
+    if e.store.typos.has(word) { return true }
+    let a = e.check(word, layout)
+    if !a.misspelled || a.certain { return true }
+    // A word the user brought back after a fix is never certain, but the lists still know better.
+    let low = endless.text.lower(word)
+    e.candidates(word, layout).any { c => e.tongues[c].fixes.contains(low) }
+}
+
+/// Remembers which words the user typed after which. Words before `from` only say what comes before the others.
+pub fn Engine.learn_phrases(mut e: Engine, text: str, from: u64, layout: str) needs { endless.win.Win } {
+    if !e.store.phrases.on { return }
+    for span in endless.pairs.words_in(text) {
+        let word = endless.text.plain(text[span.from..span.to])
+        if span.from < from || endless.text.count(word) > 40 { continue }
+        let context = endless.pairs.context(text[0..span.from])
+        if context == "" { continue }
+        e.store.phrases.learn(context, word, e.judge(word, layout))
+    }
+}
+
+// ---- The next word ---------------------------------------------------------------------------------------------
+
+priv fn is_rude(word: str) -> bool {
+    let low = endless.text.lower(word)
+    for r in RUDE { if low.starts_with(r) { return true } }
+    false
+}
+
+/// What the local model thinks of the next word.
+pub struct Opinion {
+    /// The logarithm of the chance of each word from `to_expect`.
+    pub chances: Vec<f64>
+    /// Short whole words the model expects, with the logarithm of their chance.
+    pub words: Vec<(str, f64)>
+}
+
+/// Usual followers for the model to judge, or `.None` where it was not measured to help.
+pub fn Engine.to_expect(e: Engine, previous: str, layout: str) -> Option<Vec<str>> {
+    if previous == "" { return .None }
+    let c = e.candidates(previous, layout)
+    if c.len() == 0 { return .None }
+    let t: view Tongue = e.tongues[c[0]]
+    if (t.code != "en" && t.code != "ru") || !(t.vocabulary is .Some(_)) { return .None }
+    let out: Vec<str> = []
+    for f in t.followers(previous) { if out.len() < 25 { out.push(f.word.clone()) } }
+    .Some(move out)
+}
+
+/// Words likely to come next; empty without a good guess. What the user typed after `phrase` comes first.
+pub fn Engine.next(e: Engine, previous: str, layout: str, phrase: str, opinion: Option<Opinion>) -> Vec<str> {
+    let own = e.store.phrases.after(phrase)
+    let strong = own.strong.clone()
+    let weak = own.weak.clone()
+    strong.retain { w => !is_rude(w) }
+    weak.retain { w => !is_rude(w) }
+    let usual = e.usually(previous, layout, opinion)
+    let found: Vec<str> = []
+    // One place stays free for what other people say, if there is anything.
+    let mine = std.num.min(strong.len(), if usual.len() > 0 { MAX_WORDS - 1 } else { MAX_WORDS })
+    offer(mut found, strong[0..mine])
+    offer(mut found, usual)
+    offer(mut found, strong)
+    offer(mut found, weak)
+    move found
+}
+
+priv fn offer(mut found: Vec<str>, more: [str]) {
+    for w in more { if found.len() < MAX_WORDS && !endless.phrases.has(found, w) { found.push(w.clone()) } }
+}
+
+priv fn Engine.usually(e: Engine, previous: str, layout: str, opinion: Option<Opinion>) -> Vec<str> {
+    if previous == "" { return [] }
+    let candidates = e.candidates(previous, layout)
+    if opinion is .Some(o) {
+        if candidates.len() > 0 {
+            let found = expected(e.tongues[candidates[0]], previous, o)
+            if found.len() > 0 { return move found }
+        }
+    }
+    let found: Vec<str> = []
+    for c in candidates {
+        let followers = e.tongues[c].followers(previous)
+        if followers.len() == 0 { continue }
+        for f in followers {
+            if f.share < 0.03 || found.len() == MAX_WORDS { break }
+            if !is_rude(f.word) { found.push(f.word.clone()) }
+        }
+        break
+    }
+    move found
+}
+
+/// The usual followers and the short words the model expects, by both opinions.
+priv fn expected(t: Tongue, previous: str, o: Opinion) -> Vec<str> {
+    let chances: Map<str, f64> = Map.new()
+    let shares: Map<str, f64> = Map.new()
+    let followers = t.followers(previous)
+    for i in 0..std.num.min(followers.len(), o.chances.len()) {
+        shares.insert(followers[i].word.clone(), followers[i].share)
+        chances.insert(followers[i].word.clone(), o.chances[i])
+    }
+    for (word, chance) in o.words {
+        if chance > -2.0 && !chances.contains(word) && t.frequency(word) >= 4.0 { chances.insert(word.clone(), chance) }
+    }
+    let scores: Map<str, f64> = Map.new()
+    chances.for_each { word, chance =>
+        scores.insert(word.clone(), chance + NEXT_SHARE * std.f64.log10((shares.lookup(word) ?? 0.0) + 0.002))
+    }
+    let order = scores.keys()
+    order.sort_by { (a: str, b: str) -> Ordering => by_score(scores.lookup(a) ?? 0.0, scores.lookup(b) ?? 0.0, a, b) }
+    let found: Vec<str> = []
+    for word in order {
+        if found.len() == MAX_WORDS { break }
+        if (chances.lookup(word) ?? 0.0) < -1.7 && (shares.lookup(word) ?? 0.0) < 0.03 { continue }
+        if !is_rude(word) { found.push(word.clone()) }
+    }
+    move found
+}

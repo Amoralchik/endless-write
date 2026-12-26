@@ -1,0 +1,147 @@
+/// Letters and capitals, the way the C# version counted them: by Unicode scalar, not by byte.
+namespace endless.text
+
+/// A number as a character. Anything that is no character becomes the replacement mark.
+pub fn scalar(c: u32) -> std.text.Char {
+    match std.text.Char.check(c) {
+        .Some(x) => x
+        .None => std.text.Char(0xFFFD)
+    }
+}
+
+pub fn is_letter(c: u32) -> bool {
+    if c < 128 { return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+    std.text.is_alphabetic(scalar(c))
+}
+
+pub fn is_digit(c: u32) -> bool { c >= 48 && c <= 57 }
+
+pub fn is_upper(c: u32) -> bool { is_letter(c) && std.text.lower_char(scalar(c)) != c }
+
+pub fn is_lower(c: u32) -> bool { is_letter(c) && std.text.upper_char(scalar(c)) != c && std.text.lower_char(scalar(c)) == c }
+
+pub fn is_curly(c: u32) -> bool { c == 0x2019 || c == 0x2BC }
+
+/// All characters of a text, for counting and looking back.
+pub fn chars(s: str) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(s.len())
+    for c in s.chars() { out.push(c + 0) }
+    move out
+}
+
+pub fn from_chars(cs: [u32]) -> str {
+    let out = ""
+    for c in cs { out.push_scalar(c) }
+    move out
+}
+
+pub fn count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+pub fn first(s: str) -> u32 {
+    for c in s.chars() { return c }
+    0
+}
+
+pub fn last(s: str) -> u32 {
+    let found: u32 = 0
+    for c in s.chars() { found = c + 0 }
+    found
+}
+
+/// The same word with a plain apostrophe. Phones, Word and some keyboards write the curly one or the letter-like one.
+pub fn plain(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_scalar(if is_curly(c) { 0x27 } else { c }) }
+    move out
+}
+
+pub fn lower(s: str) -> str { std.text.lower(s) }
+pub fn upper(s: str) -> str { std.text.upper(s) }
+
+/// The key everything is compared by: plain apostrophe, small letters.
+pub fn plain_lower(s: str) -> str { lower(plain(s)) }
+
+pub fn capital(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for c in s.chars() {
+        out.push_scalar(if at == 0 { std.text.upper_char(scalar(c)) } else { c })
+        at += 1
+    }
+    move out
+}
+
+/// Same capitals as the word that was typed.
+pub fn match_case(typed: str, word: str) -> str {
+    let upper_count: u64 = 0
+    let letters: u64 = 0
+    for c in typed.chars() {
+        if is_letter(c) {
+            letters += 1
+            if is_upper(c) { upper_count += 1 }
+        }
+    }
+    if letters > 1 && upper_count == letters { return upper(word) }
+    if upper_count > 0 && is_upper(first(typed)) { return capital(word) }
+    word.clone()
+}
+
+pub fn apostrophes(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { if c == 0x27 { n += 1 } }
+    n
+}
+
+/// Letters and apostrophes, starting with a letter.
+pub fn is_word(s: str) -> bool {
+    let at: u64 = 0
+    for c in s.chars() {
+        if !is_letter(c) && (c != 0x27 || at == 0) { return false }
+        at += 1
+    }
+    at > 0 && at <= 40
+}
+
+/// 'C' for Cyrillic, 'G' for Greek, 'L' for Latin, '?' for anything else.
+pub fn script(s: str) -> u8 {
+    let c = first(s)
+    if c >= 0x400 && c <= 0x52F { return 'C' }
+    if c >= 0x370 && c <= 0x3FF { return 'G' }
+    if is_letter(c) && c < 0x250 { 'L' } else { '?' }
+}
+
+pub fn has_any(s: str, set: str) -> bool {
+    for c in s.chars() { if contains_char(set, c) { return true } }
+    false
+}
+
+pub fn contains_char(set: str, wanted: u32) -> bool {
+    for c in set.chars() { if c == wanted { return true } }
+    false
+}
+
+/// The last `n` characters.
+pub fn tail(s: str, n: u64) -> str {
+    let all = chars(s)
+    if all.len() <= n { return s.clone() }
+    from_chars(all[all.len() - n..])
+}
+
+/// "1 word", "12,345 words"
+pub fn many(n: u64, name: str) -> str { if n == 1 { "1 $name" } else { "${thousands(n)} ${name}s" } }
+
+pub fn thousands(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    let left = digits.len()
+    for c in digits.chars() {
+        out.push_scalar(c)
+        left -= 1
+        if left > 0 && left % 3 == 0 { out.push(",") }
+    }
+    move out
+}

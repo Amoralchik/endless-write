@@ -1,0 +1,830 @@
+/// How the settings window looks. Nothing here changes anything: clicks go to window.blood as messages.
+namespace endless.window
+
+/// Page, picture, name, and words to find it by.
+priv const PAGES: [(Page, str, str); 10] = [
+    (.Typing, "\u{E765}", "Typing"), (.Languages, "\u{E774}", "Languages"), (.Model, "\u{E950}", "Local model"), (.Words, "\u{E82D}", "My words"), (.Typos, "\u{E9D9}", "My typos"), (.Shortcuts, "\u{E7C3}", "Shortcuts")
+    (.Ai, "\u{E945}", "AI rewriting"), (.Styles, "\u{E70F}", "My AI styles"), (.Look, "\u{E790}", "Look"), (.About, "\u{E946}", "Backup and about")
+]
+
+/// What the search finds besides the switches: page, name, and other words for it.
+priv const FINDS: [(Page, str, str); 20] = [
+    (.Model, "Let the model pick the words", "ai offline llama sentence smart"), (.Model, "Download a model", "gemma qwen gguf llama.cpp")
+    (.Typing, "Take the highlighted word with", "accept key tab enter arrow"), (.Typing, "Keys that work in every app", "hotkey shortcut ctrl alt"), (.Typing, "Forget all phrases", "delete privacy")
+    (.Languages, "Download a language", "add dictionary spelling"), (.Languages, "Next words", "predict pairs subtitles"), (.Words, "Add or delete a word", "dictionary vocabulary")
+    (.Typos, "Practise my typos", "training exercise"), (.Shortcuts, "Add a shortcut", "snippet expand text replace"), (.Ai, "Service", "anthropic openrouter local claude ollama")
+    (.Ai, "API key", "secret token"), (.Ai, "Model", "claude gpt qwen gemma llama.cpp file gguf"), (.Ai, "Compare models", "memory languages licence size"), (.Styles, "Add a style", "prompt instruction translate"), (.Look, "Theme", "dark light appearance"), (.Look, "Colour", "accent color")
+    (.About, "Backup", "restore export import"), (.About, "Check for updates", "version new"), (.About, "Licence", "license open source")
+]
+
+priv fn page_name(page: Page) -> str {
+    for one in PAGES { if one.0 == page { return one.2.clone() } }
+    ""
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let k = s.look
+    v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .Find)
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
+    if s.page == .Styles { v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .AddStyle) } // From inside the text box, where Enter starts a new line.
+    if s.page == .Ai { v.key(ui.KeyIn.F { n: 9 }, ui.Mods {}, .SaveKey) } // What the box for the key sends for Enter.
+    let root = v.style(ui.Style { bg: .Some(k.back), pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 } })
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        side(s, mut v, k)
+        let panel = v.style(ui.Style { bg: .Some(k.panel), border: .Some(k.line), border_w: 1.0, radius: 10.0, clip_children: true })
+        v.col("main", ui.Box { h: .Fill, style: panel }) { mut v =>
+            v.row("head", ui.Box { h: ui.Sizing.Fixed { pt: 50.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+                if s.options != "" && s.search == "" { endless.look.icon_button(mut v, "back", "\u{E76B}", "Back to all languages", k, .Options("")) }
+                if s.compare != 0 && s.search == "" { endless.look.icon_button(mut v, "back", "\u{E76B}", "Back", k, .Compare(0)) }
+                let st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(k.text) })
+                v.text("title", if s.search != "" { "Search" } else if s.options != "" { language_name(s) } else if s.compare != 0 { "Compare models" } else { page_name(s.page) }, st)
+                v.describe_heading()
+            }
+            endless.look.line(mut v, "line", k)
+            v.row("rest", ui.Box { h: .Fill }) { mut v =>
+                v.scroll("body", ui.Box { h: .Fill, gap: 22.0, pad: ui.Insets { left: 20.0, top: 18.0, right: 8.0, bottom: 26.0 } }) { mut v =>
+                    if s.search != "" { found(s, mut v, k) }
+                    else {
+                        match s.page {
+                            .Typing => typing(s, mut v, k)
+                            .Languages => if s.options != "" { language(s, mut v, k) } else { languages(s, mut v, k) }
+                            .Model => if s.compare != 0 { compared(s, mut v, k) } else { model(s, mut v, k) }
+                            .Words => words(s, mut v, k)
+                            .Typos => typos(s, mut v, k)
+                            .Shortcuts => shortcuts(s, mut v, k)
+                            .Ai => if s.compare != 0 { compared(s, mut v, k) } else { ai(s, mut v, k) }
+                            .Styles => styles(s, mut v, k)
+                            .Look => looks(s, mut v, k)
+                            .About => about(s, mut v, k)
+                        }
+                    }
+                }
+                endless.look.bar(mut v, "bar", s.bar, k) { p => .Roll(p) }
+            }
+        }
+    }
+}
+
+// ---- The left side --------------------------------------------------------------------------------
+
+priv fn side(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    v.col("side", ui.Box { w: ui.Sizing.Fixed { pt: 214.0 }, h: .Fill, gap: 2.0, pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 4.0 } }) { mut v =>
+        let box = v.style(ui.Style { bg: .Some(k.control), border: .Some(k.edge), border_w: 1.0, radius: endless.look.RADIUS })
+        v.row("find", ui.Box { h: ui.Sizing.Fixed { pt: 30.0 }, align: .Center, gap: 2.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 7.0, bottom: 0.0 }, style: box }) { mut v =>
+            endless.look.icon(mut v, "glass", "\u{E721}", 12.0, k.muted)
+            let st = v.style(ui.Style {
+                font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(4.0, 5.0), color: .Some(if s.search == "" { k.muted } else { k.text }), caret_ink: .Some(k.text)
+                bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+            })
+            v.field("box", "Search settings", s.search, ui.FieldSpec { h: ui.Sizing.Fixed { pt: 28.0 }, style: st }, { move text => Msg.Type { box: .Search, text: move text } })
+            if s.search == "" { endless.look.say(mut v, "keys", "Ctrl K", 11.0, ui.FACE_REGULAR, k.muted) }
+        }
+        v.spacer("gap", .Fill, ui.Sizing.Fixed { pt: 8.0 })
+        for i in 0..PAGES.len() {
+            let page = PAGES[i].0
+            let here = s.page == page && s.search == ""
+            let st = v.style(ui.Style { bg: .Some(if here { k.hover } else { ui.Color.clear() }), hover_bg: .Some(k.hover), pressed_bg: .Some(k.press), radius: endless.look.RADIUS })
+            v.row_at("page", i, ui.Box { h: ui.Sizing.Fixed { pt: 31.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+                v.on_click(.Go(page))
+                endless.look.icon(mut v, "icon", PAGES[i].1, 14.0, if here { k.text } else { k.muted })
+                endless.look.say(mut v, "name", PAGES[i].2, 13.0, ui.FACE_REGULAR, if here { k.text } else { k.muted })
+            }
+            if here { v.describe(ui.SELECTED, "") }
+        }
+        v.space()
+        foot(s, mut v, k)
+    }
+}
+
+priv fn foot(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    v.col("foot", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.row("state", ui.Box { align: .Center, gap: 8.0, h: ui.Sizing.Fixed { pt: 26.0 } }) { mut v =>
+            endless.look.dot(mut v, "dot", if s.running == 1 { k.good } else { k.muted })
+            v.col("text", ui.Box {}) { mut v => endless.look.say(mut v, "text", state_name(s), 12.0, ui.FACE_REGULAR, k.text) }
+            if s.running != 0 { endless.look.switch(mut v, "switch", "Suggestions", s.running == 1, k, .Toggle) }
+        }
+        v.row("version", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            endless.look.say(mut v, "number", "Version ${VERSION}", 11.5, ui.FACE_REGULAR, k.muted)
+            let st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), pad: ui.Insets.xy(6.0, 3.0), radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), pressed_bg: .Some(k.press), color: .Some(k.muted), hover_color: .Some(k.text) })
+            v.button_box("quit", "Quit Endless", .Hug, ui.Sizing.Fixed { pt: 22.0 }, st, .Quit)
+        }
+        endless.look.say(mut v, "blood", "Built with Blood", 11.0, ui.FACE_REGULAR, k.muted)
+    }
+}
+
+priv fn state_name(s: State) -> str { if s.running == 1 { "Suggestions on" } else if s.running == 2 { "Suggestions off" } else { "Not running" } }
+
+// ---- Search ---------------------------------------------------------------------------------------
+
+priv fn matches(name: str, more: str, wanted: Vec<str>) -> bool {
+    let all = endless.text.lower("$name $more")
+    for one in wanted { if !all.contains(one) { return false } }
+    true
+}
+
+priv fn found(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let wanted = endless.text.lower(s.search).split_whitespace()
+    let hits: Vec<(Page, str, str)> = []
+    for one in PAGES { if matches(one.2, "", wanted) { hits.push((one.0, one.2.clone(), "Page")) } }
+    for one in flags() { if matches(one.name, one.about, wanted) { hits.push((one.page, one.name.clone(), page_name(one.page))) } }
+    for one in FINDS { if matches(one.1, one.2, wanted) { hits.push((one.0, one.1.clone(), page_name(one.0))) } }
+    if hits.len() == 0 { endless.look.note(mut v, "none", "Nothing matches “${s.search}”.", k); return }
+    endless.look.section(mut v, "hits", endless.text.many(hits.len(), "result"), k) { mut v =>
+        for i in 0..hits.len() {
+            let st = v.style(ui.Style { hover_bg: .Some(k.hover), pressed_bg: .Some(k.press), bg: .Some(ui.Color.clear()) })
+            if i > 0 { line_at(mut v, i, k) }
+            v.row_at("hit", i, ui.Box { align: .Center, gap: 12.0, min_h: 42.0, pad: ui.Insets.xy(14.0, 8.0), style: st }) { mut v =>
+                v.on_click(.Go(hits[i].0))
+                v.col("name", ui.Box {}) { mut v => endless.look.title(mut v, "name", hits[i].1, k) }
+                endless.look.note(mut v, "page", hits[i].2, k)
+                endless.look.icon(mut v, "go", "\u{E76C}", 10.0, k.muted)
+            }
+        }
+    }
+}
+
+priv fn line_at(mut v: ui.View<Msg>, i: u64, k: endless.look.Look) {
+    let st = v.style(ui.Style { bg: .Some(k.line) })
+    v.row_at("line", i, ui.Box { h: ui.Sizing.Fixed { pt: 1.0 }, style: st }) { mut _v => }
+}
+
+// ---- Typing ---------------------------------------------------------------------------------------
+
+priv fn flag(s: State, mut v: ui.View<Msg>, id: u64, first: bool, k: endless.look.Look) {
+    let one: Flag = flags()[id].clone()
+    let blocked = (id == ARROWS && s.settings.accept == "right") || (id == SWITCH_LAYOUT && !s.settings.fix_layout)
+    let about = if id == ARROWS && blocked { "Not available while Right arrow takes the word." } else { one.about.clone() }
+    endless.look.entry(mut v, "flag$id", one.glyph, one.name, about, first, k) { mut v =>
+        let fade = v.style(ui.Style { opacity: if blocked { 0.4 } else { 1.0 } })
+        v.row("end", ui.Box { w: .Hug, style: fade }) { mut v => endless.look.switch(mut v, "switch", one.name, s.flag(id), k, if blocked { .Nothing } else { .Flip(id) }) }
+    }
+}
+
+priv fn flag_group(s: State, mut v: ui.View<Msg>, key: str, heading: str, ids: Vec<u64>, k: endless.look.Look) {
+    endless.look.section(mut v, key, heading, k) { mut v => for i in 0..ids.len() { flag(s, mut v, ids[i], i == 0, k) } }
+}
+
+priv fn accept_note(choice: str) -> str {
+    if choice == "enter" { return "Enter takes the word when it looks unfinished or misspelled. Otherwise it works as usual, so it still sends your message. Press Esc first to send a word as you wrote it." }
+    if choice == "tab-enter" { return "Tab always takes the word. Enter takes it only when it looks unfinished or misspelled, so it still sends your message otherwise." }
+    if choice == "right" { return "Right arrow takes the word while suggestions are visible." }
+    if choice == "ctrl-space" { return "Tab and Enter keep their usual jobs." }
+    if choice == "none" { return "Tab and Enter keep their usual jobs. Press Up first, press Alt+1, or click." }
+    "In forms, press Esc first if you want Tab to go to the next field."
+}
+
+priv fn typing(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.section(mut v, "status", "Status", k) { mut v =>
+        v.row("row", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+            endless.look.dot(mut v, "dot", if s.running == 1 { k.good } else { k.muted })
+            v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+                endless.look.title(mut v, "name", if s.running == 1 { "Endless Write is on" } else if s.running == 2 { "Endless Write is off" } else { "Endless Write is not running" }, k)
+                endless.look.note(mut v, "about", if s.running == 0 { "Start it to get suggestions while you type." } else if s.running == 1 { "Suggestions appear in every app while you type." } else { "No key press is looked at." }, k)
+            }
+            if s.running != 0 && !s.taken[0] { endless.look.keycaps(mut v, "keys", s.settings.keys[0].text(), k) }
+            endless.look.button(mut v, "toggle", if s.running == 0 { "Start" } else if s.running == 1 { "Turn off" } else { "Turn on" }, if s.running == 1 { .Plain } else { .Main }, k, .Toggle)
+        }
+    }
+    if s.rivals.len() > 0 {
+        endless.look.section(mut v, "rivals", endless.rivals.title(s.rivals), k) { mut v =>
+            for i in 0..s.rivals.len() { endless.look.entry(mut v, "rival$i", "\u{E7BA}", s.rivals[i].name, s.rivals[i].advice, i == 0, k) { mut _v => } }
+        }
+    }
+    endless.look.section(mut v, "taking", "Taking a word", k) { mut v =>
+        v.col("strip", ui.Box { gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            preview(s, mut v, k)
+            endless.look.title(mut v, "ask", "Take the highlighted word with", k)
+            v.row("keys", ui.Box { gap: 6.0 }) { mut v =>
+                for i in 0..ACCEPT.len() { let one = ACCEPT[i]; endless.look.choice(mut v, one.0, one.1, s.settings.accept == one.0, k, .Accept(i)) }
+            }
+            endless.look.note(mut v, "about", accept_note(s.settings.accept), k)
+        }
+        endless.look.entry(mut v, "other", "\u{E8B0}", "Choose a different word", "Press Alt+1, Alt+2 or Alt+3 to take the first, second or third word. Or press Up to enter the suggestions, Left or Right to move, then Enter to take the word. Esc hides them.", false, k) { mut _v => }
+        flag(s, mut v, 4, false, k)
+        flag(s, mut v, 3, false, k)
+    }
+    flag_group(s, mut v, "corrections", "Corrections", [0, 1, 2], k)
+    endless.look.section(mut v, "next", "Next words", k) { mut v =>
+        flag(s, mut v, 5, true, k)
+        flag(s, mut v, 6, false, k)
+        endless.look.entry(mut v, "phrases", "\u{E74D}", "Remembered phrases", s.phrases, false, k) { mut v =>
+            endless.look.button(mut v, "forget", if s.forget { "Click again to forget" } else { "Forget all phrases" }, .Danger, k, .Forget)
+        }
+    }
+    flag_group(s, mut v, "layout", "Keyboard layout", [7, 8], k)
+    flag_group(s, mut v, "general", "General", [11, 9, 10], k)
+    endless.look.section(mut v, "everywhere", "Keys that work in every app", k) { mut v =>
+        for i in 0..JOBS.len() {
+            let one = JOBS[i]
+            let job = i + 1
+            endless.look.entry(mut v, "job$i", one.0, one.1, if s.taken[i] { "Another program already uses these keys, so they do nothing here. Choose others." } else { one.2 }, i == 0, k) { mut v =>
+                if s.recording == job { endless.look.note(mut v, "wait", "Press the keys…", k) } else { endless.look.keycaps(mut v, "keys", s.settings.keys[i].text(), k) }
+                endless.look.button(mut v, "change", if s.recording == job { "Cancel" } else { "Change" }, .Plain, k, .Record(job))
+            }
+        }
+        if s.key_note != "" { v.col("note", ui.Box { pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 12.0 } }) { mut v => endless.look.note(mut v, "text", s.key_note, k) } }
+    }
+}
+
+/// The strip as it looks with these settings.
+priv fn preview(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let t = s.theme
+    let c = endless.look.Look.of(t)
+    v.col("preview", ui.Box { gap: 6.0 }) { mut v =>
+        v.decorative()
+        v.row("typed", ui.Box { w: .Hug }) { mut v =>
+            endless.look.say(mut v, "a", "See you ", 13.0, ui.FACE_REGULAR, k.text)
+            endless.look.say(mut v, "b", " tommor|", 13.0, ui.FACE_REGULAR, c.accent)
+        }
+        let strip = v.style(ui.Style { bg: .Some(endless.look.rgb(t.back)), border: .Some(k.edge), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(5.0), shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.2 })
+        v.row("strip", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: strip }) { mut v =>
+            let label = endless.settings.accept_label(s.settings.accept, true)
+            let main = v.style(ui.Style { bg: .Some(c.accent), radius: 5.0 })
+            v.row("first", ui.Box { w: .Hug, gap: 8.0, align: .Center, h: endless.look.pt(28.0), pad: ui.Insets.xy(11.0, 0.0), style: main }) { mut v =>
+                endless.look.say(mut v, "word", "tomorrow", 14.0, ui.FACE_REGULAR, c.on_accent)
+                if label != "" {
+                    let st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(c.on_accent), bg: .Some(endless.look.rgb(t.key)), radius: 4.0, pad: ui.Insets.xy(5.0, 1.0) })
+                    v.text("key", label, st)
+                }
+            }
+            for (one) in ["tomorrow's", "Tommy"] {
+                let st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(endless.look.rgb(t.text)), pad: ui.Insets.xy(11.0, 4.0) })
+                v.text(one, one, st)
+            }
+        }
+    }
+}
+
+// ---- Languages ------------------------------------------------------------------------------------
+
+priv fn language_name(s: State) -> str {
+    for one in s.languages { if one.info.code == s.options { return one.info.name.clone() } }
+    ""
+}
+
+priv fn language(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    flag_group(s, mut v, "own", "Corrections", [APOSTROPHES], k)
+}
+
+priv fn languages(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.note(mut v, "about", "Each download is about 1 MB, from the free FrequencyWords project on GitHub. Typo fixes are best when the language is also added in Windows; if you add it later, remove and download it again here. Next words are a larger, optional download from the OPUS subtitle collection: they suggest the next word and help to pick the right one.", k)
+    for installed in [true, false] {
+        endless.look.section(mut v, if installed { "have" } else { "more" }, if installed { "On this computer" } else { "To download" }, k) { mut v =>
+            let first = true
+            for one in s.languages {
+                if one.installed != installed { continue }
+                let code = one.info.code.clone()
+                let busy = endless.fetch.busy(one.state)
+                let on = one.installed && !one.off
+                let about = if busy { "Downloading…${endless.fetch.percent(one.state)}" } else if one.state.starts_with("failed ") { one.state[7..].clone() }
+                    else if !one.installed { "" } else if one.off { "Off" } else if one.pairs { "On, with next words" } else { "On" }
+                endless.look.entry(mut v, code, "", one.info.name, about, first, k) { mut v =>
+                    if on && code == "uk" { endless.look.icon_button(mut v, "options", "\u{E713}", "Settings for ${one.info.name}", k, .Options(code.clone())) }
+                    if on { endless.look.button(mut v, "pairs", if busy { "Stop" } else if one.pairs { "Remove next words" } else { "Add next words (${endless.fetch.size(code)} MB)" }, .Plain, k, .Pairs(code.clone())) }
+                    if one.info.built_in() { endless.look.switch(mut v, "switch", one.info.name, on, k, .Language(code.clone())) }
+                    else if !on && busy { endless.look.button(mut v, "wait", "Downloading…", .Off, k, .Nothing) }
+                    else { endless.look.button(mut v, "act", if one.installed { "Remove" } else { "Download" }, .Plain, k, .Language(code.clone())) }
+                }
+                first = false
+            }
+        }
+    }
+}
+
+// ---- The model that picks words -------------------------------------------------------------------
+
+priv fn size_of(s: State, path: str) -> i64 {
+    for one in s.here { if endless.models.same(one.path, path) { return one.size } }
+    0
+}
+
+priv fn model_about(s: State) -> str {
+    let path = s.chosen()
+    let memory = "about ${endless.models.memory(size_of(s, path), true)} of memory"
+    let there = s.runtime != "" && s.has_model()
+    if !s.settings.local_model { return if there { "Uses $memory while it is on, and only the processor." } else if s.looking { "Looking for models on this computer…" } else { "Needs llama.cpp and a model, see below." } }
+    if s.running == 0 { return "It starts together with Endless Write." }
+    if s.model_state == "ready" { return "It is running. Uses $memory." }
+    if s.model_state == "starting" { return "Starting…" }
+    if !there && !s.looking { return "Needs llama.cpp and a model, see below. Until then, suggestions work as before." }
+    "It could not start. Your llama.cpp may be too old: get a newer one, or choose another. Suggestions work as before."
+}
+
+priv fn model(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let on = s.settings.local_model
+    let can = on || (s.runtime != "" && s.has_model())
+    endless.look.note(mut v, "about", "A small AI model on this computer reads the sentence so far and picks the words that fit best. It works offline, and what you type never leaves this computer. It helps most in English, somewhat in Russian and a little in Ukrainian. Other languages stay as they are.", k)
+    endless.look.section(mut v, "use", "Use it", k) { mut v =>
+        endless.look.entry(mut v, "switch", "\u{E950}", "Let the model pick the words", model_about(s), true, k) { mut v =>
+            let fade = v.style(ui.Style { opacity: if can { 1.0 } else { 0.4 } })
+            v.row("end", ui.Box { w: .Hug, style: fade }) { mut v => endless.look.switch(mut v, "switch", "Let the model pick the words", on, k, if can { .LocalModel } else { .Nothing }) }
+        }
+        let where = if s.runtime_note != "" { s.runtime_note.clone() } else if s.runtime != "" { s.runtime.replace("/", "\\") }
+            else { "The free program that runs the model. Install it with “winget install llama.cpp”, or download the Windows CPU version, unpack it and choose llama-server.exe." }
+        endless.look.entry(mut v, "runtime", if s.runtime != "" { "\u{E73E}" } else { "\u{E783}" }, if s.runtime != "" { "llama.cpp found" } else { "llama.cpp not found" }, where, false, k) { mut v =>
+            if s.runtime == "" { endless.look.button(mut v, "get", "Get llama.cpp", .Main, k, .Open(endless.predictor.PAGE.clone())) }
+            endless.look.button(mut v, "choose", "Choose…", .Plain, k, .FindRuntime)
+        }
+    }
+    lists(s, mut v, true, k)
+    v.row("terms", ui.Box { w: .Hug }) { mut v => endless.look.button(mut v, "terms", "Terms of the Gemma models", .Plain, k, .Open(endless.predictor.TERMS.clone())) }
+}
+
+// ---- Lists ----------------------------------------------------------------------------------------
+
+/// What happened, and a way back.
+priv fn told(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    v.row("told", ui.Box { align: .Center, gap: 10.0, min_h: 28.0 }) { mut v =>
+        v.col("words", ui.Box { w: .Hug }) { mut v => endless.look.note(mut v, "text", s.note, k) }
+        if !(s.undo is .None) { endless.look.button(mut v, "undo", "Undo", .Plain, k, .Undo) }
+    }
+}
+
+priv fn rows(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    if s.rows.len() == 0 { return }
+    endless.look.section(mut v, "rows", "", k) { mut v =>
+        for i in 0..s.rows.len() {
+            let row: Row = s.rows[i].clone()
+            let now = match s.edited { .Some(e) => e.list == row.list && e.name == row.name, .None => false }
+            if i > 0 { line_at(mut v, i, k) }
+            v.row_at("row", i, ui.Box { align: .Center, gap: 10.0, min_h: 42.0, pad: ui.Insets.xy(14.0, 7.0) }) { mut v =>
+                if now {
+                    endless.look.input(mut v, "name", "Edit ${row.name}", s.draft, if row.list == .Shortcuts { ui.Sizing.Fixed { pt: 130.0 } } else { .Fill }, k, .Save, { move text => Msg.Type { box: .Row, text: move text } })
+                    if row.list == .Shortcuts { endless.look.input(mut v, "text", "Text for ${row.name}", s.draft_text, .Fill, k, .Save, { move text => Msg.Type { box: .RowText, text: move text } }) }
+                    endless.look.button(mut v, "cancel", "Cancel", .Plain, k, .Cancel)
+                    endless.look.button(mut v, "save", "Save", .Main, k, .Save)
+                } else {
+                    v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                        endless.look.title(mut v, "name", row.shown, k)
+                        if row.about != "" { endless.look.note(mut v, "about", row.about, k) }
+                    }
+                    if row.list == .Words || row.list == .Shortcuts || row.list == .Styles { endless.look.icon_button(mut v, "edit", "\u{E70F}", "Edit ${row.name}", k, .Edit { list: row.list, name: row.name.clone() }) }
+                    if s.page != .Typos { endless.look.icon_button(mut v, "delete", "\u{E74D}", "Delete ${row.name}", k, .Delete { list: row.list, name: row.name.clone() }) }
+                }
+            }
+        }
+    }
+    if s.hidden > 0 { endless.look.note(mut v, "hidden", "And ${endless.text.thousands(s.hidden)} more.${if s.page == .Words { " Type above to find them." } else { "" }}", k) }
+}
+
+priv fn words(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.note(mut v, "about", "Never marked as mistakes, and suggested first. Words you take from the suggestions are added by themselves, and so are the typos you correct with them. Their fix then comes first. A word you bring back with Backspace after an automatic fix is never fixed by itself again; delete it here to change that.", k)
+    v.col("add", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            endless.look.input(mut v, "word", "Find or add a word", s.word, .Fill, k, .AddWord, { move text => Msg.Type { box: .Word, text: move text } })
+            endless.look.button(mut v, "add", "Add word", .Main, k, .AddWord)
+        }
+        told(s, mut v, k)
+    }
+    rows(s, mut v, k)
+}
+
+priv fn typos(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    if s.practice is .Some(p) {
+        endless.look.section(mut v, "practice", "Word ${p.number()} of ${p.total()}", k) { mut v =>
+            v.col("answer", ui.Box { gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
+                endless.look.note(mut v, "ask", if p.hidden() { "You often type this. Write it the right way:" } else { "Type this word:" }, k)
+                endless.look.say(mut v, "word", if p.hidden() { p.current().typed } else { p.current().meant }, 26.0, ui.FACE_SEMIBOLD, if p.hidden() { k.bad } else { k.text })
+                endless.look.input(mut v, "typed", "Type the word here", s.typed, ui.Sizing.Fixed { pt: 320.0 }, k, .Check, { move text => Msg.Type { box: .Typed, text: move text } })
+                v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    endless.look.button(mut v, "check", "Check", .Main, k, .Check)
+                    endless.look.button(mut v, "stop", "Stop", .Plain, k, .Stop)
+                    endless.look.note(mut v, "keys", "Enter checks the word, Esc stops.", k)
+                }
+                if s.note != "" { endless.look.title(mut v, "note", s.note, k) }
+            }
+        }
+        return
+    }
+    endless.look.note(mut v, "about", "The mistakes you make most, counted on this computer each time you fix one. Automatic fixes are not counted. A round of practice takes about a minute. To delete a typo, go to My words.", k)
+    v.row("start", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        endless.look.button(mut v, "start", "Practise", if s.rows.len() > 0 { .Main } else { .Off }, k, .Practise)
+        v.col("words", ui.Box {}) { mut v => endless.look.note(mut v, "note", s.note, k) }
+    }
+    rows(s, mut v, k)
+}
+
+priv fn shortcuts(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.note(mut v, "about", "Type the short word anywhere, and your text comes first in the suggestions. If obvious mistakes are fixed when you press space, space puts the text in too, so pick something you never type as a word. The texts are not encrypted: keep passwords out.", k)
+    v.col("add", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            endless.look.input(mut v, "short", "Short word", s.short, ui.Sizing.Fixed { pt: 130.0 }, k, .AddShortcut, { move text => Msg.Type { box: .Short, text: move text } })
+            endless.look.input(mut v, "long", "Text it stands for", s.long, .Fill, k, .AddShortcut, { move text => Msg.Type { box: .Long, text: move text } })
+            endless.look.button(mut v, "add", "Add shortcut", .Main, k, .AddShortcut)
+        }
+        told(s, mut v, k)
+    }
+    rows(s, mut v, k)
+}
+
+priv fn styles(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.note(mut v, "about", "Tell the AI in your own words what to do with a text. Your styles appear in the rewriting window, next to Improve and the others. The instruction is sent to the AI together with the text.", k)
+    endless.look.section(mut v, "form", if s.style_old == "" { "New style" } else { "Edit style" }, k) { mut v =>
+        v.col("fields", ui.Box { gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            endless.look.input(mut v, "name", "Name, such as Translate", s.style_name, .Fill, k, .AddStyle, { move text => Msg.Type { box: .StyleName, text: move text } })
+            endless.look.place(mut v, "text", "Write what the AI should do", 124.0, k, .EnterBox)
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                endless.look.button(mut v, "save", if s.style_old == "" { "Add style" } else { "Save" }, .Main, k, .AddStyle)
+                if s.style_name != "" || s.style_text != "" { endless.look.button(mut v, "cancel", "Cancel", .Plain, k, .Cancel) }
+                v.space()
+                endless.look.note(mut v, "try", "Examples", k)
+                for i in 0..EXAMPLES.len() { endless.look.button(mut v, "example$i", EXAMPLES[i].0, .Plain, k, .Example(i)) }
+            }
+        }
+    }
+    told(s, mut v, k)
+    rows(s, mut v, k)
+}
+
+// ---- AI rewriting ---------------------------------------------------------------------------------
+
+priv fn ai(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let keys = s.settings.keys[1].text()
+    endless.look.note(mut v, "about", if s.taken[1] { "Another program already uses $keys, so rewriting cannot be started. Choose other keys at the end of the Typing page." }
+        else { "Press $keys in any text box to rewrite the selected text, or all of it when nothing is selected. Nothing is sent until you press Rewrite." }, k)
+    let service = endless.ai.service(s.settings.ai_service)
+    let local = service.id == "local"
+    endless.look.section(mut v, "service", "Service", k) { mut v =>
+        v.col("choices", ui.Box { gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+                for i in 0..endless.ai.SERVICES.len() { let one = endless.ai.SERVICES[i]; endless.look.choice(mut v, one.0, one.1, service.id == one.0, k, .Service(i)) }
+            }
+            endless.look.note(mut v, "about", service.about, k)
+        }
+        if !local {
+            let open = s.key_open()
+            let about = if s.ai_note != "" { s.ai_note.clone() } else if !open { "Encrypted by Windows for your account, so other Windows accounts and copies of the file cannot use it." }
+                else { "It is checked, then stored encrypted on this computer. It is only ever sent to ${service.name}." }
+            endless.look.line(mut v, "line", k)
+            v.col("key", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
+                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.col("words", ui.Box {}) { mut v => endless.look.title(mut v, "name", if open { "API key" } else if s.key_end == "" { "API key saved" } else { "API key saved, ends in ${s.key_end}" }, k) }
+                    if open {
+                        if s.has_key { endless.look.button(mut v, "cancel", "Cancel", .Plain, k, .NewKey(false)) }
+                        endless.look.button(mut v, "paste", "Paste", .Plain, k, .PasteKey)
+                        endless.look.button(mut v, "save", "Save key", .Main, k, .SaveKey)
+                    } else {
+                        endless.look.button(mut v, "replace", "Replace", .Plain, k, .NewKey(true))
+                        endless.look.button(mut v, "remove", "Remove", .Danger, k, .RemoveKey)
+                    }
+                }
+                if open { endless.look.place(mut v, "box", "Type the API key", 32.0, k, .EnterBox) }
+                endless.look.note(mut v, "about", about, k)
+            }
+        }
+    }
+    if local { local_ai(s, mut v, k); return }
+    let chosen = endless.ai.model_of(s.settings, service.id)
+    let slow = match known(s.models, chosen) { .Some(m) => m.always, .None => false }
+    endless.look.section(mut v, "model", "Model", k) { mut v =>
+        endless.look.entry(mut v, "chosen", "\u{E950}", if chosen == "" { "None chosen yet" } else { chosen }, if s.try_note != "" { s.try_note.clone() } else if chosen == "" { "Choose one from the list below." }
+            else if slow { "This model always thinks before it answers, which can take a minute. Choose one without that remark for quick rewrites." } else { "" }, true, k) { mut v =>
+            endless.look.button(mut v, "try", "Test", if chosen == "" { .Off } else { .Plain }, k, if chosen == "" { .Nothing } else { .Try })
+        }
+    }
+    v.row("find", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        endless.look.input(mut v, "model", if s.models.len() > 0 { "Search ${s.models.len()} models" } else { "Search models, or type a name" }, s.model_search, .Fill, k, .Nothing, { move text => Msg.Type { box: .Model, text: move text } })
+        if service.id == "openrouter" { endless.look.choice(mut v, "quick", "Only quick ones", s.quick, k, .Quick) }
+    }
+    models(s, mut v, chosen, k)
+}
+
+/// What rewrites when nothing leaves this computer: a model file, or a model of another program that runs.
+priv fn local_ai(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let file = s.settings.ai_file.clone()
+    let name = if file != "" { endless.models.title(file) } else { endless.ai.model_of(s.settings, "local") }
+    let there = s.chats.find_index({ one => endless.models.same(one.path, file) })
+    let about = if s.try_note != "" { s.try_note.clone() } else if name == "" { "Use one you already have, or download one." }
+        else if file == "" { "Runs in ${source_of(s)}." }
+        else if s.runtime == "" { "It also needs llama.cpp, the free program that runs models." }
+        else if there is .Some(i) { "${endless.models.facts(file, s.chats[i].size, "")}. It is loaded when you rewrite, and closed after five minutes without work." }
+        else if s.looking_chats { "" } else { "The model file is no longer there. Choose another model." }
+    let ready = name != "" && (file == "" || (s.runtime != "" && there is .Some(_)))
+    endless.look.section(mut v, "model", "Model", k) { mut v =>
+        endless.look.entry(mut v, "chosen", "\u{E950}", if name == "" { "None chosen yet" } else { name }, about, true, k) { mut v =>
+            if s.runtime == "" { endless.look.button(mut v, "setup", "Set up llama.cpp", .Main, k, .Go(.Model)) }
+            endless.look.button(mut v, "try", "Test", if ready { .Plain } else { .Off }, k, if ready { .Try } else { .Nothing })
+        }
+    }
+    lists(s, mut v, false, k)
+    endless.look.section(mut v, "other", "Another program", k) { mut v =>
+        v.col("in", ui.Box { gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            endless.look.note(mut v, "about", "Ollama, LM Studio and llama.cpp are found by themselves while they run. For another program with an OpenAI-compatible server, type its address. Your text goes to that address.", k)
+            v.row("row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                endless.look.input(mut v, "address", "Address of the server", s.address, .Fill, k, .Connect, { move text => Msg.Type { box: .Address, text: move text } })
+                endless.look.button(mut v, "connect", "Connect", .Plain, k, .Connect)
+            }
+            if s.address != "" && !endless.settings.is_loopback(s.address) { endless.look.note(mut v, "warn", "This address is not on this computer. Your text goes there.", k) }
+        }
+    }
+}
+
+priv fn source_of(s: State) -> str {
+    let address = s.settings.ai_address.clone()
+    for one in endless.models.SERVERS { if endless.models.same_server(one.1, address) { return one.0.clone() } }
+    endless.models.host(address)
+}
+
+/// All models for one job: those that run in other programs, those on the disk, and those to download.
+priv fn lists(s: State, mut v: ui.View<Msg>, small: bool, k: endless.look.Look) {
+    let disk = if small { s.here.clone() } else { s.chats.clone() }
+    let looking = if small { s.looking } else { s.looking_chats || s.waiting_servers() }
+    let said = if small { s.model_note.clone() } else { s.chat_note.clone() }
+    let typed = s.model_search.trim().clone()
+    v.row("find", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        endless.look.input(mut v, "model", "Search models", s.model_search, .Fill, k, .Nothing, { move text => Msg.Type { box: .Model, text: move text } })
+        endless.look.button(mut v, "compare", "Compare models", .Plain, k, .Compare(if small { 1 } else { 2 }))
+    }
+    let shown: u64 = 0
+    if !small && s.others.len() > 0 {
+        let list: Vec<endless.models.Running> = []
+        for one in s.others { if endless.models.matches(typed, "${one.name} ${one.source}") { list.push(one.clone()) } }
+        shown += list.len()
+        if list.len() > 0 { endless.look.section(mut v, "running", "Running now", k) { mut v =>
+            for i in 0..std.num.min(list.len(), 60) {
+                let one: endless.models.Running = list[i].clone()
+                endless.look.entry(mut v, "other$i", "\u{E950}", one.name, "Runs in ${one.source}", i == 0, k) { mut v =>
+                    if s.is_chat("", one.address, one.name) { endless.look.note(mut v, "used", "In use", k) } else { endless.look.button(mut v, "use", "Use", .Plain, k, .TakeChat { file: "", address: one.address.clone(), name: one.name.clone() }) }
+                }
+            }
+        } }
+    }
+    endless.look.section(mut v, "here", "On your disk", k) { mut v =>
+        let first = true
+        for i in 0..disk.len() {
+            let one: endless.models.Here = disk[i].clone()
+            let facts = endless.models.known(one.path)
+            if !endless.models.matches(typed, "${endless.models.title(one.path)} ${one.path} ${endless.models.facts(one.path, one.size, one.source)}") { continue }
+            shown += 1
+            let used = if small { endless.models.same(one.path, s.chosen()) } else { s.is_chat(one.path, "", "") }
+            endless.look.entry(mut v, "here$i", if used { "\u{E73E}" } else { "\u{E950}" }, endless.models.title(one.path), endless.models.facts(one.path, one.size, one.source), first, k) { mut v =>
+                if facts is .Some(f) { endless.look.button(mut v, "page", "Details", .Plain, k, .Open(endless.models.page(f))) }
+                if one.own { endless.look.button(mut v, "delete", if s.sure == one.path { "Click again to delete" } else { "Delete" }, .Danger, k, .DeleteModel(one.path.clone())) }
+                if used { endless.look.note(mut v, "used", if small && !s.settings.local_model { "Chosen" } else { "In use" }, k) }
+                else { endless.look.button(mut v, "take", "Use", .Plain, k, if small { .TakeModel(one.path.clone()) } else { .TakeChat { file: one.path.clone(), address: "", name: "" } }) }
+            }
+            first = false
+        }
+        let about = if said != "" { said.clone() } else if looking { "Looking for models on this computer…" } else if disk.len() == 0 { "None yet. Download one below, or choose a file." }
+            else if small { "Any GGUF model up to 2 GB." } else { "Any GGUF model made for chatting." }
+        endless.look.entry(mut v, "file", "\u{E8E5}", "A model file you already have", about, first, k) { mut v => endless.look.button(mut v, "choose", "Choose…", .Plain, k, .FindModel(small)) }
+    }
+    let offers = endless.models.all_offers()
+    let rest: Vec<u64> = []
+    for i in 0..offers.len() {
+        if offers[i].small != small || i >= s.offers.len() || on_disk(disk, offers[i].file) is .Some(_) { continue }
+        if endless.models.matches(typed, "${offers[i].name} ${offers[i].about} ${endless.models.facts(offers[i].file, 0, "")}") { rest.push(i) }
+    }
+    if rest.len() == 0 { if typed != "" && shown == 0 { endless.look.note(mut v, "none", "No model matches. With “Choose…” you can use any GGUF model.", k) }; return }
+    endless.look.section(mut v, "more", "To download, from Hugging Face", k) { mut v =>
+        for i in 0..rest.len() {
+            let one: endless.models.Known = offers[rest[i]].clone()
+            let state = s.offers[rest[i]].clone()
+            let busy = endless.fetch.busy(state)
+            let best = if one.tested && one.featured { "Recommended. " } else if one.tag != "" { "${one.tag}. " } else { "" }
+            let about = if busy { "Downloading…${endless.fetch.percent(state)} You can go on typing." } else if state.starts_with("failed ") { state[7..].clone() }
+                else { "$best${one.about} ${endless.models.facts(one.file, 0, "")}" }
+            endless.look.entry(mut v, "offer$i", "\u{E896}", one.name, about, i == 0, k) { mut v =>
+                endless.look.button(mut v, "page", "Details", .Plain, k, .Open(endless.models.page(one)))
+                endless.look.button(mut v, "get", if busy { "Stop" } else { "Download ${endless.models.bytes(one.size)}" }, .Plain, k, .GetModel(one.file.clone()))
+            }
+        }
+    }
+    endless.look.note(mut v, "licence", "Models come from Hugging Face. By downloading one you accept its licence.", k)
+}
+
+priv fn on_disk(disk: Vec<endless.models.Here>, file: str) -> Option<u64> {
+    let name = endless.text.lower(file)
+    match disk.find_index({ one => endless.text.lower(endless.models.file_name(one.path)) == name }) { .Some(i) => .Some(i), .None => .None }
+}
+
+// ---- Models side by side ---------------------------------------------------------------------------
+
+/// One column. `path` or `name` of what is there, or `offer` for what can be downloaded.
+priv struct Column { title: str, about: str, source: str, size: i64, facts: Option<endless.models.Known>, used: bool, path: str = "", name: str = "", address: str = "", offer: Option<u64> = .None }
+
+/// The model in use, and next to it the best ones: at most three.
+priv fn columns(s: State, small: bool) -> Vec<Column> {
+    let out: Vec<Column> = []
+    let disk = if small { s.here.clone() } else { s.chats.clone() }
+    let chosen = if !small { s.settings.ai_file.clone() } else if s.has_model() { s.chosen() } else { "" }
+    let name = if small || chosen != "" { "" } else { endless.ai.model_of(s.settings, "local") }
+    if chosen != "" {
+        let size: i64 = 0
+        let source = "Model file"
+        for one in disk { if endless.models.same(one.path, chosen) { size = one.size; source = one.source.clone() } }
+        let facts = endless.models.known(chosen)
+        out.push(Column {
+            title: endless.models.title(chosen), about: match facts { .Some(f) => f.about.clone(), .None => endless.models.file_name(chosen) }, source: move source, size, facts: move facts
+            used: !small || s.settings.local_model, path: chosen.clone()
+        })
+    } else if name != "" {
+        out.push(Column { title: name.clone(), about: "Runs in ${source_of(s)}", source: "Another program", size: 0, facts: .None, used: true, name: name.clone(), address: s.settings.ai_address.clone() })
+    }
+    let offers = endless.models.all_offers()
+    for i in 0..offers.len() {
+        let one: endless.models.Known = offers[i].clone()
+        if one.small != small || !one.featured || out.len() == 3 || (chosen != "" && endless.text.lower(endless.models.file_name(chosen)) == endless.text.lower(one.file)) { continue }
+        let here = on_disk(disk, one.file)
+        out.push(Column {
+            title: one.name.clone(), about: one.about.clone(), source: "", size: one.size, facts: .Some(one.clone()), used: false
+            path: match here { .Some(at) => disk[at].path.clone(), .None => "" }, offer: if here is .Some(_) { .None } else { .Some(i) }
+        })
+    }
+    move out
+}
+
+priv fn compared(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let small = s.compare == 1
+    v.row("job", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        endless.look.note(mut v, "for", "Models for", k)
+        endless.look.choice(mut v, "small", "Suggestions", small, k, .Compare(1))
+        endless.look.choice(mut v, "chat", "Rewriting", !small, k, .Compare(2))
+    }
+    let said = if small { s.model_note.clone() } else { s.chat_note.clone() }
+    if said != "" { endless.look.note(mut v, "said", said, k) }
+    let all = columns(s, small)
+    let least: i64 = 0
+    let most: u64 = 0
+    for one in all {
+        let need = endless.models.need(one.size, small)
+        if need > 0 && (least == 0 || need < least) { least = need }
+        if one.facts is .Some(f) { most = std.num.max(most, f.languages) }
+    }
+    // Everything the full list has, and this table has not.
+    let disk = if small { s.here.clone() } else { s.chats.clone() }
+    let count = disk.len() + if small { 0 } else { s.others.len() }
+    for one in endless.models.all_offers() { if one.small == small && on_disk(disk, one.file) is .None { count += 1 } }
+    let more: u64 = if count > all.len() { count - all.len() } else { 0 }
+    endless.look.section(mut v, "table", "", k) { mut v =>
+        line_of(s, mut v, "top", "", all, k) { mut v, one =>
+            let best = match one.facts { .Some(f) => f.tested && f.featured, .None => false }
+            endless.look.say(mut v, "tag", if best { "Recommended" } else if one.facts is .Some(f) { if f.tag != "" { f.tag } else { f.maker } } else { one.source }, 12.0, if best { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if best { k.text } else { k.muted })
+            endless.look.say(mut v, "name", one.title, 15.0, ui.FACE_SEMIBOLD, k.text)
+            endless.look.note(mut v, "about", one.about, k)
+        }
+        line_of(s, mut v, "memory", "Memory it needs", all, k) { mut v, one =>
+            let need = endless.models.need(one.size, small)
+            cell(mut v, if need > 0 { "About ${endless.models.roughly(need)}" } else { "" }, all.len() > 1 && need > 0 && need == least, k)
+        }
+        line_of(s, mut v, "fits", "Fits this computer", all, k) { mut v, one =>
+            let need = endless.models.need(one.size, small)
+            cell(mut v, if need == 0 || s.memory == 0 { "" } else if need <= s.memory / 2 { "Yes" } else if need <= s.memory / 10 * 8 { "Only just" } else { "Too big" }, false, k)
+        }
+        line_of(s, mut v, "languages", "Languages", all, k) { mut v, one =>
+            match one.facts { .Some(f) => cell(mut v, if f.languages == 1 { "English" } else { "${f.languages}" }, all.len() > 1 && f.languages == most, k), .None => cell(mut v, "", false, k) }
+        }
+        line_of(s, mut v, "tested", "Tested in this app", all, k) { mut v, one => match one.facts { .Some(f) => cell(mut v, if f.tested { "Yes" } else { "Not yet" }, false, k), .None => cell(mut v, "", false, k) } }
+        line_of(s, mut v, "licence", "Licence", all, k) { mut v, one => match one.facts { .Some(f) => cell(mut v, f.licence, false, k), .None => cell(mut v, "", false, k) } }
+        line_of(s, mut v, "act", "", all, k) { mut v, one =>
+            if one.used { v.row("used", ui.Box { gap: 8.0, align: .Center, h: ui.Sizing.Fixed { pt: 28.0 } }) { mut v => endless.look.dot(mut v, "dot", k.accent); endless.look.title(mut v, "name", "In use", k) } }
+            else if one.offer is .Some(i) {
+                let state = if i < s.offers.len() { s.offers[i].clone() } else { "" }
+                let f = endless.models.all_offers()[i].file.clone()
+                if state.starts_with("failed ") { endless.look.note(mut v, "failed", state[7..], k) }
+                endless.look.button(mut v, "get", if endless.fetch.busy(state) { "Stop${endless.fetch.percent(state)}" } else { "Download ${endless.models.bytes(one.size)}" }, .Plain, k, .GetModel(move f))
+            } else { endless.look.button(mut v, "use", "Use", if match one.facts { .Some(f) => f.tested && f.featured, .None => false } { .Main } else { .Plain }, k, if small { .TakeModel(one.path.clone()) } else { .TakeChat { file: one.path.clone(), address: "", name: "" } }) }
+        }
+    }
+    v.row("more", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.col("words", ui.Box {}) { mut v => endless.look.note(mut v, "about", "Memory is an estimate. Models come from Hugging Face, and by downloading one you accept its licence.", k) }
+        endless.look.button(mut v, "all", if more == 0 { "All models" } else if more == 1 { "See 1 more model" } else { "See $more more models" }, .Plain, k, if (small && s.page == .Model) || (!small && s.page == .Ai) { .Compare(0) } else { .Go(if small { .Model } else { .Ai }) })
+    }
+}
+
+/// One line of the table: what it is about, and a cell for each model.
+priv fn line_of(s: State, mut v: ui.View<Msg>, key: str, name: str, all: Vec<Column>, k: endless.look.Look, body: |mut ui.View<Msg>, Column| -> ()) {
+    v.col(key, ui.Box {}) { mut v =>
+        if key != "top" { endless.look.line(mut v, "line", k) }
+        v.row("row", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+            v.col("name", ui.Box { w: endless.look.pt(132.0), pad: ui.Insets { left: 14.0, top: 11.0, right: 0.0, bottom: 11.0 } }) { mut v => endless.look.note(mut v, "text", name, k) }
+            for i in 0..all.len() {
+                // The column of the model in use is one lighter stripe from top to bottom.
+                let st = if all[i].used { v.style(ui.Style { bg: .Some(k.hover) }) } else { v.style(ui.Style {}) }
+                v.col("cell$i", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.xy(12.0, 11.0), style: st }) { mut v => body(mut v, all[i]) }
+            }
+        }
+    }
+}
+
+priv fn cell(mut v: ui.View<Msg>, text: str, best: bool, k: endless.look.Look) {
+    if text == "Yes" {
+        v.row("yes", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            endless.look.icon(mut v, "tick", "\u{E73E}", 11.0, k.text)
+            endless.look.say(mut v, "text", text, 13.0, ui.FACE_REGULAR, k.muted)
+        }
+        return
+    }
+    endless.look.say(mut v, "text", if text == "" { "Not known" } else { text }, 13.0, if best { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if best { k.text } else { k.muted })
+}
+
+priv fn models(s: State, mut v: ui.View<Msg>, chosen: str, k: endless.look.Look) {
+    let typed = s.model_search.trim().clone()
+    let wanted = endless.text.lower(typed).split_whitespace()
+    let list: Vec<endless.ai.Model> = []
+    let exact = false
+    for one in s.models {
+        if one.id == typed { exact = true }
+        if (s.quick && one.always) || !matches(one.id, "", wanted) { continue }
+        list.push(one.clone())
+    }
+    let count = list.len()
+    list.truncate(60)
+    // New or private models may be missing from the list.
+    let own = typed != "" && !typed.contains(" ") && !exact
+    if own { list.push(endless.ai.named(typed)) }
+    endless.look.note(mut v, "count", if s.list_note != "" { s.list_note.clone() } else if count > 60 { "$count models. These are the first 60; search for the others." } else if count == 0 { "No model matches." } else { endless.text.many(count, "model") }, k)
+    if list.len() == 0 { return }
+    endless.look.section(mut v, "models", "", k) { mut v =>
+        for i in 0..list.len() {
+            let id = list[i].id.clone()
+            endless.look.entry(mut v, "model$i", "", if own && i + 1 == list.len() { "Use “$id” as typed" } else { id }, if list[i].always { "Always thinks before it answers, so it is slow" } else { "" }, i == 0, k) { mut v =>
+                if id == chosen { endless.look.note(mut v, "used", "In use", k) } else { endless.look.button(mut v, "use", "Use", .Plain, k, .UseModel(id.clone())) }
+            }
+        }
+    }
+}
+
+// ---- Look -----------------------------------------------------------------------------------------
+
+priv fn looks(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.note(mut v, "about", if s.theme.contrast { "A Windows contrast theme is on, so its colours are used. Your choice here comes back when you turn it off." } else { "For the suggestions, these settings and the rewriting window." }, k)
+    endless.look.section(mut v, "sample", "Suggestions", k) { mut v => v.col("in", ui.Box { pad: ui.Insets.all(16.0) }) { mut v => preview(s, mut v, k) } }
+    endless.look.section(mut v, "theme", "Theme", k) { mut v =>
+        v.row("choices", ui.Box { gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            for i in 0..THEMES.len() { let one = THEMES[i]; endless.look.choice(mut v, one.0, one.1, s.settings.theme == one.0, k, .Theme(i)) }
+        }
+    }
+    endless.look.section(mut v, "colour", "Colour", k) { mut v =>
+        v.col("in", ui.Box { gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.row("choices", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                for one in endless.theme.COLOURS {
+                    let here = s.settings.colour == one.0
+                    let c = endless.look.rgb(one.1)
+                    let ring = v.style(ui.Style { border: .Some(if here { k.text } else { ui.Color.clear() }), border_w: 2.0, corners: .Circle, pad: ui.Insets.all(4.0) })
+                    v.stack(one.0, ui.Box { w: ui.Sizing.Fixed { pt: 30.0 }, h: ui.Sizing.Fixed { pt: 30.0 }, style: ring }) { mut v =>
+                        let st = v.style(ui.Style { bg: .Some(c), hover_bg: .Some(c.with_alpha(0.85)), pressed_bg: .Some(c.with_alpha(0.7)), corners: .Circle, color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR) })
+                        v.button_box("pick", endless.text.capital(one.0), .Fill, .Fill, st, .Colour(one.0.clone()))
+                        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                }
+                endless.look.choice(mut v, "windows", "Same as Windows", s.settings.colour == "windows", k, .Colour("windows"))
+            }
+            endless.look.note(mut v, "about", "Marks the highlighted word, switches and main buttons. If your Windows colour is hard to see here, it is made a little lighter or darker.", k)
+        }
+    }
+}
+
+// ---- Backup and about -----------------------------------------------------------------------------
+
+priv fn about(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    endless.look.section(mut v, "about", "About", k) { mut v =>
+        endless.look.entry(mut v, "version", "\u{E946}", "Endless Write ${VERSION}, in Blood", s.update_note, true, k) { mut v =>
+            endless.look.button(mut v, "updates", if s.update_found { "Open download page" } else { "Check for updates" }, if s.update_found { .Main } else { .Plain }, k, .Updates)
+        }
+        link(mut v, "project", "\u{E774}", "Project on GitHub", PROJECT, k)
+        link(mut v, "issues", "\u{E90A}", "Report a problem", "${PROJECT}/issues", k)
+        link(mut v, "releases", "\u{E81C}", "All versions", "${PROJECT}/releases", k)
+        link(mut v, "language", "\u{E943}", "Built with Blood", "https://github.com/anomalyco/blood", k)
+    }
+    endless.look.section(mut v, "backup", "Backup", k) { mut v =>
+        endless.look.entry(mut v, "one", "\u{E74E}", "One file with everything", "Your words, typos, shortcuts, AI styles and settings, for example for a new computer. API keys, downloaded languages and learned phrases are not in it. Restoring deletes nothing; shortcuts and styles with the same name are replaced.", true, k) { mut v =>
+            endless.look.button(mut v, "restore", "Restore…", .Plain, k, .Restore)
+            endless.look.button(mut v, "make", "Back up…", .Main, k, .Backup)
+        }
+        if s.backup_note != "" { v.col("note", ui.Box { pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 12.0 } }) { mut v => endless.look.note(mut v, "text", s.backup_note, k) } }
+    }
+    endless.look.section(mut v, "licence", "Licence", k) { mut v =>
+        endless.look.entry(mut v, "mit", "\u{E8A5}", "Free and open source, MIT licence", "The word lists come from FrequencyWords by Hermit Dave and are shared under CC BY-SA 4.0. Optional next words are made on your computer from the OpenSubtitles collection of OPUS.", true, k) { mut v =>
+            endless.look.button(mut v, "show", if s.licence { "Hide" } else { "Show" }, .Plain, k, .Licence)
+        }
+        if s.licence { v.col("text", ui.Box { pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 14.0 } }) { mut v => endless.look.note(mut v, "text", s.terms, k) } }
+        link(mut v, "cc", "\u{E8A7}", "CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/", k)
+        link(mut v, "lists", "\u{E8A7}", "FrequencyWords", "https://github.com/hermitdave/FrequencyWords", k)
+    }
+    endless.look.section(mut v, "changes", "What changed", k) { mut v =>
+        v.col("list", ui.Box { gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            for i in 0..s.changes.len() {
+                let line = s.changes[i].replace("`", "")
+                v.col_ix(i, ui.Box {}) { mut v =>
+                    if line.starts_with("## ") { endless.look.say(mut v, "text", "Version ${line[3..]}", 13.0, ui.FACE_SEMIBOLD, k.text) }
+                    else if line.starts_with("- ") { endless.look.note(mut v, "text", "•  ${line[2..]}", k) }
+                }
+            }
+        }
+    }
+}
+
+/// A line that opens a page in the browser.
+priv fn link(mut v: ui.View<Msg>, key: str, glyph: str, name: str, address: str, k: endless.look.Look) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), pressed_bg: .Some(k.press) })
+    v.col(key, ui.Box {}) { mut v =>
+        endless.look.line(mut v, "line", k)
+        v.row("row", ui.Box { gap: 12.0, align: .Center, h: ui.Sizing.Fixed { pt: 42.0 }, pad: ui.Insets.xy(14.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Open(address.clone()))
+            endless.look.icon(mut v, "icon", glyph, 15.0, k.muted)
+            v.col("name", ui.Box {}) { mut v => endless.look.title(mut v, "name", name, k) }
+            endless.look.icon(mut v, "go", "\u{E8A7}", 12.0, k.muted)
+        }
+    }
+}

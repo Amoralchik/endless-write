@@ -1,0 +1,82 @@
+/// Styles, practice, AI answers and versions.
+namespace endless.window
+
+priv fn typo(typed: str, meant: str, count: i64) -> endless.store.Typo { endless.store.Typo { typed: typed.clone(), meant: meant.clone(), count, rival: 0 } }
+
+test "a later version is found, whatever its length" {
+    assert newer("v1.10", "1.9") && newer("2", "1.5") && newer("v1.5.1", "1.5")
+    assert !newer("v1.5", "1.5") && !newer("v1.5.0", "1.5") && !newer("", "1.5") && !newer("nightly", "1.5")
+    assert newer("v1.6-blood", "1.5.1-blood") && !newer("v1.5.1-blood", "1.5.1-blood")
+}
+
+test "only releases of this version count" {
+    let all = std.json.Value.parse("[{\"tag_name\":\"v1.7\"},{\"tag_name\":\"v1.5.1-blood\"},{\"tag_name\":\"v1.6-blood\"}]") catch { _ => .Null }
+    assert newest_of(all) == "v1.6-blood"
+    assert newest_of(.Null) == ""
+}
+
+test "practice asks each word twice, and a wrong one once more" {
+    let p = endless.practice.Practice.new([typo("teh", "the", 9), typo("recieve", "receive", 2)], 5)
+    assert p.total() == 4 && !p.hidden() && p.current().meant == "the"
+    assert p.answer("The ") && !p.answer("recieve") && p.answer("receive")
+    assert p.total() == 5 && p.hidden()
+    while !p.done() { assert p.answer(p.current().meant) }
+    assert p.tries == 5 && p.right == 4
+}
+
+test "an answer of Anthropic arrives in pieces" {
+    let a = endless.ai.Answer {}
+    a.take("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel", true)
+    a.take("lo\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n", true)
+    a.finish(true)
+    assert a.text == "Hello"
+}
+
+test "an answer of the others arrives in pieces, also inside a letter" {
+    let a = endless.ai.Answer {}
+    let all = std.bytes.of_str("data: {\"choices\":[{\"delta\":{\"content\":\"Привіт\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+    for b in all { a.take([b], false) }
+    a.finish(false)
+    assert a.text == "Привіт"
+}
+
+test "what small models add is taken off" {
+    assert endless.ai.tidy("<think>hm</think>\n<text>\nHi\n</text>").trim() == "Hi"
+    assert endless.ai.tidy("<think>still busy") == "" && endless.ai.tidy("a <text> b") == "a <text> b"
+}
+
+test "spaces and line endings around a text stay" {
+    assert endless.ai.fit("  one\r\ntwo\r\n", "ONE\nTWO") == "  ONE\r\nTWO\r\n"
+    assert endless.ai.fit("a\nb", "A\nB") == "A\nB" && endless.ai.fit("a", "A\nB") == "A\r\nB"
+}
+
+test "only something like a key becomes a header" {
+    assert endless.ai.is_key("sk-ant-0123456789") && !endless.ai.is_key("short") && !endless.ai.is_key("sk-ant-01234\r\nHost: x") && !endless.ai.is_key("ключ-ключ-ключ")
+}
+
+test "fixes go in where the mistakes were" {
+    let flaws: Vec<endless.proofreader.Flaw> = [
+        endless.proofreader.Flaw { kind: .Spelling, start: 2, end: 5, old: "тех", choices: ["тих"], chosen: .Some(0) }
+        endless.proofreader.Flaw { kind: .Comma, start: 7, end: 7, old: "", choices: [","], chosen: .Some(0) }
+        endless.proofreader.Flaw { kind: .Spelling, start: 8, end: 9, old: "c", choices: ["d"] }
+    ]
+    assert endless.proofreader.apply("я тех b c\r\n", flaws) == "я тих b, c\r\n"
+}
+
+test "words of a text are found without files, and with their apostrophes" {
+    let cs = endless.text.chars("don't open file.txt or well-known п'ять_x (ok)")
+    let out: Vec<str> = []
+    for s in endless.proofreader.words(cs) { out.push(endless.text.from_chars(cs[s.from..s.to])) }
+    assert std.text.join(out, " ") == "don't open file or well known п ok"
+}
+
+test "a style file that is damaged is not used" {
+    assert endless.styles.parse("[{\"name\":\"A\",\"text\":\"B\"}]") is .Some(_)
+    assert endless.styles.parse("[{") is .None
+}
+
+test "the reminder for small models" {
+    assert endless.ai.reminder("Привіт, я прийду завтра").contains("in Ukrainian,")
+    assert endless.ai.reminder("ЁЛКА, это мы").contains("in Russian,")
+    for odd in ["Hello", "привет", "тры браты і сын"] { assert endless.ai.reminder(odd).contains("Do not translate it") }
+}

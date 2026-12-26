@@ -1,0 +1,41 @@
+/// What Windows accessibility says about the text box that has the keyboard.
+namespace endless.field
+
+pub struct Field {
+    pub editable: bool = false
+    pub password: bool = false
+    /// Height 0 when it is unknown.
+    pub caret: endless.offer.Spot = endless.offer.Spot {}
+    /// Up to 64 characters of the current line. `.None` when it cannot be read.
+    pub before: Option<str> = .None
+    pub letter_after: bool = false
+    /// Some text is certainly selected.
+    pub has_selection: bool = false
+    /// The end of it. Height 0 when it is unknown.
+    pub selected: endless.offer.Spot = endless.offer.Spot {}
+    window: i64 = 0
+    box: i64 = 0
+}
+
+/// Slow apps can take a while to answer, so never call this from the thread that answers for the keys.
+pub fn inspect() -> Field needs { endless.win.Win } {
+    let n: Vec<i64> = Vec.filled<i64>(13, 0)
+    let room = Vec.zeroed_u8(1024)
+    let length = std.num.min(endless.win.Win.inspect(mut n, mut room).to_u64(), 1024)
+    Field {
+        editable: n[0] != 0, password: n[1] != 0, caret: endless.offer.Spot { x: n[2], y: n[3], height: n[4] }
+        before: if n[5] != 0 { .Some(std.text.from_utf8_lossy(room[0..length])) } else { .None }
+        letter_after: n[6] != 0, has_selection: n[7] != 0
+        selected: endless.offer.Spot { x: n[8], y: n[9], height: n[10] }, window: n[11], box: n[12]
+    }
+}
+
+/// Whether the other one is the same text box as this, as far as Windows can tell.
+pub fn Field.same(f: Field, other: Field) -> bool { f.window == other.window && (f.box == 0 || other.box == 0 || f.box == other.box) }
+
+/// Whether the text before the caret ends like this. Some apps curl quotes.
+pub fn Field.ends(f: Field, text: str) -> bool {
+    match f.before { .Some(b) => b.replace("’", "'").ends_with(text.replace("’", "'")), .None => false }
+}
+
+pub fn app() -> str needs { endless.win.Win } { endless.win.text_of { mut out => endless.win.Win.app(mut out) } }

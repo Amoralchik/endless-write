@@ -1,0 +1,137 @@
+/// Runs one model file for rewriting, in a program of its own without a window: the rewriting window closes after each
+/// text, but loading a large model takes a while, so it stays for some minutes. Two small files connect them: the wish
+/// says which model is wanted, and the state says how far it is and how to ask it.
+namespace endless.host
+
+/// Milliseconds without work. Large models take a lot of memory.
+priv const IDLE: i64 = 300000
+/// The same when Endless Write itself does not run.
+priv const ALONE: i64 = 60000
+/// To load a model.
+priv const LONGEST: i64 = 180000
+
+pub const BROKEN: str = "llama.cpp could not load this model. There may not be enough memory for it, or your llama.cpp is too old for it. Choose a smaller model, or get a newer llama.cpp."
+
+priv fn wish_path(folder: str) -> str { endless.files.join(folder, "rewrite.wish") }
+priv fn state_path(folder: str) -> str { endless.files.join(folder, "rewrite.state") }
+
+/// Which model, with which llama.cpp, the number of the question, and when it was used last.
+priv struct Wish { file: str, runtime: str, ask: i64, used: i64 }
+
+priv fn wish(text: str) -> Option<Wish> {
+    let l = text.lines()
+    if l.len() < 4 { return .None }
+    .Some(Wish { file: l[0].clone(), runtime: l[1].clone(), ask: std.num.parse_i64(l[2]) ?? 0, used: std.num.parse_i64(l[3]) ?? 0 })
+}
+
+// ---- Asking for it ---------------------------------------------------------------------------------
+
+pub enum Stand { Loading, Ready { address: str, key: str }, Failed(str) }
+
+/// Somebody who waits for a model, or works with it.
+pub struct Guest { folder: str, arguments: str, file: str, runtime: str, ask: i64, tried: i64, used: i64 }
+
+/// Starts to load a model, and returns at once.
+pub fn load(folder: str, arguments: str, file: str, runtime: str) -> Guest needs { std.sys.Fs, endless.win.Win } {
+    let now = endless.win.Win.ticks()
+    let g = Guest { folder: folder.clone(), arguments: arguments.clone(), file: file.clone(), runtime: runtime.clone(), ask: now, tried: 0, used: 0 }
+    g.keep()
+    let _ = g.stand()
+    move g
+}
+
+/// Says now and then that the model is still needed.
+pub fn Guest.keep(mut g: Guest) needs { std.sys.Fs, endless.win.Win } {
+    let now = endless.win.Win.ticks()
+    if g.used != 0 && now - g.used < 2000 { return }
+    g.used = now
+    let _ = endless.files.save(wish_path(g.folder), "${g.file}\n${g.runtime}\n${g.ask}\n$now\n")
+}
+
+pub fn Guest.stand(mut g: Guest) -> Stand needs { std.sys.Fs, endless.win.Win } {
+    let now = endless.win.Win.ticks()
+    let l = endless.files.text(state_path(g.folder)).lines()
+    if l.len() >= 6 && endless.win.Win.held("$MARK${short(g.folder)}") != 0 {
+        let mine = l[1] == g.file && l[2] == g.runtime
+        let answered = (std.num.parse_i64(l[3]) ?? 0) >= g.ask
+        if mine && l[0] == "ready" { return .Ready { address: l[4].clone(), key: l[5].clone() } }
+        if mine && l[0] == "failed" && answered { return .Failed(BROKEN.clone()) }
+        if !mine && answered { return .Failed("Another model was started. Try again.") }
+    } else if now - g.tried > 3000 {
+        g.tried = now
+        g.used = 0
+        g.keep()
+        if endless.win.Win.again("--host${g.arguments}") == 0 { return .Failed("llama.cpp could not be started. Try again.") }
+    }
+    if now - g.ask > LONGEST + 20000 { return .Failed(BROKEN.clone()) }
+    .Loading
+}
+
+/// Closes the model, so that its file can be deleted.
+pub fn stop(folder: str) needs { std.sys.Fs } { if std.sys.Fs.exists(wish_path(folder)) ?? false { let _ = endless.files.save(wish_path(folder), "stop\n") } }
+
+// ---- Running it ------------------------------------------------------------------------------------
+
+priv const MARK: str = "EndlessWriteModel."
+
+priv fn short(folder: str) -> str {
+    let out = ""
+    for c in endless.text.lower(folder).chars() { if std.text.is_alphanumeric(c) { out.push_scalar(c) } }
+    endless.text.tail(out, 60)
+}
+
+priv struct Host { folder: str, log: str, stage: str = "", now: Wish, address: str = "", key: str = "", since: i64 = 0 }
+
+priv fn Host.say(h: Host) needs { std.sys.Fs } {
+    let _ = endless.files.save(state_path(h.folder), "${h.stage}\n${h.now.file}\n${h.now.runtime}\n${h.now.ask}\n${h.address}/v1\n${h.key}\n")
+}
+
+priv fn Host.launch(mut h: Host) needs { std.sys.Fs, endless.win.Win } {
+    endless.win.Win.model_stop()
+    h.stage = "failed"
+    h.since = endless.win.Win.ticks()
+    h.address = ""
+    h.key = "-"
+    if std.sys.Fs.exists(h.now.file) ?? false {
+        // Room for the longest text and its answer. Layers go to the graphics card as far as they fit.
+        let made = endless.win.text_of { mut out => endless.win.Win.model_start(h.now.runtime, "-m \"${h.now.file}\" -c 12288 -np 1 --reasoning-budget 0", mut out) }
+        let l = made.lines()
+        if l.len() >= 2 { h.address = "http://127.0.0.1:${l[0]}"; h.key = l[1].clone(); h.stage = "starting" }
+    }
+    h.say()
+}
+
+pub fn run(folder: str, name: str) needs { std.sys.Fs, endless.win.Win } {
+    if endless.win.Win.alone("$MARK${short(folder)}") == 0 { return }
+    std.sys.Fs.remove(state_path(folder)) catch { _ => {} } // Of one that ended suddenly.
+    let h = Host { folder: folder.clone(), log: endless.files.join(folder, "endless.log"), now: Wish { file: "", runtime: "", ask: 0, used: endless.win.Win.ticks() } }
+    let looks: Vec<endless.net.Whole> = []
+    while true {
+        let text = endless.files.text(wish_path(folder))
+        if text.starts_with("stop") { break }
+        if wish(text) is .Some(new) {
+            // One from before Windows started says nothing.
+            if new.used <= endless.win.Win.ticks() + 1000 {
+                let same = new.file == h.now.file && new.runtime == h.now.runtime
+                let again = new.ask != h.now.ask
+                h.now = new.clone()
+                if !same || (again && h.stage == "failed") { looks.clear(); h.launch() } else if again { h.say() }
+            }
+        }
+        let now = endless.win.Win.ticks()
+        if h.stage == "starting" {
+            if endless.win.Win.model_alive() == 0 || now - h.since > LONGEST { endless.win.Win.model_stop(); h.stage = "failed"; h.say() }
+            else if looks.len() == 0 { looks.push(endless.net.Whole.new(endless.net.get("${h.address}/health"))) }
+            else if looks[0].step() {
+                let good = looks[0].call.status == 200
+                looks.clear()
+                if good { h.stage = "ready"; h.say(); endless.win.Win.log(h.log, "Rewriting model ready after ${now - h.since} ms") }
+            }
+        } else if h.stage == "ready" && endless.win.Win.model_alive() == 0 { h.stage = "failed"; h.say() }
+        if now - h.now.used > (if endless.win.Win.running(name) != 0 { IDLE } else { ALONE }) { break }
+        endless.win.Win.pause(if h.stage == "starting" { 100 } else { 200 })
+    }
+    endless.win.Win.model_stop()
+    std.sys.Fs.remove(state_path(folder)) catch { _ => {} }
+    std.sys.Fs.remove(wish_path(folder)) catch { _ => {} }
+}

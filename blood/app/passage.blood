@@ -1,0 +1,124 @@
+/// The text somebody wants checked or rewritten, in the app they are writing in. Blocks for a moment.
+namespace endless.passage
+
+pub struct Passage {
+    pub window: i64
+    /// Where on the screen the text is: x, y and height.
+    pub near: Vec<i64>
+    pub text: str = ""
+    /// Nothing was selected, so we selected all of the box.
+    pub whole: bool = false
+    /// The text box it came from.
+    box: endless.field.Field = endless.field.Field {}
+    /// The key that started this; it has to be up before we press keys.
+    started: u32 = 0
+    /// Why there is no text, in words for the user.
+    pub problem: str = ""
+}
+
+/// Only remembers the window, to go back to.
+pub fn nothing() -> Passage needs { endless.win.Win } {
+    let n: Vec<i64> = [0, 0, 1]
+    endless.win.Win.mouse(mut n)
+    Passage { window: endless.win.Win.foreground(), near: move n }
+}
+
+priv const MOVED: str = "The text box changed before it could be read. Click in it and try again."
+
+/// `.None` when there is nothing to say, such as in our own windows.
+pub fn take(settings: endless.settings.Settings, keys: endless.hotkey.HotKey) -> Option<Passage> needs { endless.win.Win } {
+    let p = nothing()
+    p.started = keys.vk
+    let app = endless.field.app()
+    if app == "" || app == "EndlessWriteBlood" { return .None }
+    p.problem = p.read(settings, keys, app)
+    .Some(move p)
+}
+
+priv fn Passage.read(mut p: Passage, settings: endless.settings.Settings, keys: endless.hotkey.HotKey, app: str) -> str needs { endless.win.Win } {
+    // Also protects terminals, where the copy keys would stop the running program.
+    if settings.is_blocked(app) { return "Endless Write is switched off in $app. Right-click its icon near the clock to change that." }
+    let field = endless.field.inspect()
+    if field.password { return "This is a password box, so it was not read." }
+    if !field.editable { return "Click in a text box first, then press ${keys.text()} again." }
+    if field.selected.height > 0 { p.near = [field.selected.x, field.selected.y, field.selected.height] }
+    else if field.caret.height > 0 { p.near = [field.caret.x, field.caret.y, field.caret.height] }
+    if endless.win.Win.released(p.started) == 0 { return "Let go of the keys and press ${keys.text()} once more." }
+    let caret_only = field.before is .Some(_)
+    let selected = field.has_selection
+    p.box = move field
+    // Waiting for the keys takes a moment, and a password box may have the keyboard by now.
+    if !p.there() { return MOVED.clone() }
+    endless.win.Win.clip_save()
+    let problem = p.fetch(caret_only, selected)
+    endless.win.Win.clip_restore()
+    if problem != "" { return move problem }
+    if p.text.trim() == "" { return "There is no text here yet. Write something first." }
+    let n = endless.text.count(p.text)
+    if n > endless.ai.MAX_TEXT { return "That is ${endless.text.thousands(n)} characters; ${endless.text.thousands(endless.ai.MAX_TEXT)} is the most at once. Select a smaller piece." }
+    ""
+}
+
+priv fn Passage.fetch(mut p: Passage, caret_only: bool, selected: bool) -> str needs { endless.win.Win } {
+    // What is before the caret is only known when there is just a caret and no selection.
+    let text: Option<str> = if caret_only { .Some("") } else { copy() }
+    if text == .Some("") {
+        // Never take everything in place of a selection that could not be read.
+        if selected { text = .None }
+        else {
+            if !p.there() { return MOVED.clone() }
+            p.whole = true
+            endless.win.Win.press(0x41)
+            text = copy()
+        }
+    }
+    match text {
+        .None => "The text could not be copied. Another program may be using the clipboard. Try again."
+        .Some(t) => { if !p.there() { return MOVED.clone() }; p.text = t.clone(); "" }
+    }
+}
+
+/// "" when nothing is selected, and `.None` when it could not be read.
+priv fn copy() -> Option<str> needs { endless.win.Win } {
+    let room = Vec.zeroed_u8(65536)
+    let n = endless.win.Win.copy(mut room)
+    if n < 0 { return .None }
+    if n.to_u64() > room.len() { return .Some(endless.win.text_of { mut out => endless.win.Win.clipboard(mut out) }) }
+    .Some(std.text.from_utf8_lossy(room[0..n.to_u64()]))
+}
+
+/// Puts the new text in place of the old, unless the old is no longer there.
+pub fn Passage.replace(p: Passage, fresh: str) -> bool needs { endless.win.Win } {
+    if endless.win.Win.go_back(p.window) == 0 || endless.win.Win.released(p.started) == 0 || !p.there() { return false }
+    endless.win.Win.clip_save()
+    let done = p.paste(fresh)
+    endless.win.Win.clip_restore()
+    done
+}
+
+priv fn Passage.paste(p: Passage, fresh: str) -> bool needs { endless.win.Win } {
+    if p.whole { endless.win.Win.press(0x41) }
+    if copy() != .Some(p.text.clone()) { return false }
+    if endless.win.Win.clip_put(fresh, 1) == 0 || !p.there() { return false }
+    endless.win.Win.press(0x56)
+    endless.win.Win.pause(500) // Apps fetch the text in their own time.
+    true
+}
+
+/// Goes back without changes. Leaving everything selected would let the next key wipe it.
+pub fn Passage.leave(p: Passage) needs { endless.win.Win } {
+    if endless.win.Win.go_back(p.window) == 0 || !p.whole || endless.win.Win.released(p.started) == 0 { return }
+    if p.there() { endless.win.Win.press(0x27) }
+}
+
+/// Whether the keyboard is in the text box this came from. A box that just got it back needs a moment.
+priv fn Passage.there(p: Passage) -> bool needs { endless.win.Win } {
+    for i in 0..10 {
+        if i > 0 { endless.win.Win.pause(50) }
+        if endless.win.Win.foreground() != p.window { return false }
+        let now = endless.field.inspect()
+        if now.password { return false }
+        if p.box.same(now) { return true }
+    }
+    false
+}

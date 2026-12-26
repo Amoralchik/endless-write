@@ -1,0 +1,64 @@
+/// Requests that are on their way. Nothing waits for them: somebody asks now and then.
+namespace endless.net
+
+pub struct Call {
+    priv id: i64
+    pub status: i64 = 0
+    /// How long the answer will be, or less than 1 when nobody said.
+    pub length: i64 = 0
+    /// Over, one way or the other.
+    pub done: bool = false
+    /// An answer came, and all of it.
+    pub reached: bool = false
+    /// What has arrived since the last `step`.
+    pub fresh: Vec<u8> = []
+}
+
+pub fn Call.start(r: endless.ai.Request) -> Call needs { endless.win.Win } {
+    let id = endless.win.Win.http(r.method, r.address, r.headers, r.body)
+    Call { id, done: id == 0 }
+}
+
+pub fn get(address: str) -> Call needs { endless.win.Win } {
+    Call.start(endless.ai.Request { method: "GET", address: address.clone(), headers: "", body: "" })
+}
+
+pub fn Call.number(c: Call) -> i64 { c.id }
+
+pub fn Call.step(mut c: Call) needs { endless.win.Win } {
+    c.fresh.clear()
+    if c.done { return }
+    let room = Vec.zeroed_u8(65536)
+    let n: Vec<i64> = [0, 0, 0, 0]
+    while true {
+        let got = endless.win.Win.http_take(c.id, mut n, mut room).to_u64()
+        for b in room[..got] { c.fresh.push(b) }
+        c.status = n[1]
+        c.length = n[2]
+        if n[0] != 0 { c.done = true; c.reached = n[0] == 1; return }
+        if got < 65536 || c.fresh.len() > 4_000_000 { return }
+    }
+}
+
+pub fn Call.stop(mut c: Call) needs { endless.win.Win } {
+    if !c.done { endless.win.Win.http_stop(c.id) }
+    c.done = true
+}
+
+pub fn stop(move call: Call) needs { endless.win.Win } { let c = move call; c.stop() }
+
+/// A whole answer, for small ones.
+pub struct Whole { pub call: Call, priv bytes: Vec<u8> = [], pub text: str = "" }
+
+pub fn Whole.new(move call: Call) -> Whole { Whole { call: move call } }
+
+/// Answers true when it is over.
+pub fn Whole.step(mut w: Whole) -> bool needs { endless.win.Win } {
+    w.call.step()
+    if w.bytes.len() < 20_000_000 { for b in w.call.fresh { w.bytes.push(b) } }
+    if w.call.done { w.text = std.text.from_utf8_lossy(w.bytes) }
+    w.call.done
+}
+
+/// What has arrived so far, in bytes.
+pub fn Whole.size(w: Whole) -> u64 { w.bytes.len() }

@@ -1,0 +1,268 @@
+/// Which keys take a word and which reach the app. The same cases as in tests/KeyTests.cs.
+namespace endless.desk
+
+priv const TAB: i64 = 9
+priv const ENTER: i64 = 13
+priv const ESC: i64 = 0x1B
+priv const LEFT: i64 = 0x25
+priv const UP: i64 = 0x26
+priv const RIGHT: i64 = 0x27
+priv const DOWN: i64 = 0x28
+
+priv fn ready(accept: str, text: str) -> Desk {
+    let s = endless.settings.Settings.new("")
+    s.accept = accept.clone()
+    let d = Desk.new(move s)
+    d.last_focus = 1
+    d.typing.reset(true, false)
+    for c in endless.text.chars(text) { d.typing.type_char(c) }
+    move d
+}
+
+priv fn plain(vk: i64) -> Key { Key { vk, focus: 1 } }
+
+priv fn words(d: Desk, word: str, old: str, list: Vec<str>) -> endless.offer.Offer {
+    let fresh: Vec<str> = []
+    for w in list { fresh.push("$w ") }
+    endless.offer.Offer { version: d.typing.version, word: word.clone(), old: old.clone(), words: list.clone(), fresh: move fresh }
+}
+
+/// "S" for each key that is kept from the app and "p" for each that reaches it, then what the text became.
+priv fn press(mut d: Desk, keys: [i64]) -> str {
+    let out = ""
+    let held: Set<i64> = Set.new()
+    for vk in keys {
+        let k = plain(vk)
+        k.held = held.contains(vk)
+        if d.key_down(k) { let _ = held.insert(vk); out.push("S") } else { out.push("p") }
+    }
+    "$out ${d.typing.take().line}"
+}
+
+priv fn run(accept: str, text: str, misspelled: bool, stale: bool, arrows: bool, keys: [i64]) -> str {
+    let d = ready(accept, text)
+    d.settings.arrows = arrows
+    let o = words(d, text, text, ["first", "second"])
+    o.misspelled = misspelled
+    if stale { d.typing.type_char('z') }
+    d.shown = .Some(move o)
+    press(mut d, keys)
+}
+
+priv fn asked(d: Desk) -> str {
+    let out = ""
+    for a in d.asks {
+        match a {
+            .Consider(s, _) => out.push("?${s.line};")
+            .Study(l) => out.push("${if l.counting { "count" } else { "learn" }} ${l.text[l.from..]};")
+            .Picked(w) => out.push("picked $w;")
+            .Corrected(t, m, end) => out.push("$t>$m$end;")
+            .Undone(w) => out.push("undone $w;")
+            .Added(w) => out.push("added $w;")
+            .Hidden => {}
+            .Reload => {}
+            .Quit => {}
+        }
+    }
+    move out
+}
+
+test "each key that can take a word takes only the words it should" {
+    assert run("tab", "incre", true, false, false, [TAB]) == "S first "
+    assert run("tab", "incre", true, false, false, [ENTER]) == "p "
+    assert run("enter", "incre", true, false, false, [ENTER]) == "S first "
+    assert run("enter", "hello", false, false, false, [ENTER]) == "p "
+    assert run("enter", "incre", true, false, false, [TAB]).starts_with("p")
+    assert run("tab-enter", "hello", false, false, false, [TAB]) == "S first "
+    assert run("tab-enter", "incre", true, false, false, [ENTER]) == "S first "
+    assert run("right", "incre", true, false, false, [RIGHT]) == "S first "
+    assert run("none", "incre", true, false, false, [TAB]).starts_with("p")
+}
+
+test "a held Enter that took a word does not send the message" {
+    assert run("enter", "incre", true, false, false, [ENTER, ENTER]) == "SS first "
+    assert run("enter", "incre", true, false, false, [ESC, ENTER]) == "Sp "
+    assert run("enter", "incre", true, true, false, [ENTER]) == "p "
+}
+
+test "Up enters the strip whatever key takes words" {
+    for a in endless.settings.ACCEPT {
+        assert run(a, "hello", false, false, false, [UP, RIGHT, ENTER]) == "SSS second "
+        assert run(a, "hello", false, false, false, [UP, ENTER]) == "SS first "
+    }
+    assert run("tab", "hello", false, false, false, [RIGHT]) == "p "
+    assert run("tab", "hello", false, false, false, [UP, RIGHT, TAB]) == "SSS second "
+}
+
+test "arrows choose directly when the user wants that" {
+    assert run("tab", "hello", false, false, true, [RIGHT, ENTER]) == "SS second "
+    assert run("tab", "hello", false, false, true, [RIGHT, TAB]) == "SS second "
+    assert run("enter", "hello", false, false, true, [LEFT, ENTER]) == "SS second "
+    assert run("tab", "hello", false, false, true, [RIGHT, LEFT, ENTER]) == "SSS first "
+    assert run("tab", "hello", false, false, true, [ESC, LEFT]) == "Sp "
+    assert run("tab", "hello", false, false, true, [RIGHT, DOWN, TAB]) == "SSS first "
+    assert run("tab", "incre", true, true, true, [RIGHT]) == "p "
+    assert run("right", "incre", true, false, true, [RIGHT]) == "S first "
+}
+
+test "Tab before the words are ready takes the first one when it comes" {
+    let d = ready("tab", "becus")
+    d.shown = .Some(words(d, "becus", "becus", ["because"]))
+    d.typing.type_char('e')
+    assert d.key_down(plain(TAB))
+    d.show(.Some(words(d, "becuse", "becuse", ["because"])))
+    assert d.typing.take().line == "because "
+}
+
+test "Backspace takes an automatic fix back, and the word stays that way" {
+    let d = ready("tab", "Becuse ")
+    let o = words(d, "Becuse", "Becuse ", ["Because"])
+    o.misspelled = true
+    o.meant = ["because"]
+    d.correct(o)
+    assert d.typing.take().line == "Because "
+    assert !asked(d).contains(">")
+    d.asks.clear()
+    assert press(mut d, [8]) == "S Becuse "
+    assert asked(d).contains("undone Becuse;")
+    o.version = d.typing.version
+    d.correct(o)
+    assert d.typing.take().line == "Becuse "
+    d.fix_again("becuse")
+    d.correct(o)
+    assert d.typing.take().line == "Because "
+}
+
+test "a refused comma is no spelling, so it is not kept as a word" {
+    let d = ready("tab", "хочу чтобы ")
+    let o = words(d, "хочу чтобы", "хочу чтобы ", ["хочу, чтобы"])
+    o.punctuation = true
+    d.correct(o)
+    assert d.typing.take().line == "хочу, чтобы "
+    d.asks.clear()
+    assert press(mut d, [8]) == "S хочу чтобы "
+    assert !asked(d).contains("undone")
+}
+
+test "only corrections by hand are learned" {
+    for end in ["", " "] {
+        let d = ready("tab", "Becuse$end")
+        let o = words(d, "Becuse", "Becuse$end", ["Because"])
+        o.misspelled = true
+        o.meant = ["because"]
+        d.shown = .Some(move o)
+        let _ = press(mut d, [TAB])
+        assert asked(d).contains("picked Because;Becuse>because${end == " "};")
+    }
+}
+
+test "a guess at the next word leaves the arrows alone and is not kept as a word" {
+    let d = ready("tab", "see ")
+    d.settings.arrows = true
+    let o = words(d, "", "", ["you", "it"])
+    o.next = true
+    d.shown = .Some(o.clone())
+    assert press(mut d, [TAB]) == "S see you "
+    assert !asked(d).contains("picked")
+    let e = ready("tab", "see ")
+    e.settings.arrows = true
+    o.version = e.typing.version
+    e.shown = .Some(o)
+    assert press(mut e, [RIGHT]) == "p "
+}
+
+test "Alt with a digit takes that word, with Alt up while it is typed" {
+    let d = ready("none", "hell")
+    d.settings.punctuate = false
+    d.shown = .Some(words(d, "hell", "hell", ["one", "two", "three"]))
+    assert d.key_down(Key { vk: 0x32, focus: 1, alt: true, left_alt: true })
+    assert d.typing.take().line == "two "
+    let sent = ""
+    for k in d.keys { if k % 65536 != 8 && k % 65536 != 0 { sent.push("${k % 65536}${if k / 4294967296 % 4 >= 2 { "^" } else { "" }} ") } }
+    assert sent == "232 232^ 164^ 164 232 232^ "
+    // Held, also after Alt was let go.
+    assert d.key_down(Key { vk: 0x32, focus: 1, held: true, text: "2" })
+    assert d.typing.take().line == "two "
+}
+
+test "Alt with a digit does nothing without such a word or with other keys" {
+    for (k) in [
+        Key { vk: 0x34, focus: 1, alt: true, left_alt: true }, Key { vk: 0x61, focus: 1, alt: true, left_alt: true }
+        Key { vk: 0x31, focus: 1, alt: true, ctrl: true }, Key { vk: 0x31, focus: 1, alt: true, shift: true }, Key { vk: 0x31, focus: 1, alt: true, win: true }
+    ] {
+        let d = ready("none", "hell")
+        d.shown = .Some(words(d, "hell", "hell", ["one", "two", "three"]))
+        assert !d.key_down(k)
+        assert d.keys.len() == 0
+    }
+    // The strip is about to change: the key is kept, but no word is taken.
+    let d = ready("none", "hell")
+    d.shown = .Some(words(d, "hell", "hell", ["one", "two", "three"]))
+    d.typing.type_char('z')
+    assert d.key_down(Key { vk: 0x32, focus: 1, alt: true, left_alt: true })
+    assert d.typing.take().line == "hellz"
+}
+
+test "a comma eats the space that came with a word" {
+    let d = ready("tab", "tommorow")
+    d.shown = .Some(words(d, "tommorow", "tommorow", ["tomorrow"]))
+    assert press(mut d, [TAB]) == "S tomorrow "
+    assert d.key_down(Key { vk: 0xBC, focus: 1, text: "," })
+    assert d.typing.take().line == "tomorrow,"
+}
+
+test "saved text is not learned, and what is around it is" {
+    let d = ready("tab", "send addr")
+    d.settings.learn_phrases = true
+    let o = words(d, "addr", "addr", ["1 Main St"])
+    o.shortcut = true
+    d.shown = .Some(move o)
+    let _ = press(mut d, [TAB])
+    for c in endless.text.chars("by noon") { d.typing.type_char(c) }
+    let _ = press(mut d, [ENTER])
+    let all = asked(d)
+    assert all.contains("learn send ;")
+    assert all.contains("learn by noon;")
+    assert !all.contains("Main")
+}
+
+test "nothing is shown or taken while the app rests" {
+    let d = ready("tab", "hell")
+    d.rest(false, true)
+    d.show(.Some(words(d, "hell", "hell", ["hello"])))
+    assert d.shown is .None
+}
+
+test "taking a word typed on the wrong layout switches the layout" {
+    let d = ready("tab", "ghbdtn")
+    let o = words(d, "ghbdtn", "ghbdtn", ["привет"])
+    o.switch_to = 42
+    d.shown = .Some(move o)
+    assert press(mut d, [TAB]) == "S привет "
+    assert d.switch_to == 42
+}
+
+test "an emoji is typed as the two halves Windows wants" {
+    let d = ready("tab", "a")
+    d.shown = .Some(words(d, "a", "a", ["😀"]))
+    let _ = press(mut d, [TAB])
+    assert d.keys.any({ k => k / 65536 % 65536 == 0xD83D })
+    assert d.keys.any({ k => k / 65536 % 65536 == 0xDE00 })
+}
+
+test "the same words arriving again, because the text box moved, keep the choice" {
+    let d = ready("tab", "hello")
+    let o = words(d, "hello", "hello", ["first", "second"])
+    d.shown = .Some(o.clone())
+    let _ = press(mut d, [UP, RIGHT])
+    o.caret.x = 40
+    d.show(.Some(o.clone()))
+    assert d.choosing && d.selected == 1
+    assert press(mut d, [ENTER]) == "S second "
+    // Other words start anew.
+    let e = ready("tab", "hello")
+    e.shown = .Some(words(e, "hello", "hello", ["first", "second"]))
+    let _ = press(mut e, [UP, RIGHT])
+    e.show(.Some(words(e, "hello", "hello", ["third", "fourth"])))
+    assert !e.choosing && e.selected == 0
+}

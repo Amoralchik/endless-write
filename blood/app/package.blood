@@ -1,0 +1,13 @@
+/// Endless Write: suggestions while you type, anywhere in Windows.
+Package {
+    name: "endless"
+    entry: "endless.main"
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "regex" }]
+    ffi: Ffi {
+        symbols: ["ew_*"]
+        windows: Link {
+            c_sources: ["native/text.c", "native/desk.c", "native/field.c", "native/net.c", "native/ask.c", "native/passage.c", "native/box.c", "native/model.c"]
+            libs: ["ole32", "oleaut32", "uuid", "crypt32", "user32", "advapi32", "gdi32", "shell32", "oleacc", "winhttp", "comdlg32", "dwmapi"]
+        }
+    }
+}

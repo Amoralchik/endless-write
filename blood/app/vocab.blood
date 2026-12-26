@@ -1,0 +1,227 @@
+/// Words with frequencies in a prefix tree. One search finds completions, corrections and completions of a
+/// misspelled beginning ("definat" finds "definitely").
+namespace endless.vocab
+
+priv const TOP: u64 = 6
+
+/// Apostrophes and ё are often left out, so words are indexed without them.
+pub fn key(word: str) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(word.len())
+    for c in std.text.lower(word).chars() {
+        if c == 0x27 || endless.text.is_curly(c) { continue }
+        out.push(if c == 0x451 { 0x435 } else { c })
+    }
+    move out
+}
+
+pub fn starts_with(long: [u32], start: [u32]) -> bool {
+    if long.len() < start.len() { return false }
+    for i in 0..start.len() { if long[i] != start[i] { return false } }
+    true
+}
+
+@derive(Copy)
+priv struct Node {
+    letter: u32 = 0
+    child_at: u32 = 0
+    child_count: u32 = 0
+    word_at: u32 = 0
+    word_count: u32 = 0
+    best_at: u32 = 0
+    best_count: u32 = 0
+}
+
+@derive(Copy)
+pub struct Hit {
+    pub word: u32
+    /// log10 of the word's count
+    pub frequency: f64
+    /// typing-mistake cost of the part already typed
+    pub cost: f32
+    /// letters the word has beyond the part already typed
+    pub remaining: u32
+}
+
+priv struct Entry { key: Vec<u32>, word: u32 }
+
+pub struct Vocabulary {
+    pub words: Vec<str>
+    pub frequencies: Vec<f64>
+    /// All counts together.
+    pub total: f64 = 0.0
+    priv lengths: Vec<u32>
+    priv exact: Map<str, u32>
+    priv nodes: Vec<Node>
+    priv node_words: Vec<u32>
+    priv node_best: Vec<u32>
+}
+
+/// File format: one "word count" per line, any order.
+pub fn Vocabulary.parse(text: str) -> Vocabulary {
+    let v = Vocabulary {
+        words: [], frequencies: [], lengths: [], exact: Map.new(), nodes: [], node_words: [], node_best: []
+    }
+    let entries: Vec<Entry> = []
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        let start = at
+        let end = std.bytes.next_line(bytes, mut at)
+        if start == end || bytes[start] == '#' { continue }
+        let space = end
+        while space > start && bytes[space - 1] != ' ' { space -= 1 }
+        if space <= start + 1 { continue }
+        let count = std.num.parse_f64(text[space..end]) catch { std.Malformed { .. } => continue }
+        let word = text[start..space - 1].trim()
+        if !letters(word) || v.exact.contains(word) { continue }
+        let number = v.words.len().to_u32()
+        let k = key(word)
+        v.lengths.push(k.len().to_u32())
+        entries.push(Entry { key: move k, word: number })
+        let counted = std.f64.max(1.0, count)
+        v.frequencies.push(std.f64.log10(counted))
+        v.total += counted
+        v.exact.insert(word.clone(), number)
+        v.words.push(move word)
+    }
+    entries.sort_by { (a: Entry, b: Entry) -> Ordering => compare(a.key, b.key) }
+    v.nodes.push(Node {})
+    v.build(entries, 0, entries.len(), 0, 0)
+    move v
+}
+
+priv fn letters(word: str) -> bool {
+    let n: u64 = 0
+    for c in word.chars() {
+        if !endless.text.is_letter(c) && c != 0x27 { return false }
+        n += 1
+    }
+    n > 0 && n <= 40
+}
+
+priv fn compare(a: [u32], b: [u32]) -> Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n { if a[i] != b[i] { return a[i].cmp(b[i]) } }
+    a.len().cmp(b.len())
+}
+
+/// Fills in one node, whose place is there already, and everything below it.
+priv fn Vocabulary.build(mut v: Vocabulary, entries: Vec<Entry>, first: u64, to: u64, depth: u64, node: u64) {
+    let from = first
+    let best: Vec<u32> = []
+    v.nodes[node].word_at = v.node_words.len().to_u32()
+    while from < to && entries[from].key.len() == depth {
+        v.node_words.push(entries[from].word)
+        best.push(entries[from].word)
+        from += 1
+    }
+    v.nodes[node].word_count = best.len().to_u32()
+
+    // Children sit next to each other, so make room for all of them before going down.
+    let starts: Vec<u64> = []
+    let i = from
+    while i < to {
+        starts.push(i)
+        let c = entries[i].key[depth]
+        while i < to && entries[i].key[depth] == c { i += 1 }
+    }
+    let child_at = v.nodes.len()
+    v.nodes[node].child_at = child_at.to_u32()
+    v.nodes[node].child_count = starts.len().to_u32()
+    for start in starts { v.nodes.push(Node { letter: entries[start].key[depth] }) }
+    for n in 0..starts.len() {
+        let end = if n + 1 < starts.len() { starts[n + 1] } else { to }
+        v.build(entries, starts[n], end, depth + 1, child_at + n)
+        let child = v.nodes[child_at + n]
+        for b in 0..child.best_count { best.push(v.node_best[(child.best_at + b).to_u64()]) }
+    }
+    let f = v.frequencies.view_of()
+    best.sort_by { (a: u32, b: u32) -> Ordering =>
+        let x = f[a.to_u64()]
+        let y = f[b.to_u64()]
+        if x > y { .Less } else if x < y { .Greater } else { a.cmp(b) }
+    }
+    best.truncate(TOP)
+    v.nodes[node].best_at = v.node_best.len().to_u32()
+    v.nodes[node].best_count = best.len().to_u32()
+    for b in best { v.node_best.push(b) }
+}
+
+pub fn Vocabulary.contains(v: Vocabulary, word: str) -> bool { v.exact.contains(word) }
+
+pub fn Vocabulary.sample(v: Vocabulary) -> str { if v.words.len() > 0 { v.words[0].clone() } else { "" } }
+
+/// Every candidate within the given mistake cost. A word can appear more than once.
+pub fn Vocabulary.search(v: Vocabulary, costs: endless.typos.Costs, typed: str, max_cost: f32) -> Vec<Hit> {
+    let found: Vec<Hit> = []
+    let k = key(typed)
+    if k.len() == 0 { return move found }
+    let rows: Vec<f32> = []
+    endless.typos.first_row(k, mut rows)
+    let root = v.nodes[0]
+    for i in 0..root.child_count { v.walk(costs, (root.child_at + i).to_u64(), 0, k, 1, max_cost, mut rows, mut found) }
+    move found
+}
+
+priv fn Vocabulary.walk(
+    v: Vocabulary, costs: endless.typos.Costs, at: u64, before: u32, k: [u32], depth: u64, max_cost: f32,
+    mut rows: Vec<f32>, mut found: Vec<Hit>,
+) {
+    let node = v.nodes[at]
+    let width = k.len() + 1
+    while rows.len() < (depth + 1) * width { rows.push(0.0) }
+    let best = costs.next_row(k, node.letter, before, depth, mut rows)
+    let cost = rows[depth * width + k.len()]
+    if cost <= max_cost {
+        for i in 0..node.word_count { found.push(v.hit(v.node_words[(node.word_at + i).to_u64()], cost, 0)) }
+        for i in 0..node.best_count {
+            let word = v.node_best[(node.best_at + i).to_u64()]
+            let length = v.lengths[word.to_u64()].to_u64()
+            found.push(v.hit(word, cost, if length > depth { length - depth } else { 0 }))
+        }
+    }
+    // A swap can still recover one row later, so allow for it before giving up.
+    if std.f32.min(best, endless.typos.row_min(rows, depth - 1, width) + endless.typos.SWAP) > max_cost { return }
+    for i in 0..node.child_count {
+        v.walk(costs, (node.child_at + i).to_u64(), node.letter, k, depth + 1, max_cost, mut rows, mut found)
+    }
+}
+
+priv fn Vocabulary.hit(v: Vocabulary, word: u32, cost: f32, remaining: u64) -> Hit {
+    Hit { word, frequency: v.frequencies[word.to_u64()], cost, remaining: remaining.to_u32() }
+}
+
+/// Lists come from texts of different sizes, so this measures against the most common word, set to 7.
+pub fn Vocabulary.commonness(v: Vocabulary, word: str) -> f64 {
+    if v.exact.contains(word) { v.scaled(v.frequency_of(word)) } else { 0.0 }
+}
+
+/// Commonness of the most common word that starts like this.
+pub fn Vocabulary.best_start(v: Vocabulary, start: str) -> f64 {
+    let at: u64 = 0
+    for c in key(start) {
+        let node = v.nodes[at]
+        let next: u64 = 0
+        for i in 0..node.child_count {
+            let child = (node.child_at + i).to_u64()
+            if v.nodes[child].letter == c { next = child }
+        }
+        if next == 0 { return 0.0 }
+        at = next
+    }
+    let node = v.nodes[at]
+    if node.best_count == 0 { return 0.0 }
+    v.scaled(v.frequencies[v.node_best[node.best_at.to_u64()].to_u64()])
+}
+
+priv fn Vocabulary.scaled(v: Vocabulary, frequency: f64) -> f64 {
+    let top = v.frequencies[v.node_best[v.nodes[0].best_at.to_u64()].to_u64()]
+    std.f64.max(0.1, frequency - top + 7.0)
+}
+
+pub fn Vocabulary.frequency_of(v: Vocabulary, word: str) -> f64 {
+    match v.exact.lookup(word) {
+        .Some(i) => v.frequencies[i.to_u64()]
+        .None => 0.0
+    }
+}

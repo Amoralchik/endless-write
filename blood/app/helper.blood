@@ -1,0 +1,453 @@
+/// The two windows that work on a whole text: one shows its mistakes and fixes them, the other rewrites it with AI.
+namespace endless.helper
+
+pub const REWRITE: str = "Rewrite with AI"
+pub const CHECK: str = "Fix my message"
+
+enum Msg {
+    Start
+    Tick
+    Style(str)
+    Tone(str)
+    Go
+    Again
+    Copy
+    Edit
+    Close
+    Choose { flaw: u64, choice: Option<u64> }
+    Learn(u64)
+    Settings(str)
+    Roll(endless.look.Pull)
+    Nothing
+}
+
+@derive(Copy, Eq) enum Step { Message, Ready, Busy, Done }
+
+struct State {
+    places: endless.advisor.Places
+    arguments: str
+    title: str
+    look: endless.look.Look
+    settings: endless.settings.Settings
+    styles: endless.styles.Styles
+    passage: endless.passage.Passage
+    step: Step = .Ready
+    note: str = ""
+    /// The text needs no more care when the window closes.
+    settled: bool = false
+
+    /// AI rewriting: something was already sent, so other choices may be sent at once too.
+    tried: bool = false
+    /// There is nowhere to send a text yet.
+    unready: bool = false
+    call: Option<endless.net.Call> = .None
+    answer: endless.ai.Answer = endless.ai.Answer {}
+    ai: endless.ai.Ai
+    since: i64 = 0
+    /// The model file that rewrites, while it is loading or working.
+    guest: Option<endless.host.Guest> = .None
+    /// Not asked yet, because the model is still loading.
+    loading: bool = false
+    /// What the chosen model can do, looked up for services with many models.
+    looking: Vec<endless.net.Whole> = []
+    known: Option<endless.ai.Model> = .None
+    /// Another look is on its way.
+    ticking: bool = false
+    plain: bool = false
+    result: str = ""
+    bar: endless.look.Bar = endless.look.Bar {}
+
+    /// Fixing.
+    flaws: Vec<endless.proofreader.Flaw> = []
+}
+
+/// What the search for mistakes says when it is done.
+struct Found { ok: bool, flaws: Vec<endless.proofreader.Flaw> }
+
+pub fn run(move places: endless.advisor.Places, arguments: str, check: bool) needs { std.sys.Fs, std.sys.Clock, endless.win.Win, std.tasks.Tasks, ui.WindowHost } {
+    let title = if check { CHECK.clone() } else { REWRITE.clone() }
+    if endless.win.Win.front(title) != 0 { return }
+    let layout = endless.win.Win.current_layout()
+    let settings = endless.settings.Settings.new(places.file("settings.txt"))
+    let _ = settings.reload()
+    let styles = endless.styles.Styles.new(places.file("my-styles.json"))
+    let _ = styles.reload()
+    let ai = endless.ai.Ai.new(settings, styles)
+    let missing = if check { "" } else { ai.missing() }
+    // Leave the text alone when there is nowhere to send it yet.
+    let taken = if missing != "" { Option.Some(endless.passage.nothing()) } else { endless.passage.take(settings, settings.keys[if check { 2 } else { 1 }]) }
+    let .Some(passage) = move taken else { return }
+    let found: std.sync.Channel<Found> = std.sync.Channel.unbounded()
+    let text = passage.text.clone()
+    let working = check && passage.problem == ""
+    scope {
+        let finder = fork { if working { search(places.clone(), text, layout, found) } }
+        let s = State {
+            look: endless.look.Look.of(endless.theme.current(settings)), places: places.clone(), arguments: arguments.clone(), title: title.clone(), settings: move settings, styles: move styles, ai: move ai
+            passage: move passage
+        }
+        // Own styles take a line for every four.
+        let height: f32 = if check { 440.0 } else { 440.0 + 40.0 * (styles_lines(s.styles.all.len()) - 1).to_f32() }
+        let least = if check { 240.0 } else { height - 60.0 }
+        if s.passage.problem != "" { s.step = .Message; s.note = s.passage.problem.clone(); height = 130.0; least = 130.0 }
+        else if missing != "" { s.step = .Message; s.unready = true; s.note = "AI rewriting is not set up yet. $missing"; height = 130.0; least = 130.0 }
+        else if check { s.step = .Busy; s.note = "Looking for mistakes…" }
+        else { s.note = "This will be sent to ${s.ai.destination()}." }
+        let end = ui.run_from(title, 660.0, height, ui.SurfaceMode.Standard { min_w_pt: 560.0, min_h_pt: least }, move s, Msg.Start, draw
+            { mut state: State, move msg: Msg, move cmds: ui.Cmds<Msg> => on(mut state, found, move msg, move cmds) }
+            { state: State, scene: ui.Scene<Msg> => put_box(state, scene) }
+            ui.key("root").child("rest").child("body")
+            { mut state: State, move now: ui.Roll => state.bar.follow(now) })
+        // Closed with Alt+F4: the text must not stay selected.
+        if !end.settled && end.passage.window != 0 && !end.unready { end.passage.leave() }
+        endless.win.Win.exit() // The search may still be busy.
+        std.tasks.Task.cancel(move finder)
+    }
+    found.release()
+}
+
+priv fn styles_lines(own: u64) -> u64 { std.num.max<u64>((own + 3) / 4, 1) }
+
+priv fn search(move places: endless.advisor.Places, text: str, layout: i64, found: std.sync.Channel<Found>) needs { std.sys.Fs, endless.win.Win } {
+    let _ = found.send(look_for(places, text, layout) catch { e => { places.log("check: $e"); Found { ok: false, flaws: [] } } })
+}
+
+priv fn look_for(places: endless.advisor.Places, text: str, layout: i64) -> Found needs { std.sys.Fs, endless.win.Win } fails { regex.Refused } {
+    let settings = endless.settings.Settings.new(places.file("settings.txt"))
+    let _ = settings.reload()
+    let store = endless.store.Store.new(places.folder)
+    store.reload()
+    let shortcuts = endless.shortcuts.Shortcuts.new(places.file("my-shortcuts.txt"))
+    let _ = shortcuts.reload()
+    let engine = endless.engine.Engine.load(places.data, places.file("languages"), settings.languages_off, move store)
+    if engine.tongues.len() == 0 { return Found { ok: false, flaws: [] } }
+    let p = endless.proofreader.Proofreader.new(move engine, move shortcuts)?
+    let rules = endless.proofreader.Rules { layout: settings.fix_layout, mixups: settings.mixups, commas: settings.punctuate }
+    Found { ok: true, flaws: p.check(text, rules, layout) }
+}
+
+// ---- What happens -----------------------------------------------------------------------------------
+
+priv fn on(mut s: State, found: std.sync.Channel<Found>, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, endless.win.Win } {
+    match move msg {
+        .Start => {
+            let _ = endless.win.Win.title_bar(s.title, if s.look.light { 1 } else { 0 })
+            endless.win.Win.place(s.title, s.passage.near)
+            if s.title == REWRITE && s.step == .Ready {
+                // Loading takes a while, so it starts before anything is sent.
+                if s.ai.file != "" { s.guest = .Some(endless.host.load(s.places.folder, s.arguments, s.ai.file, s.ai.runtime)) }
+                // Asks for the list only: no text.
+                if s.ai.service.id == "openrouter" { s.looking.push(endless.net.Whole.new(endless.net.Call.start(s.ai.list()))) }
+            }
+            if s.step == .Busy || s.looking.len() > 0 { s.ticking = true; cmds.after(std.time.millis(60), .Tick) }
+        }
+        .Tick => {
+            if s.looking.len() > 0 && s.looking[0].step() {
+                for m in endless.ai.models("openrouter", s.looking[0].text) { if m.id == s.ai.model { s.known = .Some(m.clone()) } }
+                s.looking.clear()
+            }
+            if s.title == CHECK { s.look_at_search(found) } else if s.step == .Busy { s.look_at_answer() }
+            s.ticking = s.step == .Busy || s.looking.len() > 0
+            if s.ticking { cmds.after(std.time.millis(100), .Tick) }
+        }
+        .Style(id) => { s.settings.change { mut x => x.ai_style = id.clone() }; if s.tried { s.send(mut cmds) } }
+        .Tone(id) => { s.settings.change { mut x => x.ai_tone = id.clone() }; if s.tried { s.send(mut cmds) } }
+        .Again => s.send(mut cmds)
+        .Go => {
+            if s.unready { s.settled = true; let _ = endless.win.Win.again("--settings --page ai${s.arguments}"); cmds.quit() }
+            else if s.step == .Message { s.close(mut cmds) }
+            else if s.step == .Ready { s.send(mut cmds) }
+            else if s.step == .Done { if s.title == CHECK && s.fixes() == 0 { s.close(mut cmds) } else { s.replace(mut cmds) } }
+        }
+        .Copy => {
+            let text = if s.title == CHECK { endless.proofreader.apply(s.passage.text, s.flaws).trim().clone() } else { s.draft() }
+            s.note = if endless.win.Win.clip_put(text, 0) != 0 { "Copied." } else { "Could not copy. Another program is using the clipboard." }
+        }
+        .Edit => endless.win.Win.box_focus()
+        .Close => s.close(mut cmds)
+        .Choose { flaw, choice } => { s.flaws[flaw].chosen = choice; s.note = s.advice() }
+        .Learn(flaw) => {
+            let old = s.flaws[flaw].old.clone()
+            let store = endless.store.Store.new(s.places.folder)
+            store.reload()
+            store.add(endless.text.plain(old))
+            s.flaws.retain { f => f.kind != .Spelling || f.old != old }
+            s.note = s.advice()
+        }
+        .Settings(page) => { let _ = endless.win.Win.again("--settings --page $page${s.arguments}"); s.close(mut cmds) }
+        .Roll(p) => s.bar.pull(p)
+        .Nothing => {}
+    }
+    move cmds
+}
+
+priv fn State.close(mut s: State, mut cmds: ui.Cmds<Msg>) needs { endless.win.Win } {
+    s.stop()
+    s.settled = true
+    endless.win.Win.show(s.title, 0)
+    s.passage.leave()
+    cmds.quit()
+}
+
+priv fn State.replace(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, endless.win.Win } {
+    let checking = s.title == CHECK
+    let fresh = if checking { endless.proofreader.apply(s.passage.text, s.flaws) } else { endless.ai.fit(s.passage.text, s.draft()) }
+    endless.win.Win.show(s.title, 0)
+    endless.win.Win.box_place(s.title, [])
+    if s.passage.replace(fresh) {
+        if checking { s.learn() }
+        s.settled = true
+        cmds.quit()
+        return
+    }
+    let _ = endless.win.Win.clip_put(fresh, 0)
+    endless.win.Win.show(s.title, 1)
+    s.note = "Your text changed or could not be reached, so nothing was replaced. The ${if checking { "corrected" } else { "new" }} text is copied: paste it with Ctrl+V."
+}
+
+/// The user saw these fixes and wanted them, so they count like words taken from the strip.
+priv fn State.learn(s: State) needs { std.sys.Fs } {
+    let store = endless.store.Store.new(s.places.folder)
+    store.reload()
+    for f in s.flaws { if f.kind == .Spelling { if f.chosen is .Some(i) { store.typos.learn(f.old, f.meant[i], true) } } }
+}
+
+priv fn State.look_at_search(mut s: State, answers: std.sync.Channel<Found>) {
+    match answers.try_recv() {
+        .Ok(found) => {
+            if !found.ok { s.step = .Message; s.note = "The word lists could not be loaded, so the text was not checked."; return }
+            s.flaws = found.flaws.clone()
+            s.step = .Done
+            s.note = s.advice()
+        }
+        .Err(_) => {}
+    }
+}
+
+priv fn State.fixes(s: State) -> u64 {
+    let n: u64 = 0
+    for f in s.flaws { if f.chosen is .Some(_) { n += 1 } }
+    n
+}
+
+priv fn State.advice(s: State) -> str {
+    let fixes = s.fixes()
+    let open = s.flaws.len() - fixes
+    if s.flaws.len() == 0 { "No mistakes found." }
+    else if fixes == 0 { "Nothing here is certain. Choose a fix above, or leave the text as it is." }
+    else if open == 0 { "Choose something else above, or keep your own." }
+    else if open == 1 { "1 more place may be right, so it stays as it is until you choose." }
+    else { "$open more places may be right, so they stay as they are until you choose." }
+}
+
+priv fn State.stop(mut s: State) needs { endless.win.Win } {
+    s.loading = false
+    if std.mem.replace(mut s.call, .None) is .Some(call) { endless.net.stop(call) }
+}
+
+priv fn State.send(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, endless.win.Win } {
+    s.stop()
+    s.plain = false
+    s.since = endless.win.Win.ticks()
+    s.result = ""
+    endless.win.Win.box_put(s.title, "", 0)
+    if s.ai.file != "" {
+        s.guest = .Some(endless.host.load(s.places.folder, s.arguments, s.ai.file, s.ai.runtime))
+        s.loading = true
+    } else { s.ask() }
+    if !s.ticking { s.ticking = true; cmds.after(std.time.millis(100), .Tick) }
+    s.step = .Busy
+    s.tried = true
+    s.note = s.waiting()
+}
+
+priv fn State.waiting(s: State) -> str { if s.loading { "Loading ${s.ai.model}…" } else { "Waiting for ${s.ai.destination()}…" } }
+
+priv fn State.ask(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let ai = endless.ai.Ai.new(s.settings, s.styles)
+    if ai.file != "" { ai.address = s.ai.address.clone(); ai.key = s.ai.key.clone() } // Of our own llama.cpp.
+    s.ai = move ai
+    s.answer = endless.ai.Answer {}
+    s.call = .Some(endless.net.Call.start(s.ai.rewrite(s.passage.text, s.settings.ai_style, s.settings.ai_tone, s.known.clone(), s.plain)))
+}
+
+/// "" while the model file is loading or working well.
+priv fn State.look_at_guest(mut s: State) -> str needs { std.sys.Fs, endless.win.Win } {
+    let .Some(old) = std.mem.replace(mut s.guest, .None) else { return "" }
+    let guest = move old
+    guest.keep()
+    let stand: endless.host.Stand = if s.loading { guest.stand() } else { .Loading }
+    s.guest = .Some(move guest)
+    match move stand {
+        .Loading => ""
+        .Failed(why) => { s.loading = false; move why }
+        .Ready { address, key } => { s.ai.address = move address; s.ai.key = move key; s.loading = false; s.ask(); "" }
+    }
+}
+
+priv fn State.seconds(s: State) -> str needs { endless.win.Win } {
+    let seconds = (endless.win.Win.ticks() - s.since) / 1000
+    if seconds > 0 { " $seconds s" } else { "" }
+}
+
+priv fn State.look_at_answer(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let trouble = s.look_at_guest()
+    if trouble != "" { s.step = .Ready; s.note = move trouble; return }
+    if s.loading { s.note = "${s.waiting()}${s.seconds()}"; return }
+    let .Some(call) = std.mem.replace(mut s.call, .None) else { return }
+    let anthropic = s.ai.service.id == "anthropic"
+    let now = move call
+    now.step()
+    s.answer.take(now.fresh, anthropic)
+    let sofar = endless.ai.tidy(s.answer.text)
+    if sofar != s.result { s.result = move sofar; endless.win.Win.box_put(s.title, s.result, 0) }
+    if !now.done {
+        let slow = endless.win.Win.ticks() - s.since > 5000 && (match s.known { .Some(m) => m.always, .None => false })
+        s.note = "${if s.result != "" { "Writing…" } else { s.waiting() }}${s.seconds()}${if slow { ". This model always thinks first. Settings, AI rewriting has quicker ones." } else { "" }}"
+        s.call = .Some(move now)
+        return
+    }
+    // The model may not know the setting for how much it thinks.
+    if now.status == 400 && !s.plain { s.plain = true; s.ask(); return }
+    s.answer.finish(anthropic)
+    let problem = s.answer.problem(s.ai, now.status, now.reached)
+    if problem != "" { s.step = .Ready; s.result = ""; s.note = move problem; return }
+    s.result = endless.ai.tidy(s.answer.text).trim().clone()
+    s.step = .Done
+    endless.win.Win.box_put(s.title, s.result, 1)
+    s.note = if s.result == s.passage.text.trim().replace("\r\n", "\n") { "Nothing needed changing." } else { "You can edit it before replacing." }
+}
+
+/// The rewritten text is in a box of its own, where it can be edited.
+priv fn State.boxed(s: State) -> bool { s.title == REWRITE && (s.step == .Busy || s.step == .Done) }
+
+/// The rewritten text, with what the user changed in it.
+priv fn State.draft(s: State) -> str needs { endless.win.Win } {
+    let now = endless.win.bytes_of(4096, { mut out => endless.win.Win.box_take(mut out) })
+    match now { .Some(bytes) => std.text.from_utf8_lossy(bytes).replace("\r\n", "\n"), .None => s.result.clone() }
+}
+
+/// Keeps the box over its place in the window.
+priv fn put_box(s: State, scene: ui.Scene<Msg>) needs { endless.win.Win } {
+    let at = if s.boxed() && !s.settled { scene.rect_of(ui.key("root").child("text").child("paper")) } else { Option<ui.Rect>.None }
+    let .Some(r) = at else { endless.win.Win.box_place(s.title, []); return }
+    if r.w < 40.0 || r.h < 24.0 { endless.win.Win.box_place(s.title, []); return }
+    let t = s.look
+    let n: Vec<i64> = [hundredths(r.x + 12.0), hundredths(r.y + 9.0), hundredths(r.w - 18.0), hundredths(r.h - 18.0), t.paper.to_i64(), t.ink.to_i64(), if t.light { 0 } else { 1 }]
+    endless.win.Win.box_place(s.title, n)
+}
+
+priv fn hundredths(n: f32) -> i64 { (n * 100.0).to_i64() }
+
+// ---- What the windows look like -----------------------------------------------------------------------
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let k = s.look
+    let checking = s.title == CHECK
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Close)
+    v.key(ui.KeyIn.Enter, ui.Mods {}, .Go)
+    v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Go) // From inside the text box, where Enter starts a new line.
+    let back = v.style(ui.Style { bg: .Some(k.panel) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 18.0, top: 14.0, right: 18.0, bottom: 14.0 }, style: back }) { mut v =>
+        if s.step == .Message {
+            v.col("message", ui.Box { h: .Fill }) { mut v => endless.look.title(mut v, "text", s.note, k) }
+        } else {
+            if !checking { choices(s, mut v, k) }
+            if s.boxed() {
+                // The text box of Windows lies over this. Tab comes here, and Enter goes into the text.
+                endless.look.note(mut v, "heading", "Rewritten", k)
+                v.stack("text", ui.Box { h: .Fill }) { mut v =>
+                    let paper = v.style(ui.Style { bg: .Some(k.card), hover_bg: .Some(k.card), pressed_bg: .Some(k.card), border: .Some(k.line), border_w: 1.0, radius: 8.0, color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR) })
+                    v.button_box("paper", "Edit the rewritten text", .Fill, .Fill, paper, if s.step == .Done { .Edit } else { .Nothing })
+                }
+            } else { v.row("rest", ui.Box { h: .Fill }) { mut v => v.scroll("body", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                let rewritten = !checking && s.step != .Ready
+                let fixed = checking && s.fixes() > 0
+                let heading = if rewritten { "Rewritten" } else if fixed { "With these fixes" } else if s.passage.whole { "Your text" } else { "Selected text" }
+                let text = if rewritten { s.result.clone() } else if fixed { endless.proofreader.apply(s.passage.text, s.flaws).trim().clone() } else { s.passage.text.trim().clone() }
+                endless.look.section(mut v, "text", heading, k) { mut v =>
+                    v.col("in", ui.Box { min_h: 64.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                        if text != "" { endless.look.say(mut v, "words", text.replace("\r\n", "\n"), 14.0, ui.FACE_REGULAR, k.text) }
+                    }
+                }
+                if s.flaws.len() > 0 { flaws(s, mut v, k) }
+            }
+            endless.look.bar(mut v, "bar", s.bar, k) { p => .Roll(p) } } }
+            endless.look.note(mut v, "note", s.note, k)
+        }
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if s.step == .Done && !checking { endless.look.button(mut v, "again", "Try again", .Plain, k, .Again) }
+            if s.step == .Done && (!checking || s.fixes() > 0) { endless.look.button(mut v, "copy", "Copy", .Plain, k, .Copy) }
+            v.space()
+            let only = (s.step == .Message && !s.unready) || (s.step == .Done && checking && s.fixes() == 0)
+            if !only { endless.look.button(mut v, "close", "Cancel", .Plain, k, .Close) }
+            let main = if s.unready { "Open settings" } else if s.step == .Message { "OK" } else if only { "Close" } else if checking && s.step == .Done { "Fix ${endless.text.many(s.fixes(), "mistake")}" }
+                else if checking { "Fix" } else if s.step == .Ready { "Rewrite" } else { "Replace" }
+            endless.look.button(mut v, "main", main, if s.step == .Busy { .Off } else { .Main }, k, if s.step == .Busy { .Nothing } else { .Go })
+        }
+    }
+}
+
+priv fn choices(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let own: Vec<(str, str)> = []
+    for one in s.styles.all { own.push(("${endless.styles.PREFIX}${one.name}", one.name.clone())) }
+    let known = own.any({ o => o.0 == s.settings.ai_style }) || endless.ai.STYLES.any({ o => o.0 == s.settings.ai_style })
+    let style = if known { s.settings.ai_style.clone() } else { "improve" }
+    v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
+        endless.look.note(mut v, "style", "Writing style", k)
+        v.row("styles", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for one in endless.ai.STYLES { endless.look.choice(mut v, one.0, one.1, style == one.0, k, .Style(one.0.clone())) }
+        }
+        // Rows of a few: long names would run out of the window.
+        let at: u64 = 0
+        while at < own.len() || at == 0 {
+            v.row_at("own", at, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                for i in at..std.num.min(at + 4, own.len()) { endless.look.choice(mut v, "own$i", own[i].1, style == own[i].0, k, .Style(own[i].0.clone())) }
+                if at + 4 >= own.len() { endless.look.button(mut v, "new", "+ Your own", .Plain, k, .Settings("styles")) }
+            }
+            at += 4
+        }
+        endless.look.note(mut v, "tone", "Tone", k)
+        v.row("tones", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for one in endless.ai.TONES { endless.look.choice(mut v, one.0, one.1, s.settings.ai_tone == one.0, k, .Tone(one.0.clone())) }
+        }
+    }
+}
+
+priv fn reason(f: endless.proofreader.Flaw) -> str {
+    let open = f.chosen is .None
+    match f.kind {
+        .Layout => "Typed on the wrong keyboard layout"
+        .MixedUp => "A real word, but probably not the one you meant"
+        .Comma => if open { "A comma may be missing here" } else { "A comma was missing here" }
+        .Spelling => if open { "Not a word this app knows" } else { "Misspelled" }
+    }
+}
+
+priv fn flaws(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
+    let cs = endless.text.chars(s.passage.text)
+    endless.look.section(mut v, "flaws", endless.text.many(s.flaws.len(), "place"), k) { mut v =>
+        for i in 0..std.num.min(s.flaws.len(), 100) {
+            let f: endless.proofreader.Flaw = s.flaws[i].clone()
+            let comma = f.kind == .Comma
+            // A comma alone says little about where it goes.
+            let around = "${endless.text.from_chars(cs[if f.start > 18 { f.start - 18 } else { 0 }..f.start])}${if f.chosen is .Some(_) { "," } else { " ‸" }}${endless.text.from_chars(cs[f.end..std.num.min(f.end + 14, cs.len())])}"
+            let name = if comma { "…${endless.styles.tidy(around)}…" } else if f.chosen is .Some(_) { "${f.old} → ${f.fresh()}" } else { f.old.clone() }
+            v.col_ix(i, ui.Box {}) { mut v =>
+                if i > 0 { endless.look.line(mut v, "line", k) }
+                v.col("in", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                    v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                        endless.look.dot(mut v, "dot", if f.chosen is .Some(_) { k.good } else { k.muted })
+                        v.col("words", ui.Box {}) { mut v => endless.look.title(mut v, "name", name, k) }
+                        endless.look.note(mut v, "why", reason(f), k)
+                    }
+                    v.row("fixes", ui.Box { gap: 6.0 }) { mut v =>
+                        for c in 0..std.num.min(f.choices.len(), 3) { endless.look.choice(mut v, "c$c", if comma { "Add a comma" } else { f.choices[c] }, f.chosen == .Some(c), k, .Choose { flaw: i, choice: .Some(c) }) }
+                        endless.look.choice(mut v, "keep", if comma { "No comma" } else { "Keep mine" }, f.chosen is .None, k, .Choose { flaw: i, choice: .None })
+                        if f.kind == .Spelling && endless.text.is_word(endless.text.plain(f.old)) { endless.look.button(mut v, "learn", "Add to my words", .Plain, k, .Learn(i)) }
+                    }
+                }
+            }
+        }
+    }
+}

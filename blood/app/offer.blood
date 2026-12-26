@@ -1,0 +1,49 @@
+/// A set of replacements for the text right before the caret.
+namespace endless.offer
+
+@derive(Copy, Eq)
+pub struct Spot { pub x: i64 = 0, pub y: i64 = 0, pub height: i64 = 0 }
+
+pub struct Offer {
+    pub version: i64 = 0
+    /// Text before the caret that gets replaced.
+    pub old: str
+    /// The word it is about.
+    pub word: str
+    /// What the user sees.
+    pub words: Vec<str>
+    /// The words as they are in the dictionary; empty when there is no typo to learn from.
+    pub meant: Vec<str> = []
+    /// What gets typed instead of `old`.
+    pub fresh: Vec<str>
+    /// Offer to add `word` to the personal words as a last choice.
+    pub can_add: bool = false
+    pub certain: bool = false
+    /// Certain, and only puts in a missing Ukrainian apostrophe.
+    pub apostrophe: bool = false
+    pub misspelled: bool = false
+    /// Fixes a comma or a mixed-up word: no spelling, so nothing to learn from it.
+    pub punctuation: bool = false
+    /// Guesses the next word; nothing typed gets replaced.
+    pub next: bool = false
+    /// The first choice is the user's own saved text; the others are words as usual.
+    pub shortcut: bool = false
+    /// A few words shown after the choices.
+    pub notice: str = ""
+    /// Keyboard layout to change to when a word is taken; 0 to leave it.
+    pub switch_to: i64 = 0
+    pub caret: Spot = Spot {}
+}
+
+pub fn Offer.count(o: Offer) -> u64 { o.words.len() + if o.can_add { 1 } else { 0 } }
+
+pub fn Offer.label(o: Offer, i: u64) -> str { if i < o.words.len() { o.words[i].clone() } else { "Add “${o.word}”" } }
+
+/// The words a screen reader says. `hint` is the key that takes the word, or "".
+pub fn Offer.describe(o: Offer, i: u64, choosing: bool, hint: str) -> str {
+    let text = o.label(i)
+    if !choosing && hint != "" { text.push(", ${if hint == "→" { "Right arrow" } else { hint.clone() }}") }
+    if o.count() > 1 { text.push(", ${i + 1} of ${o.count()}") }
+    if !choosing && o.notice != "" { text.push(", ${o.notice}") }
+    move text
+}

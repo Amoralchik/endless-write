@@ -1,0 +1,257 @@
+/// The models for the suggestions and for rewriting: those on this computer, and good ones to download.
+namespace endless.models
+
+pub struct Known { pub name: str, pub maker: str, pub file: str, pub size: i64, pub languages: u64, pub licence: str, pub about: str, address: str, hash: str
+    /// For suggestions, not for rewriting.
+    pub small: bool = false
+    pub tested: bool = false
+    /// Shown when models are compared, with a word on what makes it special.
+    pub featured: bool = false
+    pub tag: str = ""
+}
+
+priv const HUB: str = "https://huggingface.co"
+
+/// For the suggestions. They have to answer while somebody types, so all are small. The first is the recommended one.
+pub fn offers() -> Vec<Known> {
+    [
+        Known {
+            name: "Gemma 3 270M", maker: "Google", file: "gemma-3-270m-Q8_0.gguf", size: 291543744, languages: 140, licence: "Gemma terms"
+            small: true, tested: true, featured: true
+            about: "Tiny and quick. Helps most in English, somewhat in Russian and a little in Ukrainian."
+            address: "/ggml-org/gemma-3-270m-GGUF/resolve/main/gemma-3-270m-Q8_0.gguf", hash: "e00cf79514204dfe2f4d6943f277ffea7fd8a4c8e955b4b7a869cfc157694881"
+        }
+        Known {
+            name: "Qwen3.5 0.8B Base", maker: "Alibaba", file: "Qwen3.5-0.8B-Base-Q4_0.gguf", size: 563035840, languages: 201, licence: "Apache 2.0"
+            small: true, featured: true, tag: "Most languages"
+            about: "About three times as large, so its answers take longer."
+            address: "/ggml-org/Qwen3.5-0.8B-Base-GGUF/resolve/main/Qwen3.5-0.8B-Base-Q4_0.gguf", hash: "0dabf7f08793293d999ea306cee8c9caa3d76099e791ea2b0ce8f555f4e4098d"
+        }
+        Known {
+            name: "Gemma 3 270M, compact", maker: "Google", file: "gemma-3-270m-qat-Q4_0.gguf", size: 241409024, languages: 140, licence: "Gemma terms"
+            small: true, featured: true, tag: "Smallest"
+            about: "The recommended model, packed smaller by Google."
+            address: "/ggml-org/gemma-3-270m-qat-GGUF/resolve/main/gemma-3-270m-qat-Q4_0.gguf", hash: "0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f"
+        }
+        Known {
+            name: "Qwen3 0.6B Base", maker: "Alibaba", file: "Qwen3-0.6B-Base-Q8_0.gguf", size: 639446720, languages: 119, licence: "Apache 2.0"
+            small: true
+            about: "The Qwen before Qwen3.5. Also runs in an older llama.cpp."
+            address: "/ggml-org/Qwen3-0.6B-Base-GGUF/resolve/main/Qwen3-0.6B-Base-Q8_0.gguf", hash: "ebb25a17e79b1f43834410fb711ac3dc985364eb875b45914181f55b9993f2d0"
+        }
+    ]
+}
+
+/// The same for rewriting. Tested means tried with this app; only recommend those.
+pub fn chat_offers() -> Vec<Known> {
+    [
+        Known {
+            name: "Gemma 3 4B", maker: "Google", file: "gemma-3-4b-it-Q4_K_M.gguf", size: 2489757856, languages: 140, licence: "Gemma terms", tested: true, featured: true
+            about: "Small and fast. Good in English, but misses some mistakes in Russian and Ukrainian."
+            address: "/ggml-org/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf", hash: "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863"
+        }
+        Known {
+            name: "Gemma 4 E4B", maker: "Google", file: "gemma-4-E4B-it-Q4_0.gguf", size: 4590807392, languages: 140, licence: "Apache 2.0", featured: true, tag: "Newer Gemma"
+            about: "The generation after Gemma 3, and a larger download."
+            address: "/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_0.gguf", hash: "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2"
+        }
+        Known {
+            name: "Qwen3.5 4B", maker: "Alibaba", file: "Qwen3.5-4B-Q4_K_M.gguf", size: 3032091584, languages: 201, licence: "Apache 2.0", featured: true, tag: "Most languages"
+            about: "Trained in more languages than the others here."
+            address: "/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf", hash: "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+        }
+        Known {
+            name: "Gemma 4 E2B", maker: "Google", file: "gemma-4-E2B-it-Q4_0.gguf", size: 2841481184, languages: 140, licence: "Apache 2.0"
+            about: "The smaller Gemma 4."
+            address: "/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf", hash: "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52"
+        }
+        Known {
+            name: "Gemma 4 12B", maker: "Google", file: "gemma-4-12B-it-Q4_0.gguf", size: 7219673216, languages: 140, licence: "Apache 2.0"
+            about: "A larger Gemma 4, for a graphics card with 10 GB or more."
+            address: "/ggml-org/gemma-4-12B-it-GGUF/resolve/main/gemma-4-12B-it-Q4_0.gguf", hash: "3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70"
+        }
+        Known {
+            name: "Gemma 4 26B A4B", maker: "Google", file: "gemma-4-26B-A4B-it-Q4_0.gguf", size: 14618145824, languages: 140, licence: "Apache 2.0"
+            about: "Very large, but uses only a part of itself for each word, so it is quicker than its size."
+            address: "/ggml-org/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-Q4_0.gguf", hash: "d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03"
+        }
+        Known {
+            name: "Gemma 3 12B", maker: "Google", file: "gemma-3-12b-it-Q4_K_M.gguf", size: 7300574976, languages: 140, licence: "Gemma terms"
+            about: "The bigger brother of Gemma 3 4B."
+            address: "/ggml-org/gemma-3-12b-it-GGUF/resolve/main/gemma-3-12b-it-Q4_K_M.gguf", hash: "7bb69bff3f48a7b642355d64a90e481182a7794707b3133890646b1efa778ff5"
+        }
+        Known {
+            name: "Gemma 3 1B", maker: "Google", file: "gemma-3-1b-it-Q4_K_M.gguf", size: 806058240, languages: 1, licence: "Gemma terms"
+            about: "Very small, for simple fixes in English on an older computer."
+            address: "/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf", hash: "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135"
+        }
+        Known {
+            name: "Qwen3 4B", maker: "Alibaba", file: "Qwen3-4B-Q4_K_M.gguf", size: 2497280640, languages: 100, licence: "Apache 2.0"
+            about: "The Qwen before Qwen3.5. Also runs in an older llama.cpp."
+            address: "/ggml-org/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", hash: "ab27b9bfa375a178d6cba48f3ad892b94b7739659dcc7aae8058ce0ffed6b328"
+        }
+        Known {
+            name: "Qwen3 1.7B", maker: "Alibaba", file: "Qwen3-1.7B-Q4_K_M.gguf", size: 1282439264, languages: 100, licence: "Apache 2.0"
+            about: "Small, for computers with little memory."
+            address: "/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf", hash: "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"
+        }
+        Known {
+            name: "SmolLM3 3B", maker: "Hugging Face", file: "SmolLM3-Q4_K_M.gguf", size: 1915305312, languages: 6, licence: "Apache 2.0"
+            about: "Open data and training. English, French, Spanish, German, Italian and Portuguese."
+            address: "/ggml-org/SmolLM3-3B-GGUF/resolve/main/SmolLM3-Q4_K_M.gguf", hash: "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e"
+        }
+    ]
+}
+
+/// Those for the suggestions first.
+pub fn all_offers() -> Vec<Known> {
+    let all = offers()
+    for one in chat_offers() { all.push(one.clone()) }
+    move all
+}
+
+pub fn known(file: str) -> Option<Known> {
+    let name = endless.text.lower(file_name(file))
+    for one in all_offers() { if endless.text.lower(one.file) == name { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn file_name(path: str) -> str { let parts = path.replace("\\", "/").split("/"); parts[parts.len() - 1].clone() }
+
+/// The same file, however its path is written.
+pub fn same(a: str, b: str) -> bool { endless.text.lower(a.replace("\\", "/")) == endless.text.lower(b.replace("\\", "/")) }
+
+/// What to call a model file.
+pub fn title(path: str) -> str {
+    match known(path) { .Some(one) => one.name.clone(), .None => file_name(path).replace(".gguf", "") }
+}
+
+/// A model on this computer.
+pub struct Here { pub path: str, pub size: i64, pub source: str, pub own: bool }
+
+/// A model in a program that runs now, such as Ollama.
+pub struct Running { pub name: str, pub address: str, pub source: str }
+
+/// Where Ollama, LM Studio and llama.cpp usually answer. Not "localhost", which takes Windows two seconds longer.
+pub const SERVERS: [(str, str); 3] = [("Ollama", "http://127.0.0.1:11434/v1"), ("LM Studio", "http://127.0.0.1:1234/v1"), ("llama.cpp", "http://127.0.0.1:8080/v1")]
+
+/// The same server, however its address is written.
+pub fn plain(address: str) -> str { endless.text.lower(endless.ai.full_address(address)).replace("//localhost", "//127.0.0.1") }
+pub fn same_server(a: str, b: str) -> bool { plain(a) == plain(b) }
+pub fn is_usual(address: str) -> bool { SERVERS.any({ one => same_server(one.1, address) }) }
+
+/// Such as "127.0.0.1:5000".
+pub fn host(address: str) -> str {
+    let full = endless.ai.full_address(address)
+    let cut = full.split_once("://") catch { std.NotFound => return address.clone() }
+    cut.after.split("/")[0].clone()
+}
+
+/// Whether all typed words are in the text. Dots and dashes do not matter, so "gemma3" finds "gemma-3-4b".
+pub fn matches(typed: str, text: str) -> bool {
+    let all = letters(text)
+    for part in typed.split_whitespace() { if !all.contains(letters(part)) { return false } }
+    true
+}
+
+priv fn letters(text: str) -> str {
+    let out = ""
+    for c in endless.text.lower(text).chars() { if std.text.is_alphanumeric(c) { out.push_scalar(c) } }
+    move out
+}
+
+/// The page about it.
+pub fn page(one: Known) -> str { "$HUB${one.address.split("/resolve/")[0]}" }
+
+/// Reads what `Win.models` found. Leaves out what was made for the other job.
+pub fn found(lines: str, own: str, small: bool) -> Vec<Here> {
+    let out: Vec<Here> = []
+    let folder = endless.text.lower("${own.replace("\\", "/")}/")
+    for line in lines.lines() {
+        let parts = line.split("\t")
+        if parts.len() < 4 { continue }
+        if known(parts[1]) is .Some(k) { if k.small != small { continue } }
+        out.push(Here {
+            source: parts[0].clone(), path: parts[1].clone(), size: std.num.parse_i64(parts[3]) ?? 0
+            own: endless.text.lower(parts[1].replace("\\", "/")).starts_with(folder)
+        })
+    }
+    move out
+}
+
+pub fn spoken(one: Known) -> str { if one.languages == 1 { "English" } else { "${one.languages} languages" } }
+
+pub fn bytes(size: i64) -> str {
+    if size >= 1000000000 { let tenths = (size + 50000000) / 100000000; "${tenths / 10}.${tenths % 10} GB" } else { "${(size + 500000) / 1000000} MB" }
+}
+
+/// About how much memory it takes while it runs. An estimate, so it does not look exact.
+pub fn memory(size: i64, small: bool) -> str { roughly(need(size, small)) }
+
+/// 0 when that is not known.
+pub fn need(size: i64, small: bool) -> i64 { if size <= 0 { 0 } else if small { size + 260000000 } else { size + 1000000000 } }
+
+pub fn roughly(need: i64) -> str {
+    bytes(if need >= 1000000000 { need } else { (need + 25000000) / 50000000 * 50000000 })
+}
+
+/// "Google · 140 languages · 292 MB · Gemma terms"
+pub fn facts(path: str, size: i64, source: str) -> str {
+    let parts: Vec<str> = []
+    let k = known(path)
+    if k is .Some(one) { parts.push(one.maker.clone()); parts.push(spoken(one)) }
+    if size > 0 { parts.push(bytes(size)) }
+    if k is .Some(one) { parts.push(one.licence.clone()) }
+    if source != "" { parts.push(source.clone()) }
+    std.text.join(parts, " · ")
+}
+
+// ---- Downloading, in a program of its own, see endless.fetch ----------------------------------------
+
+priv const FAILED: str = "failed Download failed. Check your internet connection and try again."
+
+/// Downloads a model and checks that it is exactly the expected file. `source`: another server, for tests.
+pub fn run(folder: str, file: str, source: str) needs { std.sys.Fs, endless.win.Win } {
+    let .Some(one) = known(file) else { return }
+    let target = endless.files.join(folder, one.file)
+    let fresh = "$target.new"
+    let result = get(folder, one, fresh, if source == "" { HUB } else { source })
+    if result == "" {
+        result = try { std.sys.Fs.rename(fresh, target)?; "done" } catch { e => "failed The model could not be saved: $e" }
+    }
+    if std.sys.Fs.exists(fresh) ?? false { std.sys.Fs.remove(fresh) catch { _ => {} } }
+    // Stopped: then there is nothing to say.
+    if result != "stopped" { let _ = endless.files.save(endless.fetch.note_path(folder, one.file), result) }
+}
+
+/// "" when the whole file is there.
+priv fn get(folder: str, one: Known, fresh: str, source: str) -> str needs { std.sys.Fs, endless.win.Win } {
+    if endless.win.Win.save_start(fresh) == 0 { return "failed The model could not be saved in $folder" }
+    // The plus lets the site send us on to where it keeps its files.
+    let id = endless.win.Win.http("+GET", "$source${one.address}", "", "")
+    let room = Vec.zeroed_u8(1048576)
+    let n: Vec<i64> = [0, 0, 0, 0]
+    let shown: i64 = 0
+    let problem = ""
+    while problem == "" {
+        let got = endless.win.Win.http_take(id, mut n, mut room).to_u64()
+        if n[1] != 0 && n[1] != 200 { problem = FAILED.clone(); break }
+        if got > 0 && endless.win.Win.save_more(room[..got]) == 0 { problem = "failed The model could not be saved. Is the disk full?"; break }
+        if n[3] > one.size { problem = "wrong"; break }
+        if n[0] == 1 { if n[3] < n[2] { problem = FAILED.clone() }; break }
+        if n[0] < 0 { problem = FAILED.clone(); break }
+        let percent = std.num.min(99, n[3] * 100 / one.size)
+        if percent != shown {
+            // The settings window takes the file away to stop this.
+            if !endless.fetch.busy(endless.fetch.state(folder, one.file)) { problem = "stopped"; break }
+            shown = percent
+            let _ = endless.files.save(endless.fetch.note_path(folder, one.file), "busy $percent")
+        }
+        if got < room.len() { endless.win.Win.pause(20) }
+    }
+    if problem != "" { endless.win.Win.http_stop(id) }
+    let hash = endless.win.text_of { mut out => endless.win.Win.save_end(mut out) }
+    if !endless.fetch.busy(endless.fetch.state(folder, one.file)) { return "stopped" }
+    if problem == "" && hash != one.hash { problem = "wrong" }
+    if problem == "wrong" { "failed The downloaded file was not the expected one, so it was deleted. Try again later." } else { move problem }
+}

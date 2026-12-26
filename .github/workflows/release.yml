@@ -4,7 +4,8 @@ name: Release
 # The attestation is GitHub's signed record of which commit the zip was built from.
 on:
   push:
-    tags: ['v*']
+    # Tags such as v1.5.1-blood are the version in blood/, which blood/Pack.sh packs.
+    tags: ['v*', '!v*-blood']
 
 permissions:
   contents: read

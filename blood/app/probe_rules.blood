@@ -1,0 +1,49 @@
+/// The same for typing, commas, mixed-up words and wrong keyboard layouts: `blood build endless.probe_rules.main`.
+namespace endless.probe_rules
+
+priv fn mark(m: Option<endless.punctuation.Mark>) -> str {
+    match m {
+        .Some(m) => "${m.old}|${m.fresh}|${m.shown}|${m.key}|${bit(m.certain)}${bit(m.ends_sentence)}"
+        .None => "-"
+    }
+}
+priv fn bit(b: bool) -> str { if b { "1" } else { "0" } }
+
+/// data, folder with downloaded languages, lines, answers
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, regex.Refused } {
+    let a = std.os.args()
+    provide { endless.win.Win } {
+        let e = endless.engine.Engine.load(a[0], a[1], [], endless.store.Store.new(""))
+        let slips = endless.layouts.Slips.new()
+        let layouts: Vec<endless.layouts.Layout> = []
+        endless.layouts.installed(mut layouts)
+        let commas = endless.punctuation.Punctuation.new()?
+        let mixups = endless.mixups.Mixups.new()?
+        let out = ""
+        let started = std.sys.Clock.now()
+        for l in layouts { out.push("${l.code} ${l.handle}\n") }
+        for line in (endless.files.read(a[2])? ?? "").lines() {
+            let t = endless.typing.Typing.new()
+            t.reset(true, false)
+            for c in endless.text.chars(line) {
+                t.type_char(c)
+                let s = t.take()
+                out.push("${s.line}|${s.word}|${s.trailing}|${s.earlier_word}|${s.earlier_trailing} P ${mark(commas.advise(s.line))} M ${mark(mixups.advise(s.line, e))}\n")
+                if c == ' ' {
+                    match t.count(false, true) {
+                        .Some(l) => out.push("${l.text}|${l.from}\n")
+                        .None => out.push("none\n")
+                    }
+                }
+            }
+            for l in layouts {
+                match slips.find(e, line, layouts, l.handle) {
+                    .Some(s) => out.push("${l.code} ${s.old}|${s.trailing}|${std.text.join(s.fresh, "/")}|${s.code}|${bit(s.unfinished)}${bit(s.active)}\n")
+                    .None => out.push("${l.code} -\n")
+                }
+            }
+        }
+        std.sys.Stdio.write_out("Blood ${(std.sys.Clock.now() - started) / 1000000} ms\n")?
+        std.sys.Fs.write_atomic(a[3], out)?
+    }
+}

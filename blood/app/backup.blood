@@ -1,0 +1,173 @@
+/// Everything the user collected and chose, in one JSON file: words, typos, shortcuts, AI styles and settings.
+/// Never the API keys. Restoring adds to what is there and deletes nothing. The C# version reads and writes the same.
+namespace endless.backup
+
+pub const MARK: str = "Endless Write backup"
+priv const FORMAT: i64 = 1
+priv const MAX_SIZE: u64 = 20_971_520
+priv const DAMAGED: str = "This is not a backup of Endless Write, or it is damaged. Nothing was changed."
+
+pub struct Backup {
+    pub settings: Vec<str> = []
+    pub words: Map<str, i64>
+    pub typos: Map<str, Vec<endless.store.Choice>>
+    pub kept: Set<str>
+    pub shortcuts: Map<str, str>
+    pub styles: Vec<endless.styles.Style> = []
+}
+
+/// The message is meant for the user.
+@derive(Eq, Show)
+pub struct Refused { pub why: str }
+
+priv fn empty() -> Backup { Backup { words: Map.new(), typos: Map.new(), kept: Set.new(), shortcuts: Map.new() } }
+
+/// For example "12 words, 1 typo and your settings".
+pub fn Backup.summary(b: Backup) -> str {
+    let typos: u64 = 0
+    b.typos.for_each { _typed, choices => typos += choices.len() }
+    let out = ""
+    let parts = [(b.words.len(), "word"), (typos, "typo"), (b.shortcuts.len(), "shortcut"), (b.styles.len(), "AI style")]
+    for one in parts { if one.0 > 0 { if out != "" { out.push(", ") }; out.push(endless.text.many(one.0, one.1)) } }
+    if out == "" { "your settings" } else { "$out and your settings" }
+}
+
+pub fn take(mut settings: endless.settings.Settings, mut store: endless.store.Store, mut shortcuts: endless.shortcuts.Shortcuts, mut styles: endless.styles.Styles) -> Backup
+    needs { std.sys.Fs } fails { Refused }
+{
+    // A copy without them would look complete.
+    let _ = settings.reload()
+    if !store.words.reload() { fail Refused { why: "your words could not be read" } }
+    if !store.typos.reload() { fail Refused { why: "your typos could not be read" } }
+    if !store.kept.reload() { fail Refused { why: "the words you brought back could not be read" } }
+    if !shortcuts.reload() { fail Refused { why: "your shortcuts could not be read" } }
+    if !styles.reload() { fail Refused { why: "your AI styles could not be read" } }
+    Backup {
+        settings: settings.lines(false), words: store.words.counts.clone(), typos: store.typos.choices.clone()
+        kept: store.kept.words.clone(), shortcuts: shortcuts.texts.clone(), styles: styles.all.clone()
+    }
+}
+
+pub fn Backup.text(b: Backup) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("app", MARK)
+    w.field_i64("format", FORMAT)
+    w.key("settings")
+    w.begin_array()
+    for line in b.settings { w.str(line) }
+    w.end_array()
+    w.key("words")
+    w.begin_object()
+    for (word, count) in b.words.entries() { w.field_i64(word, count) }
+    w.end_object()
+    w.key("typos")
+    w.begin_array()
+    for (typed, choices) in b.typos.entries() {
+        for c in choices {
+            w.begin_array()
+            w.str(typed)
+            w.str(c.meant)
+            w.i64(c.count)
+            w.end_array()
+        }
+    }
+    w.end_array()
+    w.key("kept")
+    w.begin_array()
+    for word in b.kept.items_view() { w.str(word) }
+    w.end_array()
+    w.key("shortcuts")
+    w.begin_object()
+    for (name, text) in b.shortcuts.entries() { w.field_str(name, text) }
+    w.end_object()
+    w.key("styles")
+    w.begin_array()
+    for one in b.styles {
+        w.begin_array()
+        w.str(one.name)
+        w.str(one.text)
+        w.end_array()
+    }
+    w.end_array()
+    w.end_object()
+    (move w).finish()
+}
+
+/// Takes only what the app itself could have written.
+pub fn parse(text: str) -> Backup fails { Refused } {
+    if text.len() > MAX_SIZE { fail Refused { why: "This file is too large to be a backup." } }
+    let all = std.json.Value.parse(text) catch { _ => fail Refused { why: DAMAGED } }
+    let format = match all.get_view("format") { .Some(v) => v.as_i64() ?? 0, .None => 0 }
+    if endless.styles.field(all, "app") != MARK || format < 1 { fail Refused { why: DAMAGED } }
+    if format > FORMAT { fail Refused { why: "This backup was made by a newer version. Update Endless Write first. Nothing was changed." } }
+    let b = empty()
+    for line in items(all, "settings") { b.settings.push(line.as_str() ?? continue) }
+    for (word, value) in members(all, "words") {
+        let count = value.as_i64() ?? continue
+        if endless.text.is_word(word) { b.words.insert(word.clone(), std.num.max(1, count)) }
+    }
+    for item in items(all, "typos") {
+        if item.len() != 3 { continue }
+        let typed = at(item, 0)
+        let meant = at(item, 1).trim().clone()
+        let count = match item.at_view(2) { .Some(v) => v.as_i64() ?? 0, .None => 0 }
+        if count < 1 || !endless.text.is_word(typed) || meant == "" || endless.text.count(meant) > 80 || meant.contains("\n") || meant.contains("\r") { continue }
+        let mine = b.typos.lookup(typed) ?? Vec.new<endless.store.Choice>()
+        mine.push(endless.store.Choice { meant: move meant, count })
+        b.typos.insert(move typed, move mine)
+    }
+    for word in items(all, "kept") {
+        let one = word.as_str() ?? continue
+        if endless.text.is_word(one) { let _ = b.kept.insert(endless.text.plain_lower(one)) }
+    }
+    for (name, value) in members(all, "shortcuts") {
+        let key = endless.shortcuts.key(name)
+        let long = endless.shortcuts.one_line(value.as_str() ?? "")
+        if endless.text.count(key) >= 2 && endless.text.is_word(key) && long != "" && endless.text.count(long) <= endless.shortcuts.MAX_TEXT { b.shortcuts.insert(move key, move long) }
+    }
+    for item in items(all, "styles") {
+        if item.len() != 2 { continue }
+        let name = endless.styles.tidy(at(item, 0))
+        let what = at(item, 1).trim().clone()
+        if name == "" || endless.text.count(name) > endless.styles.MAX_NAME || what == "" || endless.text.count(what) > endless.styles.MAX_TEXT { continue }
+        b.styles.push(endless.styles.Style { name: move name, text: move what })
+    }
+    move b
+}
+
+priv fn at(item: std.json.Value, i: u64) -> str { match item.at_view(i) { .Some(v) => v.as_str() ?? "", .None => "" } }
+
+priv fn items(all: std.json.Value, name: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(list) = all.get_view(name) else { return [] }
+    if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(one) { out.push(one.to_owned()) } } }
+    move out
+}
+
+priv fn members(all: std.json.Value, name: str) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    let .Some(inside) = all.get_view(name) else { return [] }
+    if inside is .Object { keys, values } { for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) } }
+    move out
+}
+
+/// Adds everything to what is there. Where both have the same name, the backup wins. Answers what could not be
+/// saved, or "".
+pub fn Backup.restore(b: Backup, mut settings: endless.settings.Settings, mut store: endless.store.Store, mut shortcuts: endless.shortcuts.Shortcuts, mut styles: endless.styles.Styles) -> str
+    needs { std.sys.Fs }
+{
+    store.words.merge(b.words)
+    let typos: Map<str, Vec<endless.store.Choice>> = Map.new()
+    for (typed, choices) in b.typos.entries() { if !store.words.counts.contains(typed) { typos.insert(typed.clone(), choices.clone()) } } // A word is no typo.
+    store.typos.merge(typos)
+    store.kept.merge(b.kept)
+    shortcuts.merge(b.shortcuts)
+    styles.merge(b.styles)
+    settings.apply(b.settings)
+    let problem = ""
+    for one in [store.words.problem.clone(), store.typos.problem.clone(), store.kept.problem.clone(), shortcuts.problem.clone(), styles.problem.clone(), settings.problem.clone()] {
+        if problem == "" { problem = one.clone() }
+    }
+    move problem
+}

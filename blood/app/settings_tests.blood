@@ -1,0 +1,68 @@
+/// What is in the files comes back as it was, and files from elsewhere can't do harm.
+namespace endless.settings
+
+priv fn from(text: str) -> Settings { let s = Settings.new(""); s.take_lines(text); move s }
+
+test "settings come back from their own lines" {
+    let s = from("autocorrect=on\naddspace=off\naccept=ctrl-space\ntheme=dark\ncolour=teal\ntoggle-key=Ctrl+Shift+F5\nai-model-openai=x=y\nai-key-openai=abc=\nlanguage-off=uk\ntold=Punto Switcher\nblock=notepad\nallow=code")
+    let again = from(std.text.join(s.lines(true), "\r\n"))
+    assert std.text.join(again.lines(true), "|") == std.text.join(s.lines(true), "|")
+    assert again.autocorrect && !again.add_space && again.accept == "ctrl-space" && again.colour == "teal"
+    assert again.keys[0].text() == "Ctrl+Shift+F5"
+    assert (again.ai_models.lookup("openai") ?? "") == "x=y"
+    assert again.is_blocked("NOTEPAD") && !again.is_blocked("Code") && again.is_blocked("KeePass")
+}
+
+test "odd values change nothing" {
+    let s = from("accept=banana\ntheme=\ncolour=beige\ntoggle-key=Ctrl+C\nnonsense\n=\n")
+    assert s.accept == "tab" && s.theme == "windows" && s.colour == "violet" && s.keys[0].text() == "Ctrl+Alt+O"
+}
+
+test "two jobs never share their keys" {
+    let s = from("toggle-key=Ctrl+Alt+K\nrewrite-key=Ctrl+Alt+K\n")
+    assert s.keys[0].text() == "Ctrl+Alt+O" && s.keys[1].text() == "Ctrl+Alt+I"
+    let t = from("rewrite-key=Ctrl+Alt+F\n")
+    assert t.keys[2].text() == "Ctrl+Alt+G"
+}
+
+test "a backup has nothing private" {
+    let all = std.text.join(from("ai-key-openai=secret\nlearn-phrases=on\ntold=X\nllama-path=C:\\x").lines(false), "\n")
+    for part in ["secret", "learn-phrases", "told", "llama"] { assert !all.contains(part) }
+}
+
+test "only this computer counts as this computer" {
+    for yes in ["http://localhost:11434/v1", "http://127.0.0.1:8080", "http://[::1]:1/", "LOCALHOST"] { assert is_loopback(yes) }
+    for no in ["http://localhost.evil.com/", "http://127.0.0.1.evil.com", "http://localhost@evil.com", "https://evil.com/localhost", "http://127.evil", ""] { assert !is_loopback(no) }
+}
+
+test "keys people need for something else are refused" {
+    for bad in ["Ctrl+C", "Alt+F4", "F5", "Ctrl+Alt+F12", "Ctrl+Alt+", "Ctrl+Alt+A+B", ""] { assert endless.hotkey.parse(bad) is .None }
+    let .Some(k) = endless.hotkey.parse("shift + ctrl+f11") else { assert false; return }
+    assert k.text() == "Ctrl+Shift+F11"
+}
+
+test "shortcuts keep to one line, and follow a capital" {
+    let s = endless.shortcuts.Shortcuts.new("")
+    s.texts = endless.shortcuts.parse("# note\r\nomw on my way\r\nMail me@example.com\r\nempty \r\n")
+    assert s.texts.len() == 2
+    assert s.find("omw") == "on my way" && s.find("Omw") == "On my way" && s.find("Mail") == "me@example.com" && s.find("x") == ""
+    assert endless.shortcuts.one_line(" 1 Main St\r\n\r\n Town!\nX ") == "1 Main St, Town! X"
+    assert endless.shortcuts.can_undo("На добраніч 5") && !endless.shortcuts.can_undo("ok 👍") && !endless.shortcuts.can_undo("e\u{301}")
+}
+
+test "every colour can be read" {
+    for one in endless.theme.COLOURS {
+        for light in [true, false] {
+            let t = endless.theme.make(light, one.1)
+            assert endless.theme.contrast(t.accent, t.back) >= 3.0
+            assert endless.theme.contrast(t.on_accent, t.accent) >= 4.5
+            assert endless.theme.contrast(t.muted, t.back) >= 4.5
+        }
+    }
+}
+
+test "similar programs are found by the name of their process" {
+    assert endless.rivals.among("explorer\npuntos\n").len() == 0
+    assert endless.rivals.title(endless.rivals.among("PUNTO\npunto\n")) == "Punto Switcher is running too"
+    assert endless.rivals.title(endless.rivals.among("espansod\nLightkey\npunto")) == "Lightkey, Punto Switcher and Espanso are running too"
+}

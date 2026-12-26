@@ -1,0 +1,57 @@
+/// Suggestions while you type, anywhere in Windows.
+namespace endless
+
+pub const NAME: str = "EndlessWriteBlood"
+
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let args = std.os.args()
+    provide { endless.win.Win, std.tasks.PoolTasks, ui.WindowHost } {
+        let local = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."
+        let folder = "${local.replace("\\", "/")}/$NAME"
+        let name = NAME.clone()
+        let mode = ""
+        let page = ""
+        let code = ""
+        let source = ""
+        let trace = false
+        let pass = "" // To the other windows.
+        let i: u64 = 0
+        while i < args.len() {
+            let one = args[i].clone()
+            if one == "--trace" { trace = true; pass.push(" --trace") }
+            else if one == "--profile" && i + 1 < args.len() { // Used by the tests.
+                i += 1
+                folder = args[i].replace("\\", "/")
+                name = "$NAME.${tidy(folder)}"
+                pass.push(" --profile \"$folder\"")
+            }
+            else if one == "--page" && i + 1 < args.len() { i += 1; page = args[i].clone() }
+            else if one == "--source" && i + 1 < args.len() { i += 1; source = args[i].clone(); pass.push(" --source $source") } // Also for tests.
+            else if (one == "--get" || one == "--pairs" || one == "--model") && i + 1 < args.len() { mode = move one; i += 1; code = args[i].clone() }
+            else { mode = move one }
+            i += 1
+        }
+        let places = endless.advisor.Places { data: data_folder(), folder: move folder, trace }
+        if mode == "--quit" { let _ = endless.win.Win.signal(name, 3) }
+        else if mode == "--settings" { endless.window.run(move places, name, pass, page) }
+        else if mode == "--rewrite" || mode == "--check" { endless.helper.run(move places, pass, mode == "--check") }
+        else if mode == "--get" || mode == "--pairs" { endless.fetch.run(places, code, mode == "--pairs", source) }
+        else if mode == "--model" { endless.models.run(endless.predictor.own_folder(places.folder), code, source) }
+        else if mode == "--host" { endless.host.run(places.folder, name) }
+        else if mode == "" { endless.background.run(move places, name, pass) }
+    }
+}
+
+/// A name Windows accepts for its events.
+priv fn tidy(path: str) -> str {
+    let out = ""
+    for c in endless.text.lower(path).chars() { if std.text.is_alphanumeric(c) { out.push_scalar(c) } }
+    endless.text.tail(out, 60)
+}
+
+/// The word lists: next to the program, or in the folder above while it is being built.
+priv fn data_folder() -> str needs { std.sys.Fs, endless.win.Win } {
+    let program = endless.win.text_of({ mut out => endless.win.Win.program(mut out) }).replace("\\", "/")
+    let folder = (program.rsplit_once("/") catch { std.NotFound => return "data" }).before.clone()
+    if std.sys.Fs.exists("$folder/data") ?? false { "$folder/data" } else { "$folder/../data" }
+}

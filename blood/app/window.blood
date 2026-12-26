@@ -1,0 +1,1188 @@
+/// The settings window: what it knows and what each click does. How it looks is in pages.blood.
+namespace endless.window
+
+pub const TITLE: str = "Endless Write settings"
+pub const VERSION: str = "1.5.1-blood"
+pub const PROJECT: str = "https://github.com/Amoralchik/endless-write"
+/// Its own releases have tags such as v1.5.1-blood. The others are the C# version.
+priv const RELEASES: str = "https://api.github.com/repos/Amoralchik/endless-write/releases?per_page=30"
+
+@derive(Copy, Eq) pub enum Page { Typing, Languages, Model, Words, Typos, Shortcuts, Ai, Styles, Look, About }
+
+/// A switch that only changes one setting.
+pub struct Flag { pub id: u64, pub page: Page, pub glyph: str, pub name: str, pub about: str }
+
+pub const PUNCTUATE: u64 = 1
+pub const ARROWS: u64 = 4
+pub const PHRASES: u64 = 6
+pub const LAYOUT: u64 = 7
+pub const SWITCH_LAYOUT: u64 = 8
+pub const STARTUP: u64 = 11
+pub const APOSTROPHES: u64 = 12
+
+pub fn flags() -> Vec<Flag> {
+    [
+        Flag { id: 0, page: .Typing, glyph: "\u{E8FB}", name: "Fix obvious mistakes when I press space", about: "Only when it is quite sure. Backspace right after a fix brings your text back." }
+        Flag { id: 1, page: .Typing, glyph: "\u{E8E3}", name: "Help with punctuation", about: "Suggests commas. Two spaces end the sentence; Backspace undoes that." }
+        Flag { id: 2, page: .Typing, glyph: "\u{E8B1}", name: "Notice mixed-up words", about: "Clear cases, such as “your” for “you’re”, “then” for “than”, or “тся” for “ться”." }
+        Flag { id: 3, page: .Typing, glyph: "\u{E710}", name: "Add a space after a chosen word", about: "" }
+        Flag { id: 4, page: .Typing, glyph: "\u{E8AB}", name: "Left and Right work without pressing Up first", about: "While suggestions are visible, press Esc first to move the text cursor instead." }
+        Flag { id: 5, page: .Typing, glyph: "\u{E72A}", name: "Suggest the next word after a space", about: "From the next words you added on the Languages page, and from your own phrases." }
+        Flag { id: 6, page: .Typing, glyph: "\u{E8BD}", name: "Learn my own phrases", about: "Offers first what you usually type next. Stays on this computer, encrypted. Password boxes and apps without suggestions are left out." }
+        Flag { id: 7, page: .Typing, glyph: "\u{E765}", name: "Notice when I type on the wrong keyboard layout", about: "“ghbdtn” becomes “привет”. Works between the keyboard languages you have in Windows." }
+        Flag { id: 8, page: .Typing, glyph: "\u{E8AB}", name: "Switch the keyboard layout when I take that word", about: "So you can go on typing in the right language." }
+        Flag { id: 9, page: .Typing, glyph: "\u{E7FC}", name: "Pause in full-screen games", about: "Comes back when you leave the game. Other full-screen apps are not affected." }
+        Flag { id: 10, page: .Typing, glyph: "\u{E767}", name: "Tell screen readers about suggestions", about: "Reads the highlighted word when you stop typing for a moment, and each word you move to." }
+        Flag { id: 11, page: .Typing, glyph: "\u{E7E8}", name: "Start with Windows", about: "" }
+        Flag { id: 12, page: .Languages, glyph: "\u{E8D2}", name: "Put in missing apostrophes when I press space", about: "“здоровя” becomes “здоров'я”, even if other mistakes are only suggested. Backspace brings your text back." }
+    ]
+}
+
+pub const ACCEPT: [(str, str); 6] = [("tab", "Tab"), ("enter", "Enter"), ("tab-enter", "Tab or Enter"), ("right", "Right arrow"), ("ctrl-space", "Ctrl+Space"), ("none", "Only after Up")]
+pub const THEMES: [(str, str); 3] = [("windows", "Same as Windows"), ("light", "Light"), ("dark", "Dark")]
+pub const JOBS: [(str, str, str); 3] = [
+    ("\u{E7E8}", "Turn suggestions on or off", ""), ("\u{E945}", "Rewrite with AI", "Rewrites the selected text, or all of the text box.")
+    ("\u{E73E}", "Fix my message", "Shows every mistake in the text box or selected text, and fixes them at once. Works offline.")
+]
+pub const EXAMPLES: [(str, str); 3] = [
+    ("Translate to English", "Translate the text into natural English, the way a native speaker would write it in a chat. If it is already in English, only correct the mistakes.")
+    ("Short and polite", "Make it as short as possible while staying polite. Drop greetings, repetition and filler, and keep every fact, question and deadline.")
+    ("Hype post", "Turn it into a launch post for X that sounds completely serious.\n\n1. Start with Meet or Introducing, the name of the thing, and a bold opinion about it.\n2. One short line on what it does.\n3. Two or three bullets with real details from the text.\n4. End with one casual line in lowercase.\n\nNo hashtags, no emoji, under 280 characters. Never invent numbers, features or quotes.")
+]
+
+/// Which text box a change belongs to.
+@derive(Copy, Eq) pub enum Box { Search, Word, Row, RowText, Short, Long, StyleName, Typed, Model, Address }
+
+/// Something in a list that the user can change.
+@derive(Copy, Eq) pub enum List { Words, Typos, Kept, Shortcuts, Styles }
+
+pub enum Msg {
+    Slow
+    Fast
+    Go(Page)
+    Find
+    Type { box: Box, text: str }
+    Clear
+    Nothing
+    Flip(u64)
+    Accept(u64)
+    Theme(u64)
+    Colour(str)
+    Record(u64)
+    Toggle
+    Quit
+    Forget
+    Options(str)
+    Language(str)
+    Pairs(str)
+    /// Finding llama.cpp, a file with a model (for suggestions, or else for rewriting), or switching the model on or off.
+    FindRuntime
+    FindModel(bool)
+    LocalModel
+    TakeModel(str)
+    /// For rewriting: a file, or a model of the server at an address.
+    TakeChat { file: str, address: str, name: str }
+    /// Shows models side by side: 1 for suggestions, 2 for rewriting, 0 no longer.
+    Compare(u64)
+    Roll(endless.look.Pull)
+    GetModel(str)
+    DeleteModel(str)
+    AddWord
+    AddShortcut
+    AddStyle
+    Example(u64)
+    Delete { list: List, name: str }
+    Edit { list: List, name: str }
+    Save
+    Cancel
+    Undo
+    Practise
+    Check
+    Stop
+    Service(u64)
+    PasteKey
+    SaveKey
+    /// Another key instead of the saved one, or not after all.
+    NewKey(bool)
+    RemoveKey
+    /// To the text box of Windows on this page.
+    EnterBox
+    UseModel(str)
+    Quick
+    Connect
+    Try
+    Backup
+    Restore
+    Updates
+    Licence
+    Open(str)
+}
+
+pub struct Row { pub list: List, pub name: str, pub shown: str, pub about: str }
+
+pub enum Undo {
+    None
+    Word { word: str, count: i64 }
+    Typo { typed: str, choices: Vec<endless.store.Choice> }
+    Kept { word: str }
+    Shortcut { name: str, text: str }
+    Style { style: endless.styles.Style, at: u64 }
+}
+
+pub struct Language {
+    pub info: endless.packs.Language
+    pub installed: bool
+    pub off: bool
+    pub pairs: bool
+    /// What the program that downloads says about it, see endless.fetch. "" when nothing is going on.
+    pub state: str = ""
+}
+
+/// What a request was for.
+@derive(Copy, Eq) pub enum Job { Key, Models, Try, Update, Server(u64) }
+
+pub struct Waiting { pub job: Job, whole: endless.net.Whole, since: i64 }
+
+pub struct State {
+    pub places: endless.advisor.Places
+    name: str
+    arguments: str
+    pub settings: endless.settings.Settings
+    pub store: endless.store.Store
+    pub shortcuts: endless.shortcuts.Shortcuts
+    pub styles: endless.styles.Styles
+    pub theme: endless.theme.Theme
+    pub look: endless.look.Look
+    light: i32 = -1
+    /// 0 not running, 1 on, 2 off.
+    pub running: i32 = 0
+    pub taken: Vec<bool> = [false, false, false]
+    pub rivals: Vec<endless.rivals.Rival> = []
+    pub startup: bool = false
+    pub page: Page = .Typing
+    /// The language whose own settings are shown.
+    pub options: str = ""
+    pub search: str = ""
+
+    /// Which job waits for new keys; 0 for none.
+    pub recording: u64 = 0
+    /// Keys have to be let go of before others count.
+    held: i64 = -1
+    pub key_note: str = ""
+    /// Forgetting all phrases takes a second click.
+    pub forget: bool = false
+    pub phrases: str = ""
+
+    pub rows: Vec<Row> = []
+    pub hidden: u64 = 0
+    pub note: str = ""
+    pub undo: Undo = .None
+    pub word: str = ""
+    pub edited: Option<Row> = .None
+    pub draft: str = ""
+    pub draft_text: str = ""
+    pub short: str = ""
+    pub long: str = ""
+    pub style_name: str = ""
+    pub style_text: str = ""
+    pub style_old: str = ""
+
+    pub practice: Option<endless.practice.Practice> = .None
+    pub typed: str = ""
+
+    pub languages: Vec<Language> = []
+    /// Where llama.cpp is, or "".
+    pub runtime: str = ""
+    /// Of the model that picks words: off, starting, ready or failed.
+    pub model_state: str = "off"
+    pub here: Vec<endless.models.Here> = []
+    pub looking: bool = false
+    /// The same for rewriting.
+    pub chats: Vec<endless.models.Here> = []
+    pub looking_chats: bool = false
+    /// Models in programs that run now, such as Ollama, and those programs.
+    pub others: Vec<endless.models.Running> = []
+    servers: Vec<(str, str)> = []
+    pub chat_note: str = ""
+    pub compare: u64 = 0
+    pub bar: endless.look.Bar = endless.look.Bar {}
+    /// Memory of this computer.
+    pub memory: i64 = 0
+    /// What the downloads say, one for each of `models.all_offers`.
+    pub offers: Vec<str> = []
+    pub runtime_note: str = ""
+    pub model_note: str = ""
+    /// Deleting takes a second click.
+    pub sure: str = ""
+
+    fast: bool = false
+    waiting: Vec<Waiting> = []
+
+    pub has_key: bool = false
+    /// The last letters of the key, to tell it from others.
+    pub key_end: str = ""
+    /// The box for a key is there although one is saved.
+    pub new_key: bool = false
+    pending_key: str = ""
+    pub ai_note: str = ""
+    pub list_note: str = ""
+    pub try_note: str = ""
+    pub models: Vec<endless.ai.Model> = []
+    pub model_search: str = ""
+    pub quick: bool = false
+    pub address: str = ""
+    answer: endless.ai.Answer = endless.ai.Answer {}
+    /// The model file that is being tested.
+    guest: Option<endless.host.Guest> = .None
+    try_since: i64 = 0
+    try_plain: bool = false
+
+    pub backup_note: str = ""
+    pub update_note: str = "Asks GitHub only when you press the button."
+    pub update_found: bool = false
+    update_tag: str = ""
+    pub licence: bool = false
+    /// Lines of the list of changes and the licence.
+    pub changes: Vec<str> = []
+    pub terms: str = ""
+}
+
+pub fn run(move places: endless.advisor.Places, name: str, arguments: str, page: str) needs { std.sys.Fs, endless.win.Win, ui.WindowHost } {
+    if endless.win.Win.front(TITLE) != 0 { return }
+    std.sys.Fs.make_dir_all(places.folder) catch { _ => {} }
+    let settings = endless.settings.Settings.new(places.file("settings.txt"))
+    let _ = settings.reload()
+    let theme = endless.theme.current(settings)
+    let s = State {
+        store: endless.store.Store.new(places.folder), shortcuts: endless.shortcuts.Shortcuts.new(places.file("my-shortcuts.txt")), styles: endless.styles.Styles.new(places.file("my-styles.json"))
+        places: move places, name: name.clone(), arguments: arguments.clone(), look: endless.look.Look.of(theme), theme, settings: move settings
+    }
+    s.changes = endless.files.text(endless.files.join(s.places.data, "../CHANGELOG.md")).lines()
+    s.terms = endless.files.text(endless.files.join(s.places.data, "../LICENSE"))
+    let first: Page = if page == "ai" { .Ai } else if page == "styles" { .Styles } else if page == "languages" { .Languages } else if page == "model" { .Model } else if page == "words" { .Words } else if page == "typos" { .Typos }
+        else if page == "shortcuts" { .Shortcuts } else if page == "look" { .Look } else if page == "about" { .About } else { .Typing }
+    let _ = ui.run_from(TITLE, 940.0, 680.0, ui.SurfaceMode.Standard { min_w_pt: 760.0, min_h_pt: 460.0 }, move s, Msg.Go(first), draw, on, put_box, ui.key("root").child("main").child("rest").child("body")
+        { mut state: State, move now: ui.Roll => state.bar.follow(now) })
+    endless.win.Win.box_place(TITLE, [])
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, endless.win.Win } {
+    let starting = s.languages.len() == 0
+    match move msg {
+        .Roll(p) => s.bar.pull(p)
+        .Slow => { s.refresh(); cmds.after(std.time.millis(1500), .Slow) }
+        .Fast => { s.fast = false; s.step(mut cmds) }
+        .Go(page) => s.go(page)
+        .Find => cmds.focus(ui.key("root").child("side").child("find").child("box"))
+        .Type { box, text } => s.type_in(box, move text)
+        .Clear => {
+            if s.recording != 0 { s.stop_recording("") }
+            else if s.search != "" { s.search = "" }
+            else if s.options != "" { s.options = "" }
+            else if s.compare != 0 { s.compare = 0 }
+            else if s.new_key { s.key_box(false) }
+            else if s.practice is .Some(_) { s.end_practice("") }
+            else { s.edited = .None }
+        }
+        .Nothing => {}
+        .Flip(id) => s.flip(id)
+        .Accept(i) => s.change({ mut x => x.accept = ACCEPT[i].0.clone() })
+        .Theme(i) => { s.change({ mut x => x.theme = THEMES[i].0.clone() }); s.paint() }
+        .Colour(name) => { s.change({ mut x => x.colour = name.clone() }); s.paint() }
+        .Record(job) => {
+            if s.recording == job { s.stop_recording("") }
+            else {
+                s.recording = job
+                s.held = -1
+                s.key_note = "${endless.hotkey.RULE} Esc cancels."
+                let _ = endless.win.Win.choosing(s.name, 1)
+            }
+        }
+        .Toggle => {
+            if s.running == 0 { let _ = endless.win.Win.again(s.arguments); s.running = 1 }
+            else { let _ = endless.win.Win.signal(s.name, 2); s.running = 3 - s.running }
+        }
+        .Quit => { let _ = endless.win.Win.signal(s.name, 3); cmds.quit() }
+        .Forget => {
+            if !s.forget { s.forget = true }
+            else {
+                s.forget = false
+                s.store.phrases.wipe()
+                s.count_phrases()
+                if s.store.phrases.problem == "" { s.phrases = "Forgotten. Nothing is left on the disk." }
+                s.tell()
+            }
+        }
+        .Options(code) => s.options = move code
+        .Language(code) => s.language(code)
+        .Pairs(code) => s.pairs(code)
+        .FindRuntime => s.find_runtime()
+        .FindModel(small) => {
+            let path = endless.win.text_of { mut out => endless.win.Win.ask_file(0, "", "Models for llama.cpp|*.gguf", mut out) }
+            if path != "" { s.take_file(path, small) }
+        }
+        .LocalModel => s.use_model(!s.settings.local_model)
+        .TakeModel(path) => { s.take_model(path); if s.runtime != "" && !s.settings.local_model { s.change({ mut x => x.local_model = true }); if s.running != 0 { s.model_state = "starting" } } }
+        .TakeChat { file, address, name } => s.take_chat(file, address, name)
+        .Compare(job) => { s.compare = job; s.model_search = ""; if job != 0 { s.open_models(job == 1) } }
+        .GetModel(file) => s.get_model(file)
+        .DeleteModel(path) => s.delete_model(path)
+        .AddWord => s.add_word()
+        .AddShortcut => s.add_shortcut()
+        .AddStyle => s.add_style()
+        .Example(i) => { s.style_old = ""; s.style_name = EXAMPLES[i].0.clone(); s.style_text = EXAMPLES[i].1.clone(); s.put_style() }
+        .Delete { list, name } => s.delete(list, name)
+        .Edit { list, name } => s.edit(list, name)
+        .Save => s.save_row()
+        .Cancel => { s.edited = .None; s.style_old = ""; s.style_name = ""; s.style_text = ""; s.put_style(); s.note = "" }
+        .Undo => s.take_back()
+        .Practise => {
+            let p = endless.practice.Practice.new(s.store.typos.all(), endless.win.Win.ticks().to_u64())
+            if !p.done() { s.practice = .Some(move p); s.note = ""; s.typed = ""; cmds.focus(practice_box()) }
+        }
+        .Check => { s.check(); if s.practice is .Some(_) { cmds.focus(practice_box()) } }
+        .Stop => s.end_practice("")
+        .Service(i) => { s.change({ mut x => x.ai_service = endless.ai.SERVICES[i].0.clone() }); s.open_ai() }
+        .PasteKey => {
+            let key = endless.win.text_of({ mut out => endless.win.Win.clipboard(mut out) })
+            if endless.ai.is_key(key.trim()) { s.check_key(key) } else { s.ai_note = "There is no key on the clipboard. Copy it first, or type it." }
+        }
+        .SaveKey => if s.page == .Ai && s.key_open() { s.check_key(endless.win.text_of({ mut out => endless.win.Win.box_take(mut out) })) }
+        .NewKey(on) => { s.key_box(on); if on { endless.win.Win.box_focus() } }
+        .EnterBox => endless.win.Win.box_focus()
+        .RemoveKey => {
+            let id = s.settings.ai_service.clone()
+            s.change({ mut x => { let _ = x.ai_keys.shift_remove(id) } })
+            s.open_ai()
+            s.ai_note = "The key was removed from this computer."
+        }
+        .UseModel(id) => {
+            let service = s.settings.ai_service.clone()
+            s.change({ mut x => x.ai_models.insert(service.clone(), id.clone()) })
+            s.try_note = ""
+        }
+        .Quick => s.quick = !s.quick
+        .Connect => {
+            let address = endless.ai.full_address(s.address)
+            s.change({ mut x => x.ai_other = address.clone() })
+            s.open_ai()
+            s.chat_note = "Asking ${endless.models.host(address)}…"
+        }
+        .Try => s.try_model()
+        .Backup => s.back_up()
+        .Restore => s.restore()
+        .Updates => {
+            if s.update_found { let _ = endless.win.Win.open("$PROJECT/releases/tag/${s.update_tag}") }
+            else { s.update_note = "Asking GitHub…"; s.ask(.Update, endless.net.get(RELEASES)) }
+        }
+        .Licence => s.licence = !s.licence
+        .Open(what) => { let _ = endless.win.Win.open(what) }
+    }
+    if starting { s.refresh(); s.fill_languages(); cmds.after(std.time.millis(1500), .Slow) }
+    if !s.fast && s.busy() { s.fast = true; cmds.after(std.time.millis(if s.recording != 0 { 25 } else { 120 }), .Fast) }
+    move cmds
+}
+
+priv fn practice_box() -> ui.Id { ui.key("root").child("main").child("rest").child("body").child("practice").child("card").child("answer").child("typed") }
+
+/// The running app reads the files again.
+priv fn State.tell(s: State) needs { endless.win.Win } { let _ = endless.win.Win.signal(s.name, 1) }
+
+priv fn State.change(mut s: State, edit: |mut endless.settings.Settings| -> ()) needs { std.sys.Fs, endless.win.Win } {
+    s.settings.change(edit)
+    s.tell()
+}
+
+pub fn State.flag(s: State, id: u64) -> bool {
+    let x: view endless.settings.Settings = s.settings
+    if id == 0 { x.autocorrect } else if id == 1 { x.punctuate } else if id == 2 { x.mixups } else if id == 3 { x.add_space } else if id == 4 { x.arrows } else if id == 5 { x.next_word }
+    else if id == 6 { x.learn_phrases } else if id == 7 { x.fix_layout } else if id == 8 { x.switch_layout } else if id == 9 { x.games } else if id == 10 { x.announce }
+    else if id == 11 { s.startup } else { x.apostrophes }
+}
+
+priv fn State.flip(mut s: State, id: u64) needs { std.sys.Fs, endless.win.Win } {
+    let on = !s.flag(id)
+    if id == STARTUP { let _ = endless.win.Win.start_with_windows(s.name, if on { 1 } else { 0 }); s.startup = endless.win.Win.starts_with_windows(s.name) != 0; return }
+    s.change({ mut x =>
+        if id == 0 { x.autocorrect = on } else if id == 1 { x.punctuate = on } else if id == 2 { x.mixups = on } else if id == 3 { x.add_space = on } else if id == 4 { x.arrows = on }
+        else if id == 5 { x.next_word = on } else if id == 6 { x.learn_phrases = on } else if id == 7 { x.fix_layout = on } else if id == 8 { x.switch_layout = on }
+        else if id == 9 { x.games = on } else if id == 10 { x.announce = on } else { x.apostrophes = on }
+    })
+    if id == PHRASES { s.count_phrases() }
+}
+
+/// What may have changed outside this window.
+priv fn State.refresh(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let _ = s.settings.reload()
+    s.paint()
+    s.pull_style()
+    s.running = endless.win.Win.running(s.name)
+    s.startup = endless.win.Win.starts_with_windows(s.name) != 0
+    s.rivals = endless.rivals.running()
+    s.model_state = if s.running == 0 { "off" } else { endless.files.text(endless.predictor.state_path(s.places.folder)) }
+    let taken = endless.files.text(s.places.file("keys-taken.txt"))
+    for job in 1u64..endless.hotkey.JOBS + 1 { s.taken[job - 1] = s.running != 0 && endless.engine.contains(taken.lines(), "$job") }
+}
+
+priv fn State.paint(mut s: State) needs { endless.win.Win } {
+    s.theme = endless.theme.current(s.settings)
+    s.look = endless.look.Look.of(s.theme)
+    let light: i32 = if s.look.light { 1 } else { 0 }
+    if light != s.light && endless.win.Win.title_bar(TITLE, light) != 0 { s.light = light }
+}
+
+priv fn State.go(mut s: State, page: Page) needs { std.sys.Fs, endless.win.Win } {
+    s.stop_recording("")
+    s.pull_style()
+    s.compare = 0
+    s.model_search = ""
+    s.page = page
+    s.options = ""
+    s.search = ""
+    s.note = ""
+    s.undo = .None
+    s.edited = .None
+    s.practice = .None
+    s.forget = false
+    s.word = ""
+    s.sure = ""
+    if page == .Model { s.runtime_note = ""; s.model_note = ""; s.open_models(true) }
+    if page == .Styles { s.put_style() }
+    if page == .Typing { s.count_phrases() }
+    if page == .Languages { s.fill_languages() }
+    if page == .Ai { s.open_ai() }
+    s.fill()
+}
+
+priv fn State.count_phrases(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    s.store.phrases.load()
+    let n = s.store.phrases.len()
+    s.phrases = if s.store.phrases.problem != "" { "Your phrases could not be opened, saved or deleted: ${s.store.phrases.problem}" }
+        else if n == 0 { "No phrases yet." } else { "${endless.text.many(n, "phrase")}${if s.settings.learn_phrases { "." } else { ", not used while this is off." }}" }
+}
+
+priv fn State.type_in(mut s: State, box: Box, move text: str) needs { std.sys.Fs } {
+    match box {
+        .Search => s.search = move text
+        .Word => { s.word = move text; s.note = ""; s.undo = .None; s.fill() }
+        .Row => s.draft = move text
+        .RowText => s.draft_text = move text
+        .Short => s.short = move text
+        .Long => s.long = move text
+        .StyleName => s.style_name = move text
+        .Typed => s.typed = move text
+        .Model => s.model_search = move text
+        .Address => s.address = move text
+    }
+}
+
+// ---- Lists ----------------------------------------------------------------------------------------
+
+/// So many rows are drawn at most; searching finds the others.
+pub const SHOWN: u64 = 150
+
+/// Reads the files of the page that is shown and lists what is in them.
+priv fn State.fill(mut s: State) needs { std.sys.Fs } {
+    let rows: Vec<Row> = []
+    let wanted = endless.text.lower(s.word.trim())
+    if s.page == .Words || s.page == .Typos { s.store.reload() }
+    if s.page == .Words {
+        for (word, count) in s.store.words.counts.entries() { rows.push(Row { list: .Words, name: word.clone(), shown: word.clone(), about: if count > 1 { "used $count times" } else { "" } }) }
+        sort(mut rows)
+        let typos: Vec<Row> = []
+        for one in s.store.typos.all() { typos.push(Row { list: .Typos, name: one.typed.clone(), shown: "${one.typed} → ${one.meant}", about: "typo, corrected ${times(one.count)}" }) }
+        sort(mut typos)
+        for one in typos { rows.push(one.clone()) }
+        let kept: Vec<Row> = []
+        for word in s.store.kept.words.items_view() { kept.push(Row { list: .Kept, name: word.clone(), shown: word.clone(), about: "never fixed by itself" }) }
+        sort(mut kept)
+        for one in kept { rows.push(one.clone()) }
+        if wanted != "" { rows.retain { one => endless.text.lower(one.shown).contains(wanted) } }
+    }
+    if s.page == .Typos {
+        for one in endless.practice.order(s.store.typos.all()) { rows.push(Row { list: .Typos, name: one.typed.clone(), shown: "${one.typed} → ${one.meant}", about: times(one.count) }) }
+    }
+    if s.page == .Shortcuts {
+        let _ = s.shortcuts.reload()
+        for (name, text) in s.shortcuts.texts.entries() { rows.push(Row { list: .Shortcuts, name: name.clone(), shown: name.clone(), about: text.clone() }) }
+        sort(mut rows)
+    }
+    if s.page == .Styles {
+        let _ = s.styles.reload()
+        for one in s.styles.all { rows.push(Row { list: .Styles, name: one.name.clone(), shown: one.name.clone(), about: endless.styles.tidy(one.text) }) }
+    }
+    s.hidden = if rows.len() > SHOWN { rows.len() - SHOWN } else { 0 }
+    rows.truncate(SHOWN)
+    s.rows = move rows
+    if s.note == "" { s.note = s.count() }
+}
+
+priv fn times(n: i64) -> str { if n == 1 { "once" } else { "${endless.text.thousands(n.to_u64())} times" } }
+
+priv fn sort(mut rows: Vec<Row>) { rows.sort_by { (a: Row, b: Row) -> Ordering => std.text.cmp(endless.text.lower(a.name), endless.text.lower(b.name)) } }
+
+/// What the page says while nothing happened.
+priv fn State.count(s: State) -> str {
+    let n = s.rows.len() + s.hidden
+    match s.page {
+        .Words => if n > 0 { "$n in the list" } else if s.word.trim() != "" { "Not in the list. Press Add word to add it." } else { "No words yet." }
+        .Typos => {
+            if n == 0 { return "No typos yet. They appear here as you fix them." }
+            let all: i64 = 0
+            for one in s.store.typos.all() { all += one.count }
+            "${endless.text.many(n, "typo")}, fixed ${times(all)}."
+        }
+        .Shortcuts => if n == 0 { "No shortcuts yet. Try “omw” for “on my way”." } else { endless.text.many(n, "shortcut") }
+        .Styles => if n == 0 { "No styles of your own yet. Try one of the examples." } else { endless.text.many(n, "style") }
+        _ => ""
+    }
+}
+
+/// Says what happened, or what went wrong with the files.
+priv fn State.told(mut s: State, text: str, move undo: Undo) needs { std.sys.Fs, endless.win.Win } {
+    let problem = ""
+    for one in [s.store.words.problem.clone(), s.store.typos.problem.clone(), s.store.kept.problem.clone(), s.shortcuts.problem.clone(), s.styles.problem.clone()] { if problem == "" { problem = one.clone() } }
+    s.store.words.problem = ""
+    s.store.typos.problem = ""
+    s.store.kept.problem = ""
+    s.shortcuts.problem = ""
+    s.styles.problem = ""
+    s.note = if problem == "" { text.clone() } else { "That could not be saved: $problem" }
+    s.undo = if problem == "" { move undo } else { .None }
+    s.fill()
+    s.tell()
+}
+
+priv fn State.add_word(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let word = endless.text.plain(s.word.trim())
+    if word == "" { return }
+    if endless.text.count(word) < 2 { s.note = "Type at least two letters."; return }
+    if !endless.text.is_word(word) { s.note = "A word can only have letters and apostrophes, up to 40."; return }
+    if s.store.words.contains(word) { s.note = "“$word” is already one of your words."; return }
+    s.store.add(word)
+    s.word = ""
+    s.told("Added “$word”.", .None)
+}
+
+priv fn State.shortcut_problem(s: State, name: str, text: str, now: str) -> str {
+    let n = endless.text.count(text)
+    if endless.text.count(name) < 2 { "Use at least two letters for the short word." }
+    else if !endless.text.is_word(name) { "The short word can only have letters, up to 40, and no spaces or digits." }
+    else if text == "" { "Type the text it stands for." }
+    else if n > endless.shortcuts.MAX_TEXT { "The text can have up to ${endless.shortcuts.MAX_TEXT} characters. This one has $n." }
+    else if name != now && s.shortcuts.texts.contains(name) { "“$name” is already a shortcut. Edit it in the list." }
+    else { "" }
+}
+
+priv fn State.add_shortcut(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let name = endless.shortcuts.key(s.short)
+    let text = endless.shortcuts.one_line(s.long)
+    let problem = s.shortcut_problem(name, text, "")
+    if problem != "" { s.note = move problem; return }
+    s.shortcuts.change("", name, text)
+    if s.shortcuts.problem == "" { s.short = ""; s.long = "" }
+    s.told("Added “$name”.", .None)
+}
+
+
+/// The instruction is in a text box of Windows, which has several lines.
+priv fn State.put_style(s: State) needs { endless.win.Win } {
+    endless.win.Win.box_kind(0, "What should the AI do? For example: Translate to English and keep it casual.")
+    endless.win.Win.box_put(TITLE, s.style_text, 1)
+}
+
+priv fn State.pull_style(mut s: State) needs { endless.win.Win } {
+    if s.page != .Styles { return }
+    let now = endless.win.bytes_of(4096, { mut out => endless.win.Win.box_take(mut out) })
+    if now is .Some(bytes) { s.style_text = std.text.from_utf8_lossy(bytes).replace("\r\n", "\n") }
+}
+
+/// Keeps the box of Windows over its place in the window.
+priv fn put_box(s: State, scene: ui.Scene<Msg>) needs { endless.win.Win } {
+    let body = ui.key("root").child("main").child("rest").child("body")
+    let at: Option<ui.Rect> = if s.page == .Styles { scene.rect_of(body.child("form").child("card").child("fields").child("text")) }
+        else if s.page == .Ai { scene.rect_of(body.child("service").child("card").child("key").child("box")) } else { .None }
+    let .Some(r) = at else { endless.win.Win.box_place(TITLE, []); return }
+    let .Some(around) = scene.rect_of(body) else { endless.win.Win.box_place(TITLE, []); return }
+    let k = s.look
+    let n: Vec<i64> = [
+        hundredths(r.x + 10.0), hundredths(r.y + 5.0), hundredths(r.w - 14.0), hundredths(r.h - 10.0), k.field.to_i64(), k.ink.to_i64(), if k.light { 0 } else { 1 }
+        hundredths(around.y), hundredths(around.y + around.h)
+    ]
+    endless.win.Win.box_place(TITLE, n)
+}
+
+priv fn hundredths(n: f32) -> i64 { (n * 100.0).to_i64() }
+
+priv fn State.add_style(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    s.pull_style()
+    let name = endless.styles.tidy(s.style_name)
+    let text = s.style_text.trim().clone()
+    let n = endless.text.count(text)
+    let renamed = s.style_old == "" || !endless.styles.same(name, s.style_old)
+    let problem = if name == "" { "Give the style a name." }
+        else if endless.text.count(name) > endless.styles.MAX_NAME { "The name can have up to ${endless.styles.MAX_NAME} characters." }
+        else if text == "" { "Write what the AI should do with your text." }
+        else if n > endless.styles.MAX_TEXT { "The instruction can have up to ${endless.text.thousands(endless.styles.MAX_TEXT)} characters. This one has ${endless.text.thousands(n)}." }
+        else if renamed && s.styles.has(name) { "You already have a style called “$name”." }
+        else { "" }
+    if problem != "" { s.note = move problem; return }
+    let old = s.style_old.clone()
+    s.styles.save(name, text, old, s.styles.all.len())
+    if s.styles.problem != "" { s.told("", .None); return }
+    // A new one is most likely wanted for the next text.
+    if old == "" || s.settings.ai_style == "${endless.styles.PREFIX}$old" { s.change({ mut x => x.ai_style = "${endless.styles.PREFIX}$name" }) }
+    s.style_name = ""
+    s.style_text = ""
+    s.style_old = ""
+    s.put_style()
+    let keys = s.settings.keys[1].text()
+    s.told(if old == "" { "Added “$name”. It is chosen the next time you press $keys." } else { "Saved “$name”." }, .None)
+}
+
+priv fn State.delete(mut s: State, list: List, name: str) needs { std.sys.Fs, endless.win.Win } {
+    s.edited = .None
+    match list {
+        .Words => {
+            let count = s.store.words.counts.lookup(name) ?? 1
+            s.store.words.remove(name)
+            s.told("Deleted “$name”.", .Word { word: name.clone(), count })
+        }
+        .Typos => {
+            let choices = s.store.typos.forget(name)
+            s.told("Deleted “$name”.", .Typo { typed: name.clone(), choices: move choices })
+        }
+        .Kept => { s.store.kept.remove(name); s.told("“$name” may be fixed again.", .Kept { word: name.clone() }) }
+        .Shortcuts => {
+            let text = s.shortcuts.texts.lookup(name) ?? ""
+            s.shortcuts.change(name, "", "")
+            s.told("Deleted “$name”.", .Shortcut { name: name.clone(), text: move text })
+        }
+        .Styles => {
+            let at = s.styles.all.find_index({ one => one.name == name }) ?? return
+            let old = s.styles.all[at].clone()
+            s.styles.remove(name)
+            s.told("Deleted “$name”.", .Style { style: move old, at })
+        }
+    }
+}
+
+priv fn State.take_back(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let undo = s.undo.clone()
+    let name = ""
+    match undo {
+        .None => return
+        .Word { word, count } => { s.store.words.change(word, "", count); name = word.clone() }
+        .Typo { typed, choices } => { s.store.typos.restore(typed, choices.clone()); name = typed.clone() }
+        .Kept { word } => { s.store.kept.add(word); name = word.clone() }
+        .Shortcut { name: short, text } => { s.shortcuts.change("", short, text); name = short.clone() }
+        .Style { style, at } => { s.styles.save(style.name, style.text, "", at); name = style.name.clone() }
+    }
+    s.told("“$name” is back.", .None)
+}
+
+priv fn State.edit(mut s: State, list: List, name: str) needs { endless.win.Win } {
+    s.note = ""
+    s.undo = .None
+    if list == .Styles {
+        for one in s.styles.all {
+            if one.name == name { s.style_old = name.clone(); s.style_name = name.clone(); s.style_text = one.text.replace("\r\n", "\n"); s.put_style(); s.note = "Editing “$name”." }
+        }
+        return
+    }
+    for one in s.rows {
+        if one.list == list && one.name == name { s.edited = .Some(one.clone()); s.draft = one.name.clone(); s.draft_text = if list == .Shortcuts { one.about.clone() } else { "" } }
+    }
+}
+
+priv fn State.save_row(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let row = s.edited.clone() ?? return
+    if row.list == .Shortcuts {
+        let name = endless.shortcuts.key(s.draft)
+        let text = endless.shortcuts.one_line(s.draft_text)
+        let problem = s.shortcut_problem(name, text, row.name)
+        if problem != "" { s.note = move problem; return }
+        s.shortcuts.change(row.name, name, text)
+        s.edited = .None
+        s.told("Saved “$name”.", .None)
+        return
+    }
+    let word = endless.text.plain(s.draft.trim())
+    if !endless.text.is_word(word) { s.note = "A word can only have letters and apostrophes, up to 40."; return }
+    if word != row.name && s.store.words.counts.contains(word) { s.note = "“$word” is already one of your words."; return }
+    if word != row.name { s.store.words.change(word, row.name, 0) }
+    s.edited = .None
+    s.told("Saved “$word”.", .None)
+}
+
+// ---- Practice -------------------------------------------------------------------------------------
+
+priv fn State.check(mut s: State) needs { std.sys.Fs } {
+    let p = s.practice.clone() ?? return
+    let typed = s.typed.trim().clone()
+    if typed == "" { return }
+    let word = p.current().meant.clone()
+    let right = p.answer(typed)
+    s.typed = ""
+    s.note = if right { "✓ $word is right." } else { "Not quite: you typed “$typed”. Try it once more." }
+    if p.done() { s.end_practice("Well done! ${p.right} of ${p.tries} were right at the first try.") } else { s.practice = .Some(move p) }
+}
+
+priv fn State.end_practice(mut s: State, result: str) needs { std.sys.Fs } {
+    s.practice = .None
+    s.typed = ""
+    s.note = result.clone()
+    s.fill()
+}
+
+// ---- Keys that work everywhere --------------------------------------------------------------------
+
+priv fn State.stop_recording(mut s: State, note: str) needs { endless.win.Win } {
+    if s.recording != 0 { let _ = endless.win.Win.choosing(s.name, 0) }
+    s.recording = 0
+    s.key_note = note.clone()
+}
+
+priv fn State.record(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let now = endless.win.Win.pressed()
+    if now == s.held { return }
+    let released = s.held == 0 || (s.held > 0 && s.held < 256)
+    s.held = now
+    let vk = (now / 256).to_u32()
+    if !released || vk < 8 { return } // Mouse buttons are not keys.
+    if vk == 0x1B { s.stop_recording(""); return }
+    let chosen: Option<endless.hotkey.HotKey> = if now % 256 >= 8 { .None } else { endless.hotkey.make((now % 256).to_u32(), vk) }
+    let .Some(keys) = chosen else { s.key_note = "Those keys cannot be used. ${endless.hotkey.RULE}"; return }
+    let job = s.recording
+    for other in 1u64..endless.hotkey.JOBS + 1 {
+        if other != job && s.settings.keys[other - 1] == keys { s.key_note = "${keys.text()} already does another job here. Press different keys."; return }
+    }
+    s.change({ mut x => x.keys[job - 1] = keys })
+    s.stop_recording("Saved. ${keys.text()} works from now on.")
+}
+
+// ---- Languages ------------------------------------------------------------------------------------
+
+priv fn State.packs(s: State) -> str { s.places.file("languages") }
+
+priv fn State.fill_languages(mut s: State) needs { std.sys.Fs } {
+    let folder = s.packs()
+    let out: Vec<Language> = []
+    for installed in [true, false] {
+        for one in endless.packs.all() {
+            let have = one.built_in() || (std.sys.Fs.exists(endless.packs.list_path(folder, one.code)) ?? false)
+            if have != installed { continue }
+            out.push(Language {
+                installed, off: endless.engine.contains(s.settings.languages_off, one.code), pairs: std.sys.Fs.exists(endless.packs.pairs_path(folder, one.code)) ?? false
+                state: endless.fetch.state(folder, one.code), info: one.clone()
+            })
+        }
+    }
+    s.languages = move out
+}
+
+priv fn State.language(mut s: State, code: str) needs { std.sys.Fs, endless.win.Win } {
+    let folder = s.packs()
+    let at = s.languages.find_index({ one => one.info.code == code }) ?? return
+    endless.fetch.clear(folder, code)
+    if s.languages[at].info.built_in() {
+        let off = !s.languages[at].off
+        s.change({ mut x => x.set_language_off(code, off) })
+    } else if s.languages[at].installed {
+        endless.fetch.remove(folder, code, endless.packs.pairs_path(folder, code))
+        endless.fetch.remove(folder, code, endless.packs.list_path(folder, code))
+        s.tell()
+    } else { endless.fetch.start(folder, code, "--get", s.arguments) }
+    s.fill_languages()
+}
+
+priv fn State.pairs(mut s: State, code: str) needs { std.sys.Fs, endless.win.Win } {
+    let folder = s.packs()
+    let at = s.languages.find_index({ one => one.info.code == code }) ?? return
+    if endless.fetch.busy(s.languages[at].state) { endless.fetch.clear(folder, code) }
+    else if s.languages[at].pairs { endless.fetch.remove(folder, code, endless.packs.pairs_path(folder, code)); s.tell() }
+    else { endless.fetch.start(folder, code, "--pairs", s.arguments) }
+    s.fill_languages()
+}
+
+// ---- The model that picks words -------------------------------------------------------------------
+
+pub fn State.model_folder(s: State) -> str { endless.predictor.own_folder(s.places.folder) }
+
+/// The model in use, whether it runs or not.
+pub fn State.chosen(s: State) -> str { endless.predictor.model_path(s.places.folder, s.settings.suggest_file) }
+
+/// Looks around for llama.cpp and models. Reading the models takes a moment, so that goes on by itself.
+priv fn State.open_models(mut s: State, small: bool) needs { std.sys.Fs, endless.win.Win } {
+    s.runtime = endless.predictor.runtime(s.settings.llama_path)
+    s.memory = endless.win.Win.memory()
+    if small { s.looking = true } else { s.looking_chats = true }
+    endless.win.Win.models_look(if small { 0 } else { 1 }, s.model_folder(), if small { s.settings.suggest_file } else { s.settings.ai_file })
+    if !small { s.ask_servers() }
+    s.fill_offers()
+}
+
+priv fn State.fill_offers(mut s: State) needs { std.sys.Fs } {
+    let folder = s.model_folder()
+    let out: Vec<str> = []
+    for one in endless.models.all_offers() { out.push(endless.fetch.state(folder, one.file)) }
+    s.offers = move out
+}
+
+/// Asks the usual programs, and the one the user named, which models they have. Sends no text.
+priv fn State.ask_servers(mut s: State) needs { endless.win.Win } {
+    for i in 0..s.servers.len() { s.drop(.Server(i)) }
+    s.servers = []
+    s.others = []
+    for one in endless.models.SERVERS { s.servers.push((one.0.clone(), one.1.clone())) }
+    for more in [s.address.clone(), s.settings.ai_address.clone()] {
+        if more != "" && !s.servers.any({ one => endless.models.same_server(one.1, more) }) { s.servers.push((endless.models.host(more), endless.ai.full_address(more))) }
+    }
+    for i in 0..s.servers.len() { s.ask(.Server(i), endless.net.get("${s.servers[i].1}/models")) }
+}
+
+pub fn State.waiting_servers(s: State) -> bool { s.waiting.any({ one => one.job is .Server(_) }) }
+
+pub fn State.has_model(s: State) -> bool { let path = s.chosen(); s.here.any({ one => endless.models.same(one.path, path) }) }
+
+priv fn State.find_runtime(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let path = endless.win.text_of { mut out => endless.win.Win.ask_file(0, "", "llama.cpp|llama-server.exe;llama.exe", mut out) }
+    if path == "" { return }
+    if endless.win.Win.is_runtime(path) == 0 { s.runtime_note = "That is not llama.cpp. Choose the file llama-server.exe."; return }
+    s.runtime_note = ""
+    s.change({ mut x => x.llama_path = path.clone() })
+    s.open_models(true)
+}
+
+priv fn State.use_model(mut s: State, on: bool) needs { std.sys.Fs, endless.win.Win } {
+    if on && (s.runtime == "" || !s.has_model()) { return }
+    s.change({ mut x => x.local_model = on })
+    if on && s.running != 0 { s.model_state = "starting" }
+}
+
+priv fn State.take_model(mut s: State, path: str) needs { std.sys.Fs, endless.win.Win } {
+    s.model_note = ""
+    s.sure = ""
+    s.change({ mut x => x.suggest_file = path.clone() })
+    s.open_models(true)
+}
+
+/// A file that the user looked up.
+priv fn State.take_file(mut s: State, path: str, small: bool) needs { std.sys.Fs, endless.win.Win } {
+    if endless.win.Win.model_can(if small { 0 } else { 1 }, path) == 0 {
+        if small { s.model_note = "That file cannot be used for suggestions. Choose a GGUF model that writes text and has less than 2 GB, so that it keeps up with typing." }
+        else { s.chat_note = "That file cannot rewrite text. Choose a GGUF model made for chatting, often marked “it” or “instruct”." }
+        return
+    }
+    if small { s.take_model(path) } else { s.take_chat(path, "", ""); s.open_models(false) }
+}
+
+priv fn State.take_chat(mut s: State, file: str, address: str, name: str) needs { std.sys.Fs, endless.win.Win } {
+    s.chat_note = ""
+    s.try_note = ""
+    s.sure = ""
+    s.change({ mut x =>
+        x.ai_file = file.clone()
+        if file == "" { x.ai_address = address.clone() }
+        x.ai_models.insert("local", if file != "" { "" } else { name.clone() })
+    })
+}
+
+/// Whether this rewrites now.
+pub fn State.is_chat(s: State, file: str, address: str, name: str) -> bool {
+    if file != "" { return endless.models.same(file, s.settings.ai_file) }
+    s.settings.ai_file == "" && endless.ai.model_of(s.settings, "local") == name && endless.models.same_server(address, s.settings.ai_address)
+}
+
+/// Starts a download, or stops it.
+priv fn State.get_model(mut s: State, file: str) needs { std.sys.Fs, endless.win.Win } {
+    let folder = s.model_folder()
+    if is_small(file) { s.model_note = "" } else { s.chat_note = "" }
+    if endless.fetch.busy(endless.fetch.state(folder, file)) { endless.fetch.clear(folder, file) }
+    else { endless.fetch.start(folder, file, "--model", s.arguments) }
+    s.fill_offers()
+}
+
+priv fn is_small(file: str) -> bool { match endless.models.known(file) { .Some(one) => one.small, .None => true } }
+
+/// Only models that this app downloaded.
+priv fn State.delete_model(mut s: State, path: str) needs { std.sys.Fs, endless.win.Win } {
+    let small = s.here.any({ one => one.own && one.path == path })
+    if !small && !s.chats.any({ one => one.own && one.path == path }) { return }
+    if s.sure != path { s.sure = path.clone(); return }
+    s.sure = ""
+    // The model has to let go of the file first.
+    if !small {
+        endless.host.stop(s.places.folder)
+        s.guest = .None
+        if endless.models.same(path, s.settings.ai_file) { s.change({ mut x => x.ai_file = "" }) }
+        endless.win.Win.pause(600)
+    } else if endless.models.same(path, s.chosen()) {
+        s.change({ mut x => { x.local_model = false; x.suggest_file = "" } })
+        endless.win.Win.pause(600)
+    }
+    let gone = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+    endless.fetch.clear(s.model_folder(), endless.models.file_name(path))
+    let note = if gone { "Deleted ${endless.models.title(path)}." } else { "It could not be deleted, because it is still in use. Try again in a moment." }
+    if small { s.model_note = move note } else { s.chat_note = move note }
+    s.open_models(small)
+}
+
+priv fn State.step_models(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    if s.offers.any({ one => endless.fetch.busy(one) }) {
+        s.fill_offers()
+        if s.offers.any({ one => one == "done" }) {
+            // It is on the disk now, and that says it all.
+            let first = !s.has_model()
+            let offers = endless.models.all_offers()
+            let small = false
+            let chat = false
+            for i in 0..offers.len() {
+                if s.offers[i] != "done" { continue }
+                endless.fetch.clear(s.model_folder(), offers[i].file)
+                let path = "${s.model_folder()}/${offers[i].file}"
+                // It was downloaded to be used, unless another one was chosen before.
+                if offers[i].small { small = true; if first && !s.settings.local_model { s.change({ mut x => x.suggest_file = path.clone() }) } }
+                else { chat = true; if s.settings.ai_file == "" && endless.ai.model_of(s.settings, "local") == "" { s.take_chat(path, "", "") } }
+            }
+            s.tell()
+            if small { s.open_models(true) }
+            if chat { s.open_models(false) }
+        }
+    }
+    if s.looking && endless.win.Win.models_looking(0) == 0 {
+        s.looking = false
+        s.here = endless.models.found(endless.win.text_of({ mut out => endless.win.Win.models(0, mut out) }), s.model_folder(), true)
+    }
+    if s.looking_chats && endless.win.Win.models_looking(1) == 0 {
+        s.looking_chats = false
+        s.chats = endless.models.found(endless.win.text_of({ mut out => endless.win.Win.models(1, mut out) }), s.model_folder(), false)
+    }
+}
+
+// ---- AI rewriting ---------------------------------------------------------------------------------
+
+priv fn State.ai(s: State) -> endless.ai.Ai needs { std.sys.Fs, endless.win.Win } { endless.ai.Ai.new(s.settings, s.styles) }
+
+priv fn State.open_ai(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let _ = s.styles.reload()
+    let ai = s.ai()
+    let key = endless.ai.key_of(s.settings, s.settings.ai_service)
+    s.has_key = key != ""
+    s.key_end = if key.len() >= 16 { endless.text.tail(key, 4) } else { "" }
+    // Older versions had only one address.
+    s.address = if s.settings.ai_other == "" && !endless.models.is_usual(s.settings.ai_address) { s.settings.ai_address.clone() } else { s.settings.ai_other.clone() }
+    s.key_box(false)
+    s.guest = .None
+    s.chat_note = ""
+    s.ai_note = ""
+    s.try_note = ""
+    s.models = []
+    s.model_search = ""
+    s.compare = 0
+    s.drop(.Models)
+    s.drop(.Try)
+    s.drop(.Key)
+    if ai.service.id == "local" { s.list_note = ""; s.open_models(false); return }
+    if ai.service.id == "anthropic" && key == "" { s.list_note = "Add a key to see the models."; return }
+    s.list_note = "Loading the list…"
+    s.ask(.Models, endless.net.Call.start(ai.list()))
+}
+
+/// Whether there is a box for a key.
+pub fn State.key_open(s: State) -> bool { s.settings.ai_service != "local" && (!s.has_key || s.new_key) }
+
+/// The key itself is never shown again once it is saved.
+priv fn State.key_box(mut s: State, on: bool) needs { endless.win.Win } {
+    s.new_key = on
+    s.ai_note = ""
+    if s.page == .Ai { endless.win.Win.box_kind(1, "Paste or type your key here") }
+}
+
+priv fn State.check_key(mut s: State, typed: str) needs { endless.win.Win } {
+    let key = typed.trim().clone()
+    if key == "" { s.ai_note = "Paste or type your key first."; return }
+    if !endless.ai.is_key(key) { s.ai_note = "That does not look like a key. Check that you copied all of it, without spaces."; return }
+    s.ai_note = "Checking the key…"
+    s.ask(.Key, endless.net.Call.start(endless.ai.check(s.settings.ai_service, key)))
+    s.pending_key = move key
+}
+
+priv fn State.try_model(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let ai = s.ai()
+    if ai.missing() != "" { s.try_note = ai.missing(); return }
+    s.try_note = "Testing ${ai.model}…"
+    s.try_since = endless.win.Win.ticks()
+    s.try_plain = false
+    s.guest = .None
+    if ai.file == "" { s.send_try(ai); return }
+    s.try_note.push(" The first time, the model has to be loaded, which can take a minute.")
+    s.guest = .Some(endless.host.load(s.places.folder, s.arguments, ai.file, ai.runtime))
+}
+
+priv fn State.send_try(mut s: State, ai: endless.ai.Ai) needs { endless.win.Win } {
+    s.answer = endless.ai.Answer {}
+    s.ask(.Try, endless.net.Call.start(ai.rewrite("i recieve it tommorow", "fix", "keep", known(s.models, ai.model), s.try_plain)))
+}
+
+/// A model file has to be loaded before it can be tested.
+priv fn State.step_guest(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let .Some(old) = std.mem.replace(mut s.guest, .None) else { return }
+    let guest = move old
+    guest.keep()
+    let stand = guest.stand()
+    match move stand {
+        .Loading => s.guest = .Some(move guest)
+        .Failed(why) => s.try_note = move why
+        .Ready { address, key } => { let ai = s.ai(); if ai.file != "" { ai.address = move address; ai.key = move key; s.send_try(ai) } }
+    }
+}
+
+pub fn known(models: Vec<endless.ai.Model>, id: str) -> Option<endless.ai.Model> {
+    for one in models { if one.id == id { return .Some(one.clone()) } }
+    .None
+}
+
+priv fn State.ask(mut s: State, job: Job, move call: endless.net.Call) needs { endless.win.Win } {
+    s.drop(job)
+    s.waiting.push(Waiting { job, whole: endless.net.Whole.new(move call), since: endless.win.Win.ticks() })
+}
+
+priv fn State.drop(mut s: State, job: Job) needs { endless.win.Win } {
+    for i in 0..s.waiting.len() { if s.waiting[i].job == job { s.waiting[i].whole.call.stop() } }
+    s.waiting.retain { one => one.job != job }
+}
+
+priv fn State.busy(s: State) -> bool { s.recording != 0 || s.waiting.len() > 0 || s.guest is .Some(_) || s.looking || s.looking_chats || s.offers.any({ one => endless.fetch.busy(one) }) || s.languages.any({ one => endless.fetch.busy(one.state) }) }
+
+priv fn State.step(mut s: State, mut _cmds: ui.Cmds<Msg>) needs { std.sys.Fs, endless.win.Win } {
+    if s.recording != 0 { s.record() }
+    s.step_models()
+    s.step_guest()
+    let i: u64 = 0
+    while i < s.waiting.len() {
+        // A program on this computer that says nothing for so long has no models for us.
+        if s.waiting[i].job is .Server(_) { if endless.win.Win.ticks() - s.waiting[i].since > 4000 { let job = s.waiting[i].job; s.drop(job); continue } }
+        if !s.waiting[i].whole.step() { i += 1; continue }
+        let one = s.waiting[i].clone()
+        let job = one.job
+        s.waiting.retain { x => x.job != job }
+        s.arrived(one)
+        i = 0
+    }
+    if s.languages.any({ one => endless.fetch.busy(one.state) }) {
+        s.fill_languages()
+        if !s.languages.any({ one => endless.fetch.busy(one.state) }) { s.tell() }
+    }
+}
+
+priv fn State.arrived(mut s: State, one: Waiting) needs { std.sys.Fs, endless.win.Win } {
+    let status = one.whole.call.status
+    let ai = s.ai()
+    match one.job {
+        .Key => {
+            let key = std.mem.replace(mut s.pending_key, "")
+            if status == 401 || status == 403 { s.ai_note = "${ai.service.name} did not accept this key, so it was not saved. Check that you copied all of it."; return }
+            let sealed = endless.ai.seal(key)
+            if sealed == "" { s.ai_note = "The key could not be saved, because Windows did not encrypt it."; return }
+            let id = s.settings.ai_service.clone()
+            s.change({ mut x => x.ai_keys.insert(id.clone(), sealed.clone()) })
+            s.open_ai()
+            s.ai_note = if s.settings.problem != "" { "The key could not be saved: ${s.settings.problem}" }
+                else if status == 200 { "Saved, and ${ai.service.name} accepts it. It is encrypted by Windows for your account." } else { "Saved, but it could not be checked right now." }
+        }
+        .Models => {
+            if status != 200 { s.list_note = if status == 0 { ai.unreachable() } else { ai.explain(status, one.whole.text) }; return }
+            s.models = endless.ai.models(ai.service.id, one.whole.text)
+            s.list_note = if s.models.len() == 0 { "The service has no models." } else { "" }
+        }
+        .Server(i) => {
+            if status == 200 && i < s.servers.len() {
+                for m in endless.ai.models("local", one.whole.text) {
+                    if !endless.text.lower(m.id).contains("embed") { s.others.push(endless.models.Running { name: m.id.clone(), source: s.servers[i].0.clone(), address: s.servers[i].1.clone() }) }
+                }
+            }
+            if s.chat_note.starts_with("Asking ") && i >= endless.models.SERVERS.len() { s.chat_note = if status == 200 { "" } else { "Nothing answers at ${s.servers[i].1}. Start that program, then press Connect again." } }
+        }
+        .Try => {
+            // The model may not know the setting for how much it thinks.
+            if status == 400 && !s.try_plain { s.try_plain = true; s.send_try(ai); return }
+            s.answer.take(one.whole.text, ai.service.id == "anthropic")
+            s.answer.finish(ai.service.id == "anthropic")
+            let problem = s.answer.problem(ai, status, one.whole.call.reached)
+            let tenths = (endless.win.Win.ticks() - s.try_since) / 100
+            s.try_note = if problem != "" { move problem }
+                else { "It works, and took ${tenths / 10}.${tenths % 10} seconds. “i recieve it tommorow” became “${endless.ai.tidy(s.answer.text).trim()}”." }
+        }
+        .Update => {
+            let newest = if status == 200 { newest_of(std.json.Value.parse(one.whole.text) catch { _ => .Null }) } else { "" }
+            s.update_tag = newest.clone()
+            s.update_found = newer(newest, VERSION)
+            s.update_note = if status == 403 || status == 429 { "GitHub is getting too many questions from your network. Try again later." }
+                else if status == 0 { "GitHub could not be reached. Check your internet connection." }
+                else if status != 200 { "GitHub gave an answer that makes no sense here. Try again later." }
+                else if s.update_found { "Version ${newest.replace("v", "")} is out. Exit Endless Write before you unpack it over this one; your settings and words are kept." }
+                else { "You have the newest version." }
+        }
+    }
+}
+
+/// The tag of the latest release of this version, or "".
+pub fn newest_of(all: std.json.Value) -> str {
+    let best = ""
+    for i in 0..all.len() {
+        let tag = match all.at_view(i) { .Some(one) => endless.styles.field(one.to_owned(), "tag_name"), .None => continue }
+        if tag.ends_with("-blood") && (best == "" || newer(tag, best)) { best = move tag }
+    }
+    move best
+}
+
+priv fn plain_number(tag: str) -> str { tag.replace("-blood", "").replace("v", "").replace("V", "") }
+
+/// Whether "v1.10" is a later version than "1.9".
+pub fn newer(tag: str, now: str) -> bool {
+    let a = plain_number(tag).split(".")
+    let b = plain_number(now).split(".")
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let x = if i < a.len() { std.num.parse_i64(a[i].trim()) ?? return false } else { 0 }
+        let y = if i < b.len() { std.num.parse_i64(b[i].trim()) ?? return false } else { 0 }
+        if x != y { return x > y }
+    }
+    false
+}
+
+// ---- Backup ---------------------------------------------------------------------------------------
+
+priv const KINDS: str = "Endless Write backup (*.json)|*.json|All files|*.*"
+
+priv fn date() -> str needs { endless.win.Win } { endless.win.text_of { mut out => endless.win.Win.date(mut out) } }
+
+priv fn State.back_up(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let today = date()
+    let name = "${endless.backup.MARK} ${today.split(" ")[0]}.json"
+    let path = endless.win.text_of { mut out => endless.win.Win.ask_file(1, name, KINDS, mut out) }
+    if path == "" { return }
+    let b = endless.backup.take(mut s.settings, mut s.store, mut s.shortcuts, mut s.styles) catch { e => { s.backup_note = "The backup could not be saved: ${e.why}"; return } }
+    let problem = endless.files.save(path, b.text())
+    s.backup_note = if problem != "" { "The backup could not be saved: $problem" }
+        else { "Saved ${b.summary()} in “${last(path)}”. It is not encrypted, so keep it somewhere private." }
+}
+
+priv fn last(path: str) -> str { let parts = path.replace("\\", "/").split("/"); parts[parts.len() - 1].clone() }
+
+priv fn State.restore(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    let path = endless.win.text_of { mut out => endless.win.Win.ask_file(0, "", KINDS, mut out) }
+    if path == "" { return }
+    let text = endless.files.text(path)
+    let b = endless.backup.parse(text) catch { e => { s.backup_note = e.why.clone(); return } }
+    // A way back, in case it was the wrong file.
+    let old = endless.backup.take(mut s.settings, mut s.store, mut s.shortcuts, mut s.styles) catch { e => { s.backup_note = "Nothing was restored: ${e.why}"; return } }
+    let before = s.places.file("before-restore ${date()}.json")
+    let failed = endless.files.save(before, old.text())
+    if failed != "" { s.backup_note = "Nothing was restored: $failed"; return }
+    let problem = b.restore(mut s.settings, mut s.store, mut s.shortcuts, mut s.styles)
+    s.paint()
+    s.tell()
+    s.backup_note = if problem == "" { "Restored ${b.summary()}. Nothing was deleted. A copy of how it was before is in $before" }
+        else { "Not everything could be restored: $problem. A copy of how it was before is in $before" }
+}

@@ -1,0 +1,101 @@
+/// Colours of the strip and the windows, as alpha, red, green, blue.
+namespace endless.theme
+
+@derive(Copy)
+pub struct Theme {
+    pub back: u32
+    pub border: u32
+    pub text: u32
+    pub muted: u32
+    pub accent: u32
+    pub on_accent: u32
+    pub hover: u32
+    /// Behind the name of a key on the accent colour.
+    pub key: u32
+    pub light: bool
+    /// The colours come from Windows, and shades alone must not mean anything.
+    pub contrast: bool = false
+}
+
+pub const COLOURS: [(str, u32); 8] = [
+    ("violet", 0xFF5D5FEF), ("purple", 0xFF8F45E0), ("blue", 0xFF2471C4), ("teal", 0xFF0B7A6E),
+    ("green", 0xFF2E7D32), ("orange", 0xFFB85A0A), ("red", 0xFFD13438), ("pink", 0xFFC93F77),
+]
+
+/// White text is easy to read on each, and each stands out on light and dark.
+pub fn colour(name: str) -> Option<u32> {
+    for one in COLOURS { if one.0 == name { return .Some(one.1) } }
+    .None
+}
+
+/// The accent colour chosen in Windows settings.
+priv fn windows_colour() -> u32 needs { endless.win.Win } {
+    let v = endless.win.Win.registry("Software\\Microsoft\\Windows\\DWM", "AccentColor", 0) // Alpha, blue, green, red.
+    if v == 0 { return COLOURS[0].1 }
+    let c = v.to_u32()
+    0xFF000000 + (c % 256) * 65536 + (c / 256 % 256) * 256 + c / 65536 % 256
+}
+
+pub fn is_light(s: endless.settings.Settings) -> bool needs { endless.win.Win } {
+    if s.theme != "windows" { return s.theme == "light" }
+    endless.win.Win.registry("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme", 1) != 0
+}
+
+pub fn current(s: endless.settings.Settings) -> Theme needs { endless.win.Win } {
+    // Whoever needs a contrast theme needs it here too, whatever is chosen in our settings.
+    let c: Vec<u32> = Vec.filled<u32>(4, 0)
+    if endless.win.Win.contrast(mut c) != 0 {
+        return Theme {
+            back: c[0], border: c[1], text: c[1], muted: c[1], accent: c[2], on_accent: c[3]
+            hover: c[1] - 0xFF000000 + 0x28000000, key: if brightness(c[3]) > 0.5 { 0x38000000 } else { 0x38FFFFFF }, light: brightness(c[0]) > 0.5, contrast: true
+        }
+    }
+    make(is_light(s), if s.colour == "windows" { windows_colour() } else { colour(s.colour) ?? COLOURS[0].1 })
+}
+
+pub fn make(light: bool, accent: u32) -> Theme {
+    let back: u32 = if light { 0xFFFFFFFF } else { 0xFF161617 }
+    let seen = visible(accent, back, light)
+    let ink: u32 = 0xFF141414
+    let on = if contrast(ink, seen) > contrast(0xFFFFFFFF, seen) { ink } else { 0xFFFFFFFF }
+    Theme {
+        back, border: if light { 0xFFD6D6DB } else { 0xFF323235 }, text: if light { 0xFF18181B } else { 0xFFEDEDEE }
+        muted: if light { 0xFF62626B } else { 0xFF98989F }, accent: seen, on_accent: on
+        hover: if light { 0x12000000 } else { 0x1CFFFFFF }, key: if on == ink { 0x38FFFFFF } else { 0x38000000 }, light
+    }
+}
+
+priv fn part(c: u32, shift: u32) -> f64 { (c / shift % 256).to_f64() }
+
+priv fn brightness(c: u32) -> f64 {
+    let high = std.f64.max(part(c, 65536), std.f64.max(part(c, 256), part(c, 1)))
+    let low = std.f64.min(part(c, 65536), std.f64.min(part(c, 256), part(c, 1)))
+    (high + low) / 510.0
+}
+
+/// How well one colour can be seen on another, from 1 to 21, as WCAG counts it.
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let x = luminance(a) + 0.05
+    let y = luminance(b) + 0.05
+    std.f64.max(x, y) / std.f64.min(x, y)
+}
+
+priv fn luminance(c: u32) -> f64 { 0.2126 * linear(part(c, 65536)) + 0.7152 * linear(part(c, 256)) + 0.0722 * linear(part(c, 1)) }
+
+priv fn linear(value: f64) -> f64 {
+    let v = value / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f64.exp(2.4 * std.f64.ln((v + 0.055) / 1.055)) }
+}
+
+/// Windows allows any colour, even black on a dark theme, so move it away from the background until it can be seen.
+priv fn visible(c: u32, back: u32, light: bool) -> u32 {
+    let result = c
+    let end: i64 = if light { 0 } else { 255 }
+    for step in 1i64..21 {
+        if contrast(result, back) >= 3.0 { break }
+        result = 0xFF000000 + move_to(c / 65536 % 256, end, step) * 65536 + move_to(c / 256 % 256, end, step) * 256 + move_to(c % 256, end, step)
+    }
+    result
+}
+
+priv fn move_to(from: u32, end: i64, step: i64) -> u32 { (from.to_i64() + (end - from.to_i64()) * step / 20).to_u32() }

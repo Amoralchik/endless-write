@@ -1,0 +1,300 @@
+/// The part that is always there: keys, strip and tray icon.
+namespace endless.background
+
+// What can happen, as numbered in native/desk.c.
+priv const KEY: i32 = 1
+priv const FOCUS: i32 = 2
+priv const CLICK_AWAY: i32 = 3
+priv const CHOICE: i32 = 4
+priv const HOTKEY: i32 = 5
+priv const TRAY: i32 = 6
+priv const MENU: i32 = 7
+priv const ITEM: i32 = 8
+priv const RELOAD: i32 = 9
+priv const OPEN: i32 = 10
+priv const QUIT: i32 = 12
+priv const TOGGLE: i32 = 13
+priv const BALLOON: i32 = 14
+priv const GAME: i32 = 15
+
+priv enum Choice { Toggle, Here, Settings, WindowsTyping, Rivals, Exit }
+
+pub struct Background {
+    places: endless.advisor.Places
+    /// What to pass on to the other windows, such as the profile.
+    arguments: str
+    name: str
+    desk: endless.desk.Desk
+    layout: i64 = 0
+    language: str = "en"
+    app: str = ""
+    menu: Vec<Choice> = []
+    /// Keys that another program has.
+    taken: Vec<bool>
+    // Where the strip is.
+    word: str = ""
+    caret: endless.offer.Spot = endless.offer.Spot {}
+    anchor: endless.offer.Spot = endless.offer.Spot {}
+    below: bool = false
+    open: bool = false
+    drawn: i64 = 0
+}
+
+pub fn run(move places: endless.advisor.Places, name: str, arguments: str)
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win, std.tasks.Tasks }
+{
+    let started = endless.win.Win.start(name)
+    if started == 0 { let _ = endless.win.Win.signal(name, 0); return } // Starting it again opens the settings.
+    if started < 0 { endless.win.Win.message("Windows did not let the app watch the keys, so it cannot work."); return }
+    std.sys.Fs.make_dir_all(places.folder) catch { _ => {} }
+    let settings = endless.settings.Settings.new(places.file("settings.txt"))
+    let _ = settings.reload()
+    let asks: std.sync.Channel<endless.desk.Ask> = std.sync.Channel.unbounded()
+    let replies: std.sync.Channel<endless.advisor.Reply> = std.sync.Channel.unbounded()
+    scope {
+        let finder = fork { advise(places.clone(), asks, replies) }
+        let watcher = fork { endless.rivals.watch(replies) }
+        let b = Background {
+            places: places.clone(), arguments: arguments.clone(), name: name.clone(), desk: endless.desk.Desk.new(move settings)
+            taken: Vec.filled<bool>(endless.hotkey.JOBS, false)
+        }
+        b.start()
+        while b.step(asks, replies) {}
+        b.places.log("Stopped")
+        endless.win.Win.stop() // Ends the program: the other threads may sleep for long.
+        std.tasks.Task.cancel(move finder)
+        std.tasks.Task.cancel(move watcher)
+    }
+    asks.release()
+    replies.release()
+}
+
+priv fn advise(move places: endless.advisor.Places, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<endless.advisor.Reply>)
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
+{
+    let a = endless.advisor.Advisor.new(places.clone()) catch {
+        e => { places.log("engine: $e"); endless.win.Win.message("The word lists could not be loaded."); return }
+    }
+    a.run(asks, replies)
+}
+
+priv fn Background.start(mut b: Background) needs { std.sys.Fs, endless.win.Win } {
+    b.places.log("Started")
+    // Two of them would both answer to every key.
+    if endless.rivals.running().any({ r => r.name.starts_with("The other") }) {
+        b.desk.paused = true
+        endless.win.Win.notify("Endless Write in Blood is waiting\nThe other Endless Write is running, and only one can take the keys. Close that one, then click this icon with the right button and switch the suggestions on.")
+    } else if b.desk.settings.first_run {
+        endless.win.Win.notify("Endless Write is running\nType in any app. Press Tab to take the highlighted word, or Up to choose another. Click the icon for settings.")
+    }
+    if b.desk.settings.first_run { b.desk.settings.save() }
+    b.apply()
+    b.rest()
+}
+
+/// Makes Windows follow the settings.
+priv fn Background.apply(mut b: Background) needs { std.sys.Fs, endless.win.Win } {
+    let lost = ""
+    for job in 1u64..endless.hotkey.JOBS + 1 { let _ = endless.win.Win.hotkey(job.to_i32(), 0, 0) }
+    for job in 1u64..endless.hotkey.JOBS + 1 {
+        let key = b.desk.settings.keys[job - 1]
+        let got = endless.win.Win.hotkey(job.to_i32(), key.modifiers, key.vk) != 0
+        b.taken[job - 1] = !got
+        if !got { lost.push("$job\n") }
+    }
+    let _ = endless.files.save(b.places.file("keys-taken.txt"), lost) // The settings window shows it.
+    endless.win.Win.watch_games(if b.desk.settings.games { 1 } else { 0 })
+}
+
+priv fn Background.rest(b: Background) needs { endless.win.Win } {
+    endless.win.Win.rest(if b.desk.resting() { 1 } else { 0 }, if b.desk.paused { 1 } else { 0 })
+    let tip = if b.desk.paused { "Endless Write — off" } else if b.desk.in_game { "Endless Write — paused during the game" } else { "Endless Write" }
+    endless.win.Win.tray(if b.desk.resting() { 0 } else { 1 }, tip)
+}
+
+priv fn Background.toggle(mut b: Background) needs { endless.win.Win } { b.desk.rest(!b.desk.paused, b.desk.in_game); b.rest() }
+
+/// Waits for one thing to happen and deals with it. False when it is time to stop.
+priv fn Background.step(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<endless.advisor.Reply>) -> bool
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
+{
+    let n: Vec<i64> = Vec.filled<i64>(8, 0)
+    let length: Vec<i64> = Vec.filled<i64>(1, 0)
+    let room = Vec.zeroed_u8(64)
+    let kind = endless.win.Win.next(mut n, mut room, mut length)
+    if kind == KEY {
+        let swallow = b.key(n, std.text.from_utf8_lossy(room[0..std.num.min(length[0].to_u64(), 64)]))
+        let version = b.desk.version()
+        endless.win.Win.set_now(version, b.desk.epoch())
+        // Too late: the key has reached the app, and what we meant to type has not.
+        if endless.win.Win.answer(n[0], if swallow { 1 } else { 0 }, b.desk.keys) == 0 {
+            b.places.log("A key press was answered too late")
+            b.desk.asks.clear()
+            b.desk.forget(false, false)
+        }
+        b.desk.keys.clear()
+    }
+    else if kind == FOCUS { b.desk.forget(false, true) }
+    else if kind == CLICK_AWAY { b.desk.click_away() }
+    else if kind == CHOICE { b.desk.click(n[0], n[1].to_u64()) }
+    else if kind == HOTKEY { b.hotkey(n[0]) }
+    else if kind == TRAY || kind == OPEN { b.settings_window("") }
+    else if kind == BALLOON { b.settings_window("typing") }
+    else if kind == MENU { b.show_menu() }
+    else if kind == ITEM { if !b.chosen(n[0].to_u64() - 1) { b.quit(asks, replies); return false } }
+    else if kind == TOGGLE { b.toggle() }
+    else if kind == GAME { b.desk.rest(b.desk.paused, n[0] != 0); b.rest() }
+    else if kind == RELOAD { if b.desk.settings.reload() { b.apply() }; b.desk.asks.push(.Reload) }
+    else if kind == QUIT { b.quit(asks, replies); return false }
+    while true {
+        match replies.try_recv() { .Ok(reply) => b.hear(move reply), .Err(_) => break }
+    }
+    b.carry_out(asks)
+    true
+}
+
+priv fn Background.quit(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<endless.advisor.Reply>) needs { endless.win.Win } {
+    endless.win.Win.rest(1, 1)
+    let _ = asks.send(.Quit)
+    for _ in 0..200 { // Until everything is saved, but not for ever.
+        match replies.recv_timeout(20000000) { .Ok(.Done) => return, .Ok(_) => {}, .Err(_) => {} }
+    }
+}
+
+priv fn Background.key(mut b: Background, n: Vec<i64>, text: str) -> bool needs { endless.win.Win } {
+    if n[6] != b.layout { b.layout = n[6]; b.language = endless.layouts.language_of(n[6]) }
+    let held = n[5]
+    b.desk.key_down(endless.desk.Key {
+        vk: n[1], scan: n[2], held: n[3] != 0, focus: n[4], ctrl: held % 2 != 0, alt: held / 2 % 2 != 0, shift: held / 4 % 2 != 0
+        win: held / 8 % 2 != 0, left_alt: held / 16 % 2 != 0, right_alt: held / 32 % 2 != 0, layout: b.language.clone(), text: text.clone()
+    })
+}
+
+priv fn Background.hear(mut b: Background, move reply: endless.advisor.Reply) needs { std.sys.Fs, endless.win.Win } {
+    match move reply {
+        .Show(offer) => b.desk.show(offer)
+        .Learn(epoch, before, letter) => b.desk.learn(epoch, before, letter)
+        .Distrust(version) => b.desk.distrust(version)
+        .Correct(offer) => b.desk.correct(offer)
+        .FixAgain(word) => b.desk.fix_again(word)
+        .App(name) => { b.app = move name }
+        .Rivals(list) => b.warn(list)
+        .Done => {}
+    }
+}
+
+/// Speaks up once for each program. After that, only the menu and the settings mention it.
+priv fn Background.warn(mut b: Background, running: Vec<endless.rivals.Rival>) needs { std.sys.Fs, endless.win.Win } {
+    if b.desk.resting() { return } // Nothing can clash now, and a game should not be disturbed.
+    let fresh: Vec<endless.rivals.Rival> = []
+    for one in running { if !endless.engine.contains(b.desk.settings.told, one.name) { fresh.push(one.clone()) } }
+    if fresh.len() == 0 { return }
+    for one in fresh { b.desk.settings.set_told(one.name) }
+    b.desk.settings.save()
+    endless.win.Win.notify("${endless.rivals.title(fresh)}\nEndless Write does a similar job, so a word may be changed twice. Click here to see what to do.")
+}
+
+/// Does what the desk decided.
+priv fn Background.carry_out(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>) needs { endless.win.Win } {
+    endless.win.Win.set_now(b.desk.version(), b.desk.epoch())
+    if b.desk.keys.len() > 0 { endless.win.Win.send(b.desk.keys); b.desk.keys.clear() }
+    if b.desk.switch_to != 0 { endless.win.Win.switch_layout(b.desk.switch_to); b.desk.switch_to = 0 }
+    match b.desk.strip {
+        .Same => {}
+        .Hide => { b.open = false; endless.win.Win.strip_hide() }
+        .Draw => b.draw(false)
+        .Speak => b.draw(true)
+    }
+    b.desk.strip = .Same
+    let all = b.desk.asks.clone()
+    b.desk.asks.clear()
+    for ask in all { let _ = asks.send(ask.clone()) }
+}
+
+priv fn Background.draw(mut b: Background, speak: bool) needs { endless.win.Win } {
+    let .Some(o) = b.desk.shown.clone() else { b.open = false; endless.win.Win.strip_hide(); return }
+    // Stay put while the same word grows, so the strip does not chase the caret.
+    let same = b.open && (o.version == b.drawn || (o.word.starts_with(b.word) && near(o.caret.y, b.caret.y) && o.caret.x >= b.caret.x))
+    if !same {
+        b.word = o.word.clone()
+        b.caret = o.caret
+        b.anchor = o.caret
+        b.below = windows_suggestions()
+    }
+    b.open = true
+    b.drawn = o.version
+    let s: view endless.settings.Settings = b.desk.settings
+    let choosing = b.desk.choosing
+    let hint = endless.settings.accept_label(s.accept, o.misspelled)
+    let lines: Vec<str> = []
+    for i in 0..o.count() { lines.push(o.label(i)) }
+    lines.push(if choosing { "Enter" } else { hint.clone() })
+    lines.push(if choosing || (s.arrows_enter() && !o.next) { "← →" } else { "↑" })
+    lines.push(o.notice.clone())
+    lines.push(if s.announce { o.describe(b.desk.selected, choosing, hint) } else { "" })
+    let t = endless.theme.current(s)
+    let n: Vec<i64> = [
+        o.version, o.count().to_i64(), b.desk.selected.to_i64(), if b.below { 1 } else { 0 }, o.words.len().to_i64()
+        b.anchor.x, b.anchor.y, b.caret.y, b.caret.y + b.caret.height, if speak { 1 } else { 0 }
+    ]
+    endless.win.Win.strip(n, [t.back, t.border, t.text, t.muted, t.accent, t.on_accent, t.hover, t.key], std.text.join(lines, "\n"))
+}
+
+priv fn near(a: i64, b: i64) -> bool { a - b < 4 && b - a < 4 }
+
+pub fn windows_suggestions() -> bool needs { endless.win.Win } {
+    endless.win.Win.registry("Software\\Microsoft\\Input\\Settings", "EnableHwkbTextPrediction", 0) != 0
+}
+
+// ---- Tray icon -------------------------------------------------------------------------------------
+
+priv fn Background.show_menu(mut b: Background) needs { endless.win.Win } {
+    let key = if b.taken[0] { "" } else { "\t${b.desk.settings.keys[0].text()}" }
+    let items: Vec<str> = []
+    b.menu = []
+    b.item(mut items, .Toggle, if b.desk.paused { "." } else { "x" }, "Suggestions on$key")
+    if b.app != "" { b.item(mut items, .Here, if b.desk.settings.is_blocked(b.app) { "." } else { "x" }, "Suggest in ${b.app}") }
+    b.item(mut items, .Settings, "-", "")
+    b.item(mut items, .Settings, "*", "Settings…")
+    if windows_suggestions() { b.item(mut items, .WindowsTyping, ".", "Windows suggestions are on too: open their setting…") }
+    let running = endless.rivals.running()
+    if running.len() > 0 { b.item(mut items, .Rivals, ".", "${endless.rivals.title(running)}: what to do…") }
+    b.item(mut items, .Exit, ".", "Exit")
+    endless.win.Win.menu(std.text.join(items, "\n"))
+}
+
+priv fn Background.item(mut b: Background, mut items: Vec<str>, move choice: Choice, mark: str, text: str) {
+    b.menu.push(move choice)
+    items.push("$mark${text.replace("&", "&&")}")
+}
+
+/// False to stop.
+priv fn Background.chosen(mut b: Background, i: u64) -> bool needs { std.sys.Fs, endless.win.Win } {
+    if i >= b.menu.len() { return true }
+    match b.menu[i] {
+        .Toggle => b.toggle()
+        .Here => {
+            let app = b.app.clone()
+            b.desk.settings.change { mut s => { let yes = !s.is_blocked(app); s.set_blocked(app, yes) } }
+            b.desk.asks.push(.Reload)
+        }
+        .Settings => b.settings_window("")
+        .WindowsTyping => { let _ = endless.win.Win.open("ms-settings:typing") }
+        .Rivals => b.settings_window("typing")
+        .Exit => return false
+    }
+    true
+}
+
+priv fn Background.settings_window(b: Background, page: str) needs { endless.win.Win } {
+    if endless.win.Win.front(endless.window.TITLE) != 0 { return }
+    let at = if page == "" { "" } else { " --page $page" }
+    if endless.win.Win.again("--settings$at${b.arguments}") == 0 { b.places.log("The settings window did not start") }
+}
+
+priv fn Background.hotkey(mut b: Background, id: i64) needs { endless.win.Win } {
+    if endless.win.Win.choosing(b.name, -1) != 0 { return } // The settings window takes them as the new keys.
+    if id == 1 { b.toggle(); return }
+    let mode = if id == 2 { "--rewrite" } else { "--check" }
+    let _ = endless.win.Win.again("$mode${b.arguments}")
+}

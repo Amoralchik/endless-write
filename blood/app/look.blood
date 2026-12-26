@@ -1,0 +1,266 @@
+/// How the windows look: near-black panels with thin lines, and the pieces every page is made of.
+namespace endless.look
+
+@derive(Copy)
+pub struct Look {
+    /// Around the page.
+    pub back: ui.Color
+    pub panel: ui.Color
+    pub card: ui.Color
+    pub line: ui.Color
+    /// Around buttons and boxes.
+    pub edge: ui.Color
+    pub control: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub on_accent: ui.Color
+    pub hover: ui.Color
+    pub press: ui.Color
+    pub good: ui.Color
+    pub bad: ui.Color
+    pub light: bool
+    /// The colours of the card and its text, for a text box of Windows.
+    pub paper: u32
+    pub ink: u32
+    /// Of the boxes to type in.
+    pub field: u32
+}
+
+pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c % 0x1000000, (c / 0x1000000).to_f32() / 255.0) }
+
+pub fn Look.of(t: endless.theme.Theme) -> Look {
+    if t.contrast { // Shades alone must not mean anything here, so there are only the colours of Windows.
+        return Look {
+            back: rgb(t.back), panel: rgb(t.back), card: rgb(t.back), line: rgb(t.border), edge: rgb(t.border), control: rgb(t.back), text: rgb(t.text)
+            muted: rgb(t.text), accent: rgb(t.accent), on_accent: rgb(t.on_accent), hover: rgb(t.hover), press: rgb(t.hover), good: rgb(t.text), bad: rgb(t.text), light: t.light, paper: t.back, ink: t.text, field: t.back
+        }
+    }
+    if t.light {
+        return Look {
+            back: rgb(0xFFF4F4F5), panel: rgb(0xFFFCFCFC), card: rgb(0xFFFFFFFF), line: rgb(0xFFE6E6E9), edge: rgb(0xFFD6D6DB), control: rgb(0xFFF4F4F5), text: rgb(0xFF18181B)
+            muted: rgb(0xFF62626B), accent: rgb(t.accent), on_accent: rgb(t.on_accent), hover: rgb(0xFFECECEF), press: rgb(0xFFE0E0E5), good: rgb(0xFF1E8E4E), bad: rgb(0xFFC22B2B), light: true, paper: 0xFFFFFFFF, ink: 0xFF18181B, field: 0xFFF4F4F5
+        }
+    }
+    Look {
+        back: rgb(0xFF09090A), panel: rgb(0xFF111112), card: rgb(0xFF161617), line: rgb(0xFF252527), edge: rgb(0xFF323235), control: rgb(0xFF1E1E20), text: rgb(0xFFEDEDEE)
+        muted: rgb(0xFF98989F), accent: rgb(t.accent), on_accent: rgb(t.on_accent), hover: rgb(0xFF232325), press: rgb(0xFF2D2D30), good: rgb(0xFF3FCB7C), bad: rgb(0xFFF07070), light: false, paper: 0xFF161617, ink: 0xFFEDEDEE, field: 0xFF1E1E20
+    }
+}
+
+// ---- Pieces ---------------------------------------------------------------------------------------
+
+pub const ICONS: u8 = 7
+pub const RADIUS: f32 = 6.0
+
+pub fn pt(n: f32) -> ui.Sizing { ui.Sizing.Fixed { pt: n } }
+
+pub fn say<M>(mut v: ui.View<M>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+    v.text(key, text, st)
+}
+
+pub fn title<M>(mut v: ui.View<M>, key: str, text: str, k: Look) { say(mut v, key, text, 13.0, ui.FACE_REGULAR, k.text) }
+pub fn note<M>(mut v: ui.View<M>, key: str, text: str, k: Look) { say(mut v, key, text, 12.0, ui.FACE_REGULAR, k.muted) }
+
+/// A picture from the icon font of Windows.
+pub fn icon<M>(mut v: ui.View<M>, key: str, glyph: str, size: f32, color: ui.Color) {
+    v.row(key, ui.Box { w: pt(size + 4.0), h: pt(size + 4.0), align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        let st = v.style(ui.Style { font: ui.Font.aligned(size, ICONS, .Center), color: .Some(color) })
+        v.text("glyph", glyph, st)
+    }
+}
+
+pub fn line<M>(mut v: ui.View<M>, key: str, k: Look) {
+    let st = v.style(ui.Style { bg: .Some(k.line) })
+    v.rect(key, ui.Box { h: pt(1.0), style: st })
+}
+
+/// A muted heading and a card below it.
+pub fn section<M>(mut v: ui.View<M>, key: str, heading: str, k: Look, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+        if heading != "" {
+            let st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(k.muted), pad: ui.Insets.xy(2.0, 0.0) })
+            v.text("heading", heading, st)
+            v.describe_heading()
+        }
+        let card = v.style(ui.Style { bg: .Some(k.card), border: .Some(k.line), border_w: 1.0, radius: 8.0, clip_children: true })
+        v.col("card", ui.Box { style: card }, body)
+    }
+}
+
+/// One line of a card: a picture, what it is about, and something at its right end.
+pub fn entry<M>(mut v: ui.View<M>, key: str, glyph: str, name: str, about: str, first: bool, k: Look, end: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box {}) { mut v =>
+        if !first { line(mut v, "line", k) }
+        v.row("row", ui.Box { gap: 12.0, align: .Center, min_h: 44.0, pad: ui.Insets.xy(14.0, 9.0) }) { mut v =>
+            if glyph != "" { icon(mut v, "icon", glyph, 15.0, k.muted) }
+            v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+                title(mut v, "name", name, k)
+                if about != "" { note(mut v, "about", about, k) }
+            }
+            end(mut v)
+        }
+    }
+}
+
+pub fn switch<M>(mut v: ui.View<M>, key: str, name: str, on: bool, k: Look, move msg: M) {
+    v.stack(key, ui.Box { w: pt(32.0), h: pt(18.0) }) { mut v =>
+        let action = v.scope_id().child("action")
+        let hidden = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), radius: 5.0 })
+        v.button_box("action", name, .Fill, .Fill, hidden, move msg)
+        v.describe_switch(on)
+        let track = v.style(ui.Style {
+            bg: .Some(if on { k.accent } else { k.control }), border: .Some(if on { k.accent } else { k.edge }), border_w: 1.0, radius: 5.0, focus_for: action
+            pad: ui.Insets { left: if on { 16.0 } else { 3.0 }, top: 3.0, right: 0.0, bottom: 0.0 }
+        })
+        v.col("track", ui.Box { h: .Fill, style: track }) { mut v =>
+            v.decorative()
+            let thumb = v.style(ui.Style { bg: .Some(if on { k.on_accent } else { k.muted }), radius: 3.0, animate: true })
+            v.rect("thumb", ui.Box { w: pt(12.0), h: pt(12.0), style: thumb })
+        }
+    }
+}
+
+/// Main: filled with the accent colour. Plain: a quiet outline. Danger: red words.
+@derive(Copy, Eq) pub enum Kind { Plain, Main, Danger, Off }
+
+pub fn button<M>(mut v: ui.View<M>, key: str, label: str, kind: Kind, k: Look, move msg: M) {
+    let main = kind == .Main
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(12.0, 5.0), radius: RADIUS, border_w: 1.0
+        bg: .Some(if main { k.accent } else { k.control }), border: .Some(if main { k.accent } else { k.edge })
+        hover_bg: .Some(if main { k.accent.with_alpha(0.86) } else { k.hover }), pressed_bg: .Some(if main { k.accent.with_alpha(0.74) } else { k.press })
+        color: .Some(if main { k.on_accent } else if kind == .Danger { k.bad } else { k.text }), opacity: if kind == .Off { 0.45 } else { 1.0 }
+    })
+    v.button_box(key, label, .Hug, pt(28.0), st, move msg)
+    if kind == .Off { v.describe(ui.DISABLED, "") }
+}
+
+/// A button that is only a picture.
+pub fn icon_button<M>(mut v: ui.View<M>, key: str, glyph: str, name: str, k: Look, move msg: M) {
+    let st = v.style(ui.Style { radius: RADIUS, bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), pressed_bg: .Some(k.press), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR) })
+    v.stack(key, ui.Box { w: pt(28.0), h: pt(28.0) }) { mut v =>
+        v.button_box("action", name, .Fill, .Fill, st, move msg)
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => icon(mut v, "icon", glyph, 14.0, k.muted) }
+    }
+}
+
+/// One of several choices. The chosen one is filled.
+pub fn choice<M>(mut v: ui.View<M>, key: str, label: str, chosen: bool, k: Look, move msg: M) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), pad: ui.Insets.xy(11.0, 5.0), radius: RADIUS, border_w: 1.0
+        bg: .Some(if chosen { k.accent } else { k.control }), border: .Some(if chosen { k.accent } else { k.edge })
+        hover_bg: .Some(if chosen { k.accent } else { k.hover }), pressed_bg: .Some(if chosen { k.accent } else { k.press }), color: .Some(if chosen { k.on_accent } else { k.text })
+    })
+    v.button_box(key, label, .Hug, pt(28.0), st, move msg)
+    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// Keys such as "Ctrl+Alt+O", each on a little key of its own.
+pub fn keycaps<M>(mut v: ui.View<M>, key: str, keys: str, k: Look) {
+    v.row(key, ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let parts = keys.split("+")
+        for i in 0..parts.len() {
+            let cap = v.style(ui.Style { pad: ui.Insets.xy(6.0, 2.0), radius: 4.0, border_w: 1.0, border: .Some(k.edge), bg: .Some(k.control) })
+            v.row("cap$i", ui.Box { w: .Hug, style: cap }) { mut v =>
+                let st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(k.muted) })
+                v.text_box("name", parts[i], .Hug, .Hug, st)
+            }
+        }
+    }
+}
+
+pub fn dot<M>(mut v: ui.View<M>, key: str, color: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(color), corners: .Circle })
+    v.rect(key, ui.Box { w: pt(8.0), h: pt(8.0), style: st })
+}
+
+/// The place of a text box of Windows, which lies over this. Tab comes here, and Enter goes into the text.
+pub fn place<M>(mut v: ui.View<M>, key: str, name: str, h: f32, k: Look, move enter: M) {
+    let st = v.style(ui.Style { bg: .Some(k.control), hover_bg: .Some(k.control), pressed_bg: .Some(k.control), border: .Some(k.edge), border_w: 1.0, radius: RADIUS, color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR) })
+    v.button_box(key, name, .Fill, pt(h), st, move enter)
+}
+
+/// A box for one line of text. `enter` is what the Enter key does.
+pub fn input<M>(mut v: ui.View<M>, key: str, name: str, value: str, w: ui.Sizing, k: Look, move enter: M, send: |move str| -> M) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 6.0), radius: RADIUS, border_w: 1.0, border: .Some(k.edge)
+        bg: .Some(k.control), hover_bg: .Some(k.control), pressed_bg: .Some(k.control), color: .Some(if value == "" { k.muted } else { k.text }), caret_ink: .Some(k.text)
+    })
+    v.field(key, name, value, ui.FieldSpec { w, h: pt(30.0), style: st }, send)
+    v.on_key(ui.KeyIn.Enter, ui.Mods {}, move enter)
+}
+
+// ---- Scroll bar -------------------------------------------------------------------------------------
+// Blood has none (its issue 485), and without one nothing shows that there is more to see.
+
+/// Where the scroll area of a window is, and what the user does with its bar.
+@derive(Copy)
+pub struct Bar {
+    now: ui.Roll = ui.Roll {}
+    /// How far the area was when the thumb was taken.
+    held: f32 = 0.0
+    wanted: Option<f32> = .None
+}
+
+@derive(Copy)
+pub enum Pull {
+    /// The mouse went down, so far below the top of the bar.
+    Take(f32)
+    /// The mouse is this far below where it went down.
+    Move(f32)
+    /// A screen up or down.
+    Page(f32)
+}
+
+/// Before each drawing. The answer is where the area should go.
+pub fn Bar.follow(mut b: Bar, now: ui.Roll) -> Option<f32> {
+    let to = b.wanted
+    b.now = now
+    b.wanted = .None
+    if to is .Some(y) { b.now.at = y }
+    to
+}
+
+/// The height of the thumb, and how far it is from the top.
+pub fn Bar.thumb(b: Bar) -> (f32, f32) {
+    if b.now.most < 1.0 || b.now.view < 40.0 { return (0.0, 0.0) }
+    let tall = std.f32.max(b.now.view * b.now.view / (b.now.view + b.now.most), 28.0)
+    (tall, (b.now.view - tall) * std.f32.max(0.0, std.f32.min(b.now.at / b.now.most, 1.0)))
+}
+
+pub fn Bar.pull(mut b: Bar, p: Pull) {
+    let (tall, top) = b.thumb()
+    if tall == 0.0 { return }
+    let each = b.now.most / std.f32.max(b.now.view - tall, 1.0)
+    match p {
+        .Take(y) => {
+            // Next to the thumb: bring its middle here.
+            if y < top || y > top + tall { b.go((y - tall / 2.0) * each); b.held = b.wanted ?? b.now.at } else { b.held = b.now.at }
+        }
+        .Move(dy) => b.go(b.held + dy * each)
+        .Page(way) => b.go((b.wanted ?? b.now.at) + way * (b.now.view - 40.0))
+    }
+}
+
+priv fn Bar.go(mut b: Bar, y: f32) { b.wanted = .Some(std.f32.max(0.0, std.f32.min(y, b.now.most))) }
+
+/// The bar itself, at the right of a scroll area of the same height. Its place stays empty when everything fits.
+pub fn bar<M>(mut v: ui.View<M>, key: str, b: Bar, k: Look, send: |Pull| -> M) {
+    let (tall, top) = b.thumb()
+    v.col(key, ui.Box { w: pt(12.0), h: .Fill, pad: ui.Insets { left: 3.0, top: 0.0, right: 3.0, bottom: 0.0 } }) { mut v =>
+        if tall > 0.0 {
+            v.on_drag { e => match e.kind {
+                .Start => .Some(send(.Take(e.start_y - e.rect.y)))
+                .Move => .Some(send(.Move(e.y - e.start_y)))
+                _ => .None
+            } }
+            v.decorative()
+            v.rect("above", ui.Box { h: pt(top) })
+            let st = v.style(ui.Style { bg: .Some(k.muted.with_alpha(0.55)), radius: 3.0 })
+            v.rect("thumb", ui.Box { w: pt(6.0), h: pt(tall), style: st })
+        }
+    }
+}

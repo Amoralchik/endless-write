@@ -1,0 +1,332 @@
+/// A small language model on this computer that says which words fit the sentence so far. It runs in llama.cpp,
+/// a separate program that the user already has. One question for each word is enough: the answer covers
+/// every word that could come next, so letters typed later only look it up.
+namespace endless.predictor
+
+pub const TERMS: str = "https://ai.google.dev/gemma/terms"
+pub const PAGE: str = "https://github.com/ggml-org/llama.cpp/releases/latest"
+
+/// Words, or beginnings of words, in each answer.
+priv const ASKED: i64 = 4000
+/// Answers.
+priv const REMEMBERED: u64 = 6
+priv const RESTARTS: u64 = 2
+priv const LN10: f64 = 2.302585092994046
+
+@derive(Copy, Eq) pub enum Stage { Off, Starting, Ready, Failed }
+
+/// How well words fit after a text.
+pub struct Fit {
+    /// The logarithm of the chance of each piece the model can continue with.
+    chances: Map<i64, f64>
+    least: f64
+    /// Short whole words, and beginnings of others, with the same.
+    pub words: Vec<(str, f64)>
+}
+
+priv struct Answer { text: str, fit: Fit }
+
+pub struct Predictor {
+    folder: str
+    log: str
+    trace: bool
+    pub stage: Stage = .Off
+    /// What it was started with, to notice changes.
+    wish: str = ""
+    runtime: str = ""
+    model: str = ""
+    address: str = ""
+    secret: str = ""
+    since: i64 = 0
+    checked: i64 = 0
+    restarts: u64 = 0
+    /// What is being asked right now. "" while it is only looked whether the program is up.
+    asking: str = ""
+    /// None or one.
+    call: Vec<endless.net.Whole> = []
+    began: i64 = 0
+    /// Only the newest question matters.
+    waiting: str = ""
+    answers: Vec<Answer> = []
+    /// The first piece of each word, as this model cuts them.
+    firsts: Map<str, i64>
+}
+
+pub fn Predictor.new(folder: str, trace: bool) -> Predictor {
+    Predictor { folder: folder.clone(), log: endless.files.join(folder, "endless.log"), trace, firsts: Map.new() }
+}
+
+// ---- What is there ---------------------------------------------------------------------------------
+
+pub fn own_folder(folder: str) -> str { endless.files.join(folder, "model") }
+
+/// The chosen model, or the usual one.
+pub fn model_path(folder: str, chosen: str) -> str { if chosen != "" { chosen.clone() } else { "${own_folder(folder)}/gemma-3-270m-Q8_0.gguf" } }
+
+/// Where llama.cpp is, or "".
+pub fn runtime(chosen: str) -> str needs { endless.win.Win } { endless.win.text_of({ mut out => endless.win.Win.runtime(chosen, mut out) }) }
+
+/// The settings are another program, so the state is in a small file.
+pub fn state_path(folder: str) -> str { endless.files.join(folder, "model.state") }
+
+// ---- Running it ------------------------------------------------------------------------------------
+
+/// Starts or stops llama.cpp to match the settings. Returns at once.
+pub fn Predictor.apply(mut p: Predictor, s: endless.settings.Settings) needs { std.sys.Fs, endless.win.Win } {
+    let model = model_path(p.folder, s.suggest_file)
+    let wish = if s.local_model { "${s.llama_path}\n$model\n${endless.files.written(model)}" } else { "" }
+    if wish == p.wish { return }
+    p.stop()
+    p.wish = move wish
+    p.restarts = 0
+    p.answers.clear()
+    p.firsts.clear() // Every model cuts words in its own way.
+    if s.local_model {
+        p.runtime = runtime(s.llama_path)
+        p.model = move model
+        p.launch()
+    }
+}
+
+pub fn Predictor.stop(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } {
+    p.hang_up()
+    endless.win.Win.model_stop()
+    p.waiting = ""
+    p.become(.Off)
+}
+
+priv fn Predictor.hang_up(mut p: Predictor) needs { endless.win.Win } {
+    for c in p.call { endless.win.Win.http_stop(c.call.number()) }
+    p.call.clear()
+    p.asking = ""
+}
+
+priv fn Predictor.become(mut p: Predictor, stage: Stage) needs { std.sys.Fs } {
+    p.stage = stage
+    let name = match stage { .Off => "off", .Starting => "starting", .Ready => "ready", .Failed => "failed" }
+    let _ = endless.files.save(state_path(p.folder), name)
+}
+
+priv fn Predictor.launch(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } {
+    p.become(.Failed)
+    if p.runtime == "" || !(std.sys.Fs.exists(p.model) ?? false) { return }
+    // On the processor only: it is fast enough, and leaves the graphics card to games.
+    let threads = std.num.max(1, std.num.min(4, endless.win.Win.processors() / 2))
+    let arguments = "-m \"${p.model}\" --device none -ngl 0 -c 512 -np 1 --cache-ram 0 -t $threads"
+    let made = endless.win.text_of { mut out => endless.win.Win.model_start(p.runtime, arguments, mut out) }
+    let cut = made.split_once("\n") catch { std.NotFound => { p.say("Local model could not be started"); return } }
+    p.address = "http://127.0.0.1:${cut.before}"
+    p.secret = cut.after.clone()
+    p.since = endless.win.Win.ticks()
+    p.checked = 0
+    p.become(.Starting)
+}
+
+priv fn Predictor.say(p: Predictor, line: str) needs { endless.win.Win } { endless.win.Win.log(p.log, line) }
+
+priv fn Predictor.broke(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } {
+    let worked = p.stage == .Ready
+    p.stop()
+    p.say("Local model stopped")
+    p.become(.Failed)
+    if worked && p.restarts < RESTARTS { p.restarts += 1; p.launch() }
+}
+
+/// How long to wait before the next `step`, in milliseconds.
+pub fn Predictor.pace(p: Predictor) -> u64 { if p.stage == .Starting { 150 } else if p.call.len() > 0 || p.waiting != "" { 20 } else { 5000 } }
+
+/// Takes what has arrived, and asks what is waiting.
+pub fn Predictor.step(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } {
+    if p.stage != .Starting && p.stage != .Ready { return }
+    let now = endless.win.Win.ticks()
+    if p.call.len() > 0 && p.call[0].step() {
+        let whole = p.call[0].clone()
+        let text = std.mem.replace(mut p.asking, "")
+        p.call.clear()
+        if text != "" {
+            let .Some(fit) = read(whole.text) else { p.say("llama.cpp gave an answer in an unknown form"); p.broke(); return }
+            if p.trace { p.say("model answered in ${endless.win.Win.ticks() - p.began} ms") }
+            p.answers.push(Answer { text: move text, fit: move fit })
+            if p.answers.len() > REMEMBERED { let _ = p.answers.remove(0) ?? return }
+            if p.stage == .Starting { p.become(.Ready); p.say("Local model ready after ${endless.win.Win.ticks() - p.since} ms") }
+        } else if whole.call.status == 200 && whole.text.contains("ok") { p.ask_now("Hello, how are") }
+    }
+    if p.call.len() == 0 {
+        if endless.win.Win.model_alive() == 0 || (p.stage == .Starting && now - p.since > 90000) { p.broke(); return }
+        if p.stage == .Starting {
+            if now - p.checked >= 150 { p.checked = now; p.call.push(endless.net.Whole.new(endless.net.get("${p.address}/health"))) }
+        } else if p.waiting != "" { let text = std.mem.replace(mut p.waiting, ""); p.ask_now(text) }
+    } else if p.asking != "" && now - p.began > 10000 { p.broke() }
+}
+
+priv fn Predictor.send(p: Predictor, path: str, body: str) -> endless.net.Call needs { endless.win.Win } {
+    endless.net.Call.start(endless.ai.Request {
+        method: "POST", address: "${p.address}$path", headers: "Authorization: Bearer ${p.secret}\r\nContent-Type: application/json\r\n", body: body.clone()
+    })
+}
+
+priv fn Predictor.ask_now(mut p: Predictor, text: str) needs { endless.win.Win } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("prompt", text)
+    w.field_i64("n_predict", 1)
+    w.field_i64("n_probs", ASKED)
+    w.field_i64("temperature", 0)
+    w.field_bool("cache_prompt", true)
+    w.end_object()
+    p.asking = text.clone()
+    p.began = endless.win.Win.ticks()
+    p.call.push(endless.net.Whole.new(p.send("/completion", (move w).finish())))
+}
+
+// ---- Asking it -------------------------------------------------------------------------------------
+
+priv fn before(text: str) -> str {
+    let out = text.clone()
+    while out.ends_with(" ") { out = out[..out.len() - 1].clone() }
+    move out
+}
+
+/// What fits after this text, if that is known already.
+pub fn Predictor.known(p: Predictor, text: str) -> Option<u64> {
+    let wanted = before(text)
+    p.answers.find_index { a => a.text == wanted }
+}
+
+/// What fits after this text, as a place for `of` and `words`. `.None` when it takes longer than the wait, in
+/// milliseconds, or without a model. With 0 it only starts working on the answer.
+pub fn Predictor.ask(mut p: Predictor, text: str, wait: i64) -> Option<u64> needs { std.sys.Fs, endless.win.Win } {
+    let wanted = before(text)
+    if p.stage != .Ready || wanted == "" { return .None }
+    p.step()
+    if p.known(wanted) is .Some(at) { return .Some(at) }
+    let end = endless.win.Win.ticks() + wait
+    if p.asking != wanted { p.waiting = wanted.clone(); p.step() }
+    while p.stage == .Ready {
+        let left = end - endless.win.Win.ticks()
+        if left <= 0 { break }
+        if p.call.len() > 0 { endless.win.Win.http_wait(p.call[0].call.number(), left.to_i32()) } else { endless.win.Win.pause(1) }
+        p.step()
+        if p.known(wanted) is .Some(at) { return .Some(at) }
+    }
+    .None
+}
+
+/// Whole words that the model expects.
+pub fn Predictor.words(p: Predictor, at: u64) -> Vec<(str, f64)> { p.answers[at].fit.words.clone() }
+
+/// The logarithm of the chance of each word, judged by its first piece. `.None` when that is not known.
+pub fn Predictor.of(mut p: Predictor, at: u64, words: Vec<str>) -> Option<Vec<f64>> needs { endless.win.Win } {
+    let unknown: Vec<str> = []
+    for w in words { if !p.firsts.contains(w) && !endless.engine.contains(unknown, w) { unknown.push(w.clone()) } }
+    if unknown.len() > 0 {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("content", " ${std.text.join(unknown, "\n ")}")
+        w.field_bool("add_special", false)
+        w.field_bool("with_pieces", true)
+        w.end_object()
+        let whole = endless.net.Whole.new(p.send("/tokenize", (move w).finish()))
+        endless.win.Win.http_wait(whole.call.number(), 300)
+        if !whole.step() { whole.call.stop(); return .None }
+        let .Some(found) = numbers(whole.text, unknown.len()) else { return .None }
+        if p.firsts.len() > 20000 {
+            // Those asked for now have to stay.
+            let kept: Map<str, i64> = Map.new()
+            for one in words { if p.firsts.lookup(one) is .Some(id) { kept.insert(one.clone(), id) } }
+            p.firsts = move kept
+        }
+        for i in 0..unknown.len() { p.firsts.insert(unknown[i].clone(), found[i]) }
+    }
+    let fit: view Fit = p.answers[at].fit
+    let out: Vec<f64> = []
+    for w in words { out.push(fit.chances.lookup(p.firsts.lookup(w) ?? -1) ?? (fit.least - 0.5)) }
+    .Some(move out)
+}
+
+/// Reads the answer of /tokenize: the first piece of each line, or -1. `.None` when it has another form, as in older
+/// versions of llama.cpp.
+pub fn numbers(answer: str, lines: u64) -> Option<Vec<i64>> {
+    let all: std.json.Value = std.json.Value.parse(answer) catch { _ => return .None }
+    let .Some(tokens) = all.get_view("tokens") else { return .None }
+    if !tokens.is_array() { return .None }
+    let out: Vec<i64> = Vec.filled<i64>(lines, -1)
+    let at: u64 = 0
+    let first = true
+    for i in 0..tokens.len() {
+        let .Some(one) = tokens.at_view(i) else { return .None }
+        // Half a letter comes as a list of bytes instead of a text.
+        let .Some(piece) = one.get_view("piece") else { return .None }
+        let .Some(number) = one.get_view("id") else { return .None }
+        let id = number.as_i64() ?? return .None
+        if (piece.as_str() ?? "") == "\n" { at += 1; first = true; continue }
+        if first && at < lines { out[at] = id }
+        first = false
+    }
+    .Some(move out)
+}
+
+/// Reads the answer of /completion. It is long, so this looks only at what matters.
+pub fn read(answer: str) -> Option<Fit> {
+    let cut = answer.split_once("\"top_logprobs\"") catch { std.NotFound => return .None }
+    let b = std.bytes.of_str(cut.after)
+    let fit = Fit { chances: Map.new(), least: 0.0, words: [] }
+    let i: u64 = 0
+    while i < b.len() {
+        let from = i
+        i += 1
+        if b[from] != '"' { continue }
+        let at = from
+        if !name(b, mut at, "id") { continue }
+        let id = std.num.parse_i64(text_at(b, mut at)) ?? continue
+        if !comma(b, mut at) || !name(b, mut at, "token") || at >= b.len() || b[at] != '"' { continue }
+        at += 1
+        let start = at
+        let plain = true
+        while at < b.len() && b[at] != '"' { if b[at] == '\\' { plain = false; at += 1 }; at += 1 }
+        if at >= b.len() { break }
+        let stop = at
+        at += 1
+        if !comma(b, mut at) || !name(b, mut at, "bytes") { continue }
+        while at < b.len() && b[at] != ']' { at += 1 }
+        at += 1
+        if !comma(b, mut at) || !name(b, mut at, "logprob") { continue }
+        let log = std.num.parse_f64(text_at(b, mut at)) ?? continue
+        i = at
+        let chance = std.f64.max(-100.0, log) / LN10
+        fit.chances.insert(id, chance)
+        fit.least = std.f64.min(fit.least, chance)
+        if plain && stop > start + 1 && b[start] == ' ' { fit.words.push((std.text.from_utf8_lossy(b[start + 1..stop]), chance)) }
+    }
+    if fit.chances.len() == 0 { return .None }
+    .Some(move fit)
+}
+
+priv fn spaces(b: Vec<u8>, mut at: u64) { while at < b.len() && (b[at] == ' ' || b[at] == '\n' || b[at] == '\r' || b[at] == '\t') { at += 1 } }
+
+priv fn comma(b: Vec<u8>, mut at: u64) -> bool {
+    if at >= b.len() || b[at] != ',' { return false }
+    at += 1
+    spaces(b, mut at)
+    true
+}
+
+/// Goes past a name and its colon.
+priv fn name(b: Vec<u8>, mut at: u64, wanted: str) -> bool {
+    let n = wanted.len()
+    if at + n + 2 >= b.len() || b[at] != '"' || b[at + n + 1] != '"' { return false }
+    let w = std.bytes.of_str(wanted)
+    for i in 0..n { if b[at + 1 + i] != w[i] { return false } }
+    at += n + 2
+    if b[at] != ':' { return false }
+    at += 1
+    spaces(b, mut at)
+    true
+}
+
+/// A number, as text.
+priv fn text_at(b: Vec<u8>, mut at: u64) -> str {
+    let from = at
+    while at < b.len() && ((b[at] >= '0' && b[at] <= '9') || b[at] == '-' || b[at] == '+' || b[at] == '.' || b[at] == 'e' || b[at] == 'E') { at += 1 }
+    std.text.from_utf8_lossy(b[from..at])
+}

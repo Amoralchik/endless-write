@@ -1,0 +1,48 @@
+/// The same with a real model that picks the words: `blood build endless.probe_model.main`.
+namespace endless.probe_model
+
+/// data, folder with downloaded languages, model file, questions ("text before|word"), answers
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let a = std.os.args()
+    provide { endless.win.Win } {
+        let e = endless.engine.Engine.load(a[0], a[1], [], endless.store.Store.new(""))
+        let s = endless.settings.Settings.new("")
+        s.local_model = true
+        s.suggest_file = a[2].clone()
+        let folder = (a[4].rsplit_once("/") catch { std.NotFound => return }).before.clone()
+        let p = endless.predictor.Predictor.new(folder, false)
+        p.apply(s)
+        while p.stage == .Starting { endless.win.Win.pause(50); p.step() }
+        let out = "${p.stage == .Ready}\n"
+        let slowest: i64 = 0
+        let all: i64 = 0
+        let n: i64 = 0
+        for line in endless.files.text(a[3]).lines() {
+            let cut = line.split_once("|") catch { std.NotFound => continue }
+            let before = cut.before.clone()
+            for layout in ["en", "uk"] {
+                let from = endless.win.Win.ticks()
+                let at = p.ask(before, 5000)
+                let took = endless.win.Win.ticks() - from
+                if layout == "en" { all += took; n += 1; slowest = std.num.max(slowest, took) }
+                let draft = e.draft(endless.engine.Question {
+                    word: cut.after.clone(), finished: false, layout: layout.clone(), previous: endless.pairs.previous(before), phrase: endless.pairs.context(before)
+                })
+                let judged = e.to_judge(draft)
+                let chances: Option<Vec<f64>> = .None
+                if at is .Some(i) { if judged.len() > 0 { chances = p.of(i, judged) } }
+                let advice = e.finish(move draft, chances)
+                let previous = endless.pairs.previous(before) ?? ""
+                let opinion: Option<endless.engine.Opinion> = .None
+                if e.to_expect(previous, layout) is .Some(usual) {
+                    if at is .Some(i) { if p.of(i, usual) is .Some(c) { opinion = .Some(endless.engine.Opinion { chances: c.clone(), words: p.words(i) }) } }
+                }
+                let next = e.next(previous, layout, endless.pairs.context(before), opinion)
+                out.push("$layout $line = ${std.text.join(advice.words, ",")} ${advice.certain} ${at is .Some(_)} > ${std.text.join(next, ",")}\n")
+            }
+        }
+        p.stop()
+        std.sys.Fs.write_atomic(a[4], out)?
+        std.sys.Stdio.eprintln("questions $n, on average ${all / std.num.max(n, 1)} ms, slowest $slowest ms")
+    }
+}

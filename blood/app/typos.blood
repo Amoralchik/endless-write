@@ -1,0 +1,150 @@
+/// How likely one key press is to have been meant as another.
+namespace endless.typos
+
+priv const KEYBOARDS: [str; 12] = [
+    "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./", "",
+    "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю.", "",
+    "йцукенгшщзхї", "фівапролджє", "ячсмитьбю.", "",
+]
+priv const SOUND_ALIKE: [str; 21] = [
+    "aeiouy", "ck", "cs", "sz", "gj", "vw", "dt", "bp", "fv", "qk",
+    "ао", "еи", "еэ", "ыи", "яе", "сз", "дт", "бп", "вф", "гк", "жш",
+]
+priv const SOUND_ALIKE_MORE: [str; 6] = ["шщ", "ьъ", "иі", "еє", "иї", "гґ"]
+
+priv const NEAR: u8 = 1
+priv const ALIKE: u8 = 2
+priv const SIDE: u64 = 384
+priv const ACCENT_FROM: u32 = 0xC0
+priv const ACCENT_TO: u32 = 0x400
+
+pub const SWAP: f32 = 0.7
+priv const FAR: f32 = 1000000.0
+
+/// Tables for the costs. Make one and keep it: the search looks into it for every letter.
+pub struct Costs {
+    priv pairs: Vec<u8>
+    priv plain: Vec<u32>
+}
+
+priv fn slot(c: u32) -> u64 {
+    if c < 128 { return c.to_u64() }
+    if c >= 0x400 && c < 0x500 { return c.to_u64() - 0x400 + 128 }
+    SIDE
+}
+
+priv fn pair(mut t: Vec<u8>, bit: u8, a: u32, b: u32) {
+    let x = slot(a)
+    let y = slot(b)
+    if x == SIDE || y == SIDE { return }
+    t[x * SIDE + y] = t[x * SIDE + y] | bit
+    t[y * SIDE + x] = t[y * SIDE + x] | bit
+}
+
+priv fn alike(mut t: Vec<u8>, set: str) {
+    let cs = endless.text.chars(set)
+    for a in cs { for b in cs { if a != b { pair(mut t, ALIKE, a, b) } } }
+}
+
+pub fn Costs.new() -> Costs {
+    let t = Vec.filled<u8>(SIDE * SIDE, 0)
+    for r in 0..KEYBOARDS.len() {
+        let row = endless.text.chars(KEYBOARDS[r])
+        let below = if r + 1 < KEYBOARDS.len() { endless.text.chars(KEYBOARDS[r + 1]) } else { Vec.new<u32>() }
+        for c in 0..row.len() {
+            if c + 1 < row.len() { pair(mut t, NEAR, row[c], row[c + 1]) }
+            // The row below sits half a key to the right.
+            if c > 0 && c - 1 < below.len() { pair(mut t, NEAR, row[c], below[c - 1]) }
+            if c < below.len() { pair(mut t, NEAR, row[c], below[c]) }
+        }
+    }
+    for set in SOUND_ALIKE { alike(mut t, set) }
+    for set in SOUND_ALIKE_MORE { alike(mut t, set) }
+
+    let plain = Vec.with_capacity<u32>((ACCENT_TO - ACCENT_FROM).to_u64())
+    for c in ACCENT_FROM..ACCENT_TO { plain.push(c) }
+    let marks = endless.text.chars(ACCENTS)
+    let at: u64 = 0
+    while at + 1 < marks.len() {
+        plain[(marks[at] - ACCENT_FROM).to_u64()] = marks[at + 1]
+        at += 2
+    }
+    Costs { pairs: move t, plain: move plain }
+}
+
+priv fn Costs.bare(k: Costs, c: u32) -> u32 {
+    if c < ACCENT_FROM || c >= ACCENT_TO { c } else { k.plain[(c - ACCENT_FROM).to_u64()] }
+}
+
+pub fn Costs.substitute(k: Costs, typed: u32, meant: u32) -> f32 {
+    if typed == meant { return 0.0 }
+    if k.bare(typed) == k.bare(meant) { return 0.3 } // "fur" for "für"
+    let x = slot(typed)
+    let y = slot(meant)
+    if x == SIDE || y == SIDE { return 1.1 }
+    let bits = k.pairs[x * SIDE + y]
+    if bits & ALIKE != 0 { 0.7 } else if bits & NEAR != 0 { 0.75 } else { 1.1 }
+}
+
+/// A letter that was meant but not typed. Doubled letters are the easiest to miss.
+priv fn missing(meant: u32, before: u32) -> f32 { if meant == before { 0.45 } else { 0.8 } }
+
+priv fn extra(typed: u32, before: u32) -> f32 { if typed == before { 0.45 } else { 0.9 } }
+
+pub fn first_row(typed: [u32], mut row: Vec<f32>) {
+    row.clear()
+    row.push(0.0)
+    for i in 0..typed.len() {
+        let before = if i > 0 { typed[i - 1] } else { 0 }
+        let last = row[i]
+        row.push(last + extra(typed[i], before))
+    }
+}
+
+/// Fills row `depth` of `rows` from the ones above it, and returns its lowest cost. Row 0 is `first_row`,
+/// and each row has typed.len() + 1 places.
+pub fn Costs.next_row(k: Costs, typed: [u32], meant: u32, meant_before: u32, depth: u64, mut rows: Vec<f32>) -> f32 {
+    let width = typed.len() + 1
+    let at = depth * width
+    let up = at - width
+    let skipped = missing(meant, meant_before)
+    let first_cost = rows[up] + skipped
+    rows[at] = first_cost
+    let best = first_cost
+    for i in 1..width {
+        let t = typed[i - 1]
+        let before = if i > 1 { typed[i - 2] } else { 0 }
+        let cost = rows[up + i - 1]
+        if t != meant {
+            cost += k.substitute(t, meant)
+            if i == 1 { cost += 0.25 } // The first letter is usually right.
+        }
+        cost = std.f32.min(cost, rows[up + i] + skipped)
+        cost = std.f32.min(cost, rows[at + i - 1] + extra(t, before))
+        if depth > 1 && i > 1 && t == meant_before && before == meant && t != meant {
+            cost = std.f32.min(cost, rows[up - width + i - 2] + SWAP)
+        }
+        rows[at + i] = cost
+        if cost < best { best = cost }
+    }
+    best
+}
+
+pub fn row_min(rows: Vec<f32>, depth: u64, width: u64) -> f32 {
+    let best: f32 = FAR
+    for i in 0..width { best = std.f32.min(best, rows[depth * width + i]) }
+    best
+}
+
+/// Weighted distance between two whole keys, using the same costs as the tree search.
+pub fn Costs.distance(k: Costs, typed: [u32], meant: [u32]) -> f32 {
+    let width = typed.len() + 1
+    let rows = Vec.with_capacity<f32>(width * (meant.len() + 1))
+    first_row(typed, mut rows)
+    while rows.len() < width * (meant.len() + 1) { rows.push(0.0) }
+    for j in 0..meant.len() {
+        let before = if j > 0 { meant[j - 1] } else { 0 }
+        let _ = k.next_row(typed, meant[j], before, j + 1, mut rows)
+    }
+    rows[meant.len() * width + typed.len()]
+}

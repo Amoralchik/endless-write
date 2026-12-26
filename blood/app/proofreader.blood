@@ -1,0 +1,341 @@
+/// Checks a whole text with the same rules that work at the caret. What is clear gets a choice right away; the rest is
+/// only pointed out. When it differs from src/Proofreader.cs, that one is right.
+namespace endless.proofreader
+
+@derive(Copy, Eq, Show) pub enum Kind { Spelling, Layout, MixedUp, Comma }
+
+/// Something in a text that looks wrong, and what it could become. Places are counted in characters.
+@derive(Eq, Show)
+pub struct Flaw {
+    pub kind: Kind
+    pub start: u64
+    /// Empty for a missing comma.
+    pub old: str
+    pub end: u64
+    pub choices: Vec<str>
+    /// For spelling: the choices as they are in the dictionary.
+    pub meant: Vec<str> = []
+    /// The choice that will be put in; `.None` leaves the text alone.
+    pub chosen: Option<u64> = .None
+}
+
+pub fn Flaw.fresh(f: Flaw) -> str { match f.chosen { .Some(i) => f.choices[i].clone(), .None => f.old.clone() } }
+
+pub struct Proofreader {
+    pub engine: endless.engine.Engine
+    slips: endless.layouts.Slips
+    pub layouts: Vec<endless.layouts.Layout>
+    shortcuts: endless.shortcuts.Shortcuts
+    commas: endless.punctuation.Punctuation
+    mixups: endless.mixups.Mixups
+    /// Code, addresses, mentions and emoji names are never text to correct.
+    fixed: regex.PcreMatcher
+    site: regex.PcreMatcher
+    /// For one text.
+    asked: Map<str, endless.engine.Advice>
+}
+
+/// Rules look back this far, like while typing.
+priv const LOOK: u64 = 200
+priv const ENDINGS: str = ".!?…\n"
+
+pub fn Proofreader.new(move engine: endless.engine.Engine, move shortcuts: endless.shortcuts.Shortcuts) -> Proofreader needs { endless.win.Win } fails { regex.Refused } {
+    let p = Proofreader {
+        engine: move engine, shortcuts: move shortcuts, slips: endless.layouts.Slips.new(), layouts: [], commas: endless.punctuation.Punctuation.new()?, mixups: endless.mixups.Mixups.new()?
+        fixed: regex.compile_pcre("(?s)```.*?(?:```|$)|`[^`\\n]+`|\\b\\w+://\\S+|\\bwww\\.\\S+|\\S+@\\S+\\.\\S+|(?<!\\S)[@#/][\\w.-]+|<[@#:]\\S*>|:[\\w+-]+:|\\b[A-Za-z]:\\\\\\S+")?
+        site: regex.compile_pcre("\\b[\\w-]+(?:\\.[\\w-]{2,})+(?:/\\S*)?")?, asked: Map.new()
+    }
+    endless.layouts.installed(mut p.layouts)
+    move p
+}
+
+pub struct Rules { pub layout: bool, pub mixups: bool, pub commas: bool }
+
+/// `active` is the keyboard layout in use. In the order of the text, without overlaps.
+pub fn Proofreader.check(mut p: Proofreader, text: str, rules: Rules, active: i64) -> Vec<Flaw> needs { endless.win.Win } {
+    p.asked = Map.new()
+    let language = match p.layouts.find_index({ l => l.handle == active }) { .Some(i) => p.layouts[i].code.clone(), .None => endless.layouts.language_of(active) }
+    // Tabs and hard spaces separate words too. The length stays the same.
+    let cs = endless.text.chars(text)
+    for i in 0..cs.len() { if cs[i] == 9 || cs[i] == 0xA0 { cs[i] = 0x20 } else if cs[i] == 13 { cs[i] = 10 } }
+    let found: Vec<Flaw> = []
+    let skip = Vec.filled<bool>(cs.len() + 1, false)
+    cover(p.fixed, text, mut skip)
+    if rules.layout && p.layouts.len() > 1 { p.find_slips(cs, skip, active, mut found) }
+    cover(p.site, text, mut skip)
+    if rules.mixups || rules.commas { p.find_in_context(cs, skip, rules, mut found) }
+    p.find_misspelled(cs, skip, language, mut found)
+    found.sort_by { (a: Flaw, b: Flaw) -> Ordering => if a.start < b.start || (a.start == b.start && a.end < b.end) { .Less } else { .Greater } }
+    move found
+}
+
+/// The text with everything that was chosen put in.
+pub fn apply(text: str, flaws: Vec<Flaw>) -> str {
+    let cs = endless.text.chars(text)
+    let fresh = ""
+    let at: u64 = 0
+    for f in flaws {
+        fresh.push(endless.text.from_chars(cs[at..f.start]))
+        // What stays keeps its own characters.
+        fresh.push(if f.chosen is .None { endless.text.from_chars(cs[f.start..f.end]) } else { f.fresh() })
+        at = f.end
+    }
+    fresh.push(endless.text.from_chars(cs[at..]))
+    move fresh
+}
+
+priv fn cover(what: regex.PcreMatcher, text: str, mut skip: Vec<bool>) {
+    let from: u64 = 0
+    let bytes: u64 = 0 // Both say the same place, in characters and in bytes.
+    let chars: u64 = 0
+    while from <= text.len() {
+        let .Some(found) = what.find_at(text, from) else { return }
+        chars += endless.text.count(text[bytes..found.lo])
+        let n = endless.text.count(text[found.lo..found.hi])
+        for i in chars..chars + n { skip[i] = true }
+        chars += n
+        bytes = found.hi
+        from = if found.hi > found.lo { found.hi } else { found.hi + 1 }
+        while from < text.len() && !text.is_char_boundary(from) { from += 1 }
+    }
+}
+
+priv fn free(found: Vec<Flaw>, skip: Vec<bool>, start: u64, end: u64) -> bool {
+    for i in start..end { if skip[i] { return false } }
+    if start == end && skip[start] && start > 0 && skip[start - 1] { return false }
+    for f in found {
+        let clash = if start == end { if f.start == f.end { f.start == start } else { f.start < start && start < f.end } } else { f.end > f.start && f.start < end && start < f.end }
+        if clash { return false }
+    }
+    true
+}
+
+/// The line up to here, as it was when the word had just been finished with a space.
+priv fn line(cs: [u32], end: u64) -> str {
+    let from = end
+    while from > 0 && cs[from - 1] != 10 { from -= 1 }
+    if end - from > LOOK {
+        let space = end - LOOK
+        while space < end && cs[space] != ' ' { space += 1 }
+        from = if space >= end { end - LOOK } else { space + 1 }
+    }
+    "${endless.text.from_chars(cs[from..end])} "
+}
+
+priv fn is_space(c: u32) -> bool { c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x3000 }
+
+/// The words of a text that stand on their own, not parts of names of files and the like.
+pub fn words(cs: [u32]) -> Vec<endless.pairs.Span> {
+    let found: Vec<endless.pairs.Span> = []
+    let i: u64 = 0
+    while i < cs.len() {
+        if !endless.text.is_letter(cs[i]) || !begins(cs, i) { i += 1; continue }
+        // Each end is one the word may have: with all that follows an apostrophe, or without.
+        let ends: Vec<u64> = []
+        let to = i
+        while to < cs.len() && endless.text.is_letter(cs[to]) { to += 1 }
+        ends.push(to)
+        while to + 1 < cs.len() && (cs[to] == 0x27 || cs[to] == 0x2019) && endless.text.is_letter(cs[to + 1]) {
+            to += 1
+            while to < cs.len() && endless.text.is_letter(cs[to]) { to += 1 }
+            ends.push(to)
+        }
+        let n = ends.len()
+        while n > 0 && !(ends[n - 1] == cs.len() || is_space(cs[ends[n - 1]]) || endless.text.contains_char(".,!?;:)]}\"”»“*~'’…–—-", cs[ends[n - 1]])) { n -= 1 }
+        if n == 0 { i += 1; continue }
+        found.push(endless.pairs.Span { from: i, to: ends[n - 1] })
+        i = ends[n - 1]
+    }
+    move found
+}
+
+priv fn begins(cs: [u32], i: u64) -> bool {
+    if i == 0 { return true }
+    let c = cs[i - 1]
+    if is_space(c) || endless.text.contains_char("([{\"“«„*~>'", c) || c == 0x2013 || c == 0x2014 { return true }
+    c == '-' && i > 1 && endless.text.is_letter(cs[i - 2])
+}
+
+// ---- Wrong keyboard layout -------------------------------------------------------------------------
+
+priv fn Proofreader.find_slips(mut p: Proofreader, cs: [u32], skip: Vec<bool>, active: i64, mut found: Vec<Flaw>) needs { endless.win.Win } {
+    // From the end, because each answer reaches back over all the words of one slip.
+    let end = cs.len()
+    while end > 0 {
+        if is_space(cs[end - 1]) { end -= 1; continue }
+        let slip: Option<endless.layouts.Slip> = .None
+        if !skip[end - 1] {
+            let line = line(cs, end)
+            slip = p.slips.find(p.engine, line, p.layouts, active)
+            for i in 0..p.layouts.len() {
+                let other = p.layouts[i].handle
+                if slip is .None && other != active { slip = p.slips.find(p.engine, line, p.layouts, other) }
+            }
+        }
+        if slip is .Some(s) {
+            let n = endless.text.count(s.old)
+            if n > 0 && n <= end && free(found, skip, end - n, end) {
+                let choices = s.fresh.clone()
+                // The key for "?" gives a comma on other layouts, but no text ends with one.
+                if s.old.ends_with("?") && last_of_line(cs, end) {
+                    for i in 0..choices.len() {
+                        while choices[i].ends_with(",") { choices[i] = choices[i][..choices[i].len() - 1].clone() }
+                        choices[i] = "${choices[i]}?"
+                    }
+                }
+                found.push(Flaw { kind: .Layout, start: end - n, end, old: s.old.clone(), choices: move choices, chosen: .Some(0) })
+                end -= n
+                continue
+            }
+        }
+        while end > 0 && !is_space(cs[end - 1]) { end -= 1 }
+    }
+}
+
+priv fn last_of_line(cs: [u32], end: u64) -> bool {
+    if end == cs.len() || cs[end] == 10 { return true }
+    for c in cs[end..] { if !is_space(c) { return false } }
+    true
+}
+
+// ---- Mixed-up words and commas ---------------------------------------------------------------------
+
+priv fn Proofreader.find_in_context(p: Proofreader, cs: [u32], skip: Vec<bool>, rules: Rules, mut found: Vec<Flaw>) needs { endless.win.Win } {
+    for word in words(cs) {
+        let end = word.to
+        let next: u32 = if end < cs.len() { cs[end] } else { 10 }
+        if next == '-' { continue }
+        let line = line(cs, end)
+        if rules.mixups { if p.mixups.advise(line, p.engine) is .Some(mark) { add_mixup(mark, end, next == ' ', skip, mut found) } }
+        // A joining word without anything after it joins nothing.
+        if rules.commas && next == ' ' {
+            if p.commas.advise(line) is .Some(mark) {
+                if mark.ends_sentence { continue }
+                let key = endless.text.chars(mark.key)
+                let start = end - key.len() + (key.find_index({ c => c == ' ' }) ?? 0)
+                if free(found, skip, start, start) {
+                    found.push(Flaw { kind: .Comma, start, end: start, old: "", choices: [","], chosen: if mark.certain { .Some(0) } else { .None } })
+                }
+            }
+        }
+    }
+}
+
+priv fn add_mixup(mark: endless.punctuation.Mark, end: u64, goes_on: bool, skip: Vec<bool>, mut found: Vec<Flaw>) {
+    // The words after the wrong one only gave it away.
+    let old = mark.key.clone()
+    let fresh = mark.shown.clone()
+    let start = end - endless.text.count(old)
+    while true {
+        let a = old.rsplit_once(" ") catch { std.NotFound => break }
+        let b = fresh.rsplit_once(" ") catch { std.NotFound => break }
+        if a.before.len() == 0 || b.before.len() == 0 || a.after != b.after { break }
+        let shorter = a.before.clone()
+        fresh = b.before.clone()
+        old = move shorter
+    }
+    // "It was better then." is fine.
+    if old == mark.key && !goes_on && endless.text.lower(fresh).starts_with("th") { return }
+    let to = start + endless.text.count(old)
+    if !free(found, skip, start, to) { return }
+    found.push(Flaw { kind: .MixedUp, start, end: to, old: move old, choices: [move fresh], chosen: .Some(0) })
+}
+
+// ---- Spelling --------------------------------------------------------------------------------------
+
+priv fn Proofreader.find_misspelled(mut p: Proofreader, cs: [u32], skip: Vec<bool>, language: str, mut found: Vec<Flaw>) needs { endless.win.Win } {
+    let whole = p.cyrillic(cs, if language == "uk" || language == "ru" { language } else { "" })
+    let sentence: Option<u64> = .None
+    let here = ""
+    for span in words(cs) {
+        let end = span.to
+        let word = endless.text.from_chars(cs[span.from..end])
+        let size = end - span.from
+        if !free(found, skip, span.from, end) || p.shortcuts.find(word) != "" { continue }
+        // Short words in capitals may stand for anything.
+        if size > 1 && size <= 5 && word == endless.text.upper(word) { continue }
+        let code = language.clone()
+        let slavic = cs[span.from] >= 0x400 && cs[span.from] <= 0x52F
+        if slavic {
+            let from = span.from
+            while from > 0 && !endless.text.contains_char(ENDINGS, cs[from - 1]) { from -= 1 }
+            if sentence != .Some(from) {
+                sentence = .Some(from)
+                let to = end
+                while to < cs.len() && !endless.text.contains_char(ENDINGS, cs[to]) { to += 1 }
+                here = p.cyrillic(cs[from..to], whole)
+            }
+            if here != "" { code = here.clone() }
+        }
+        let line = endless.text.chars(line(cs, end))
+        let before = endless.text.from_chars(line[0..line.len() - 1 - std.num.min(size, line.len() - 1)])
+        let previous = endless.pairs.previous(before)
+        let advice = p.ask(word, true, code, previous)
+        if !advice.misspelled { continue }
+        // People mix the two, and a word of the other one is no mistake.
+        let low = endless.text.lower(word)
+        if slavic && (p.engine.exists(low, "ru") || p.engine.exists(low, "uk")) { continue }
+        // Better to miss a mistake than to turn somebody's name or city into another one.
+        if is_name(word, before) && !(advice.certain && endless.text.is_upper(endless.text.first(advice.originals[0]))) { continue }
+        let part = before.ends_with("-") || (end < cs.len() && cs[end] == '-')
+        if part && size < 4 { continue }
+
+        let choices = advice.words.clone()
+        let meant = advice.originals.clone()
+        if !advice.certain {
+            // The end of the word may be missing as well: "tommor".
+            let longer = p.ask(word, false, code, previous)
+            for i in 0..longer.words.len() {
+                if choices.any({ c => c == longer.words[i] }) { continue }
+                // A much more common word is the better guess, also when more of it is missing.
+                if i == 0 && choices.len() > 0 && p.engine.commonness(longer.originals[i], "") > p.engine.commonness(meant[0], "") + 0.5 {
+                    choices = joined(longer.words[i], choices)
+                    meant = joined(longer.originals[i], meant)
+                } else {
+                    choices.push(longer.words[i].clone())
+                    meant.push(longer.originals[i].clone())
+                }
+            }
+        }
+        let sure = advice.certain && !part && choices.len() > 0
+        found.push(Flaw { kind: .Spelling, start: span.from, end, old: move word, choices: move choices, meant: move meant, chosen: if sure { .Some(0) } else { .None } })
+    }
+}
+
+priv fn joined(first: str, rest: Vec<str>) -> Vec<str> {
+    let all: Vec<str> = [first.clone()]
+    for one in rest { all.push(one.clone()) }
+    move all
+}
+
+priv fn Proofreader.ask(mut p: Proofreader, word: str, finished: bool, code: str, previous: Option<str>) -> endless.engine.Advice needs { endless.win.Win } {
+    let key = "$word${if finished { " " } else { "|" }}$code ${previous ?? "-"}"
+    if p.asked.lookup(key) is .Some(known) { return known.clone() }
+    let advice = p.engine.advise(endless.engine.Question { word: word.clone(), finished, layout: code.clone(), previous: previous.clone() })
+    p.asked.insert(move key, advice.clone())
+    move advice
+}
+
+/// A capital in the middle of a sentence.
+priv fn is_name(word: str, before: str) -> bool {
+    let cs = endless.text.chars(before)
+    let n = cs.len()
+    while n > 0 && endless.text.contains_char(" \"'(*«“„", cs[n - 1]) { n -= 1 }
+    endless.text.is_upper(endless.text.first(word)) && n > 0 && !endless.text.contains_char(ENDINGS, cs[n - 1])
+}
+
+/// Whether a text looks Russian or Ukrainian. The keyboard may be on another layout by now.
+priv fn Proofreader.cyrillic(p: Proofreader, cs: [u32], otherwise: str) -> str {
+    let balance: i64 = 0
+    for span in words(cs) {
+        if cs[span.from] < 0x400 || cs[span.from] > 0x52F { continue }
+        let word = endless.text.lower(endless.text.from_chars(cs[span.from..span.to]))
+        if endless.text.has_any(word, "іїєґ") { balance += 2 }
+        else if endless.text.has_any(word, "ыэёъ") { balance -= 2 }
+        else {
+            if p.engine.exists(word, "uk") { balance += 1 }
+            if p.engine.exists(word, "ru") { balance -= 1 }
+        }
+    }
+    if balance > 0 { "uk" } else if balance < 0 { "ru" } else { otherwise.clone() }
+}

@@ -1,0 +1,58 @@
+/// What llama.cpp answers, and the lists of models: `blood test app/model_tests.blood`.
+namespace endless.model_tests
+
+priv const ANSWER: str = "{\"completion_probabilities\":[{\"id\":7,\"token\":\" you\",\"bytes\":[],\"logprob\":0,\"top_logprobs\":[{\"id\":1,\"token\":\" you\",\"bytes\":[32,121],\"logprob\":-0.5},{\"id\": 2, \"token\": \" тебя\", \"bytes\": [1], \"logprob\": -2.302585092994046},{\"id\":3,\"token\":\"\\\"\",\"bytes\":[34],\"logprob\":-9},{\"id\":4,\"token\":\"ing\",\"bytes\":[1],\"logprob\":-1e3},{\"id\":5,\"token\":\" \\n\",\"bytes\":[1],\"logprob\":-3}]}]}"
+
+test "the answer about the next word" {
+    let fit = endless.predictor.read(ANSWER) ?? { assert false; return }
+    let words: Vec<str> = []
+    for (w, _c) in fit.words { words.push(w.clone()) }
+    assert std.text.join(words, ",") == "you,тебя"
+    assert std.f64.abs(fit.words[1].1 + 1.0) < 0.000001
+}
+
+test "answers in another form are refused" {
+    for odd in ["", "oops", "{}", "{\"top_logprobs\":[]}", "\"top_logprobs\"", "\"top_logprobs\":[{\"id\":", "\"top_logprobs\":[{\"id\":5,\"token\":\"x", "\"top_logprobs\":[{\"id\":5,\"token\":\"x\\"] {
+        assert endless.predictor.read(odd) is .None
+    }
+    for odd in ["", "oops", "[]", "null", "{}", "{\"error\":{\"code\":501}}", "{\"tokens\":null}", "{\"tokens\":[3,99,4]}", "{\"tokens\":[{\"id\":3}]}", "{\"tokens\":[{\"piece\":\"x\"}]}", "{\"tokens\":[{\"id\":\"x\",\"piece\":\"x\"}]}"] {
+        assert endless.predictor.numbers(odd, 2) is .None
+    }
+}
+
+test "the first piece of each word" {
+    let n = endless.predictor.numbers("{\"tokens\":[{\"id\":3,\"piece\":\" you\"},{\"id\":9,\"piece\":[195]},{\"id\":99,\"piece\":\"\\n\"},{\"id\":4,\"piece\":\" ok\"}]}", 2) ?? []
+    assert n.len() == 2
+    assert n[0] == 3 && n[1] == 4
+}
+
+test "models on the disk" {
+    let all = endless.models.found("Downloaded here\tC:\\Data\\Model\\gemma-3-270m-Q8_0.gguf\tgemma-3-270m-Q8_0.gguf\t291543744\nLM Studio\tD:\\x\\Mine.gguf\tMine.gguf\t1500000000\nodd line\n", "c:/data/model", true)
+    assert all.len() == 2
+    assert all[0].own && !all[1].own
+    assert endless.models.title(all[0].path) == "Gemma 3 270M"
+    assert endless.models.facts(all[0].path, all[0].size, all[0].source) == "Google · 140 languages · 292 MB · Gemma terms · Downloaded here"
+    assert endless.models.facts(all[1].path, all[1].size, all[1].source) == "1.5 GB · LM Studio"
+    assert endless.models.memory(291543744, true) == "550 MB"
+    assert endless.models.same("C:\\Data/a.gguf", "c:/data/A.gguf")
+}
+
+test "models for rewriting" {
+    let lines = "Downloaded here\tC:\\m\\gemma-3-270m-Q8_0.gguf\tgemma-3-270m-Q8_0.gguf\t291543744\nDownloaded here\tC:\\m\\Qwen3.5-4B-Q4_K_M.gguf\tQwen3.5-4B-Q4_K_M.gguf\t3032091584\nLM Studio\tD:\\x\\Mine.gguf\tMine.gguf\t0\n"
+    let all = endless.models.found(lines, "c:/m", false)
+    assert all.len() == 2
+    assert endless.models.title(all[0].path) == "Qwen3.5 4B"
+    assert endless.models.facts(all[1].path, 0, "LM Studio") == "LM Studio"
+    assert endless.models.memory(3032091584, false) == "4.0 GB"
+    assert endless.models.need(0, false) == 0
+    assert endless.models.chat_offers().len() == 11
+    for one in endless.models.all_offers() { assert one.hash.len() == 64; assert one.size > 200000000; assert endless.models.page(one).starts_with("https://huggingface.co/ggml-org/") }
+}
+
+test "servers and searching" {
+    assert endless.models.is_usual("localhost:11434") && endless.models.is_usual("http://127.0.0.1:1234/v1/")
+    assert !endless.models.is_usual("http://192.168.0.5:1234")
+    assert endless.models.host("http://127.0.0.1:5000/v1") == "127.0.0.1:5000"
+    assert endless.models.matches("gemma3 4b", "Gemma 3 4B Google") && !endless.models.matches("qwen", "Gemma 3")
+    assert endless.models.matches("", "x")
+}

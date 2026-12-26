@@ -1,0 +1,5 @@
+/// A copy of Blood's own `pkg/abi` v0.0.23 without its tests, so that building needs no network.
+Package {
+    name: "abi"
+    caps: []
+}

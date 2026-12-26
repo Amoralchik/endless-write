@@ -1,0 +1,257 @@
+/// The choices of the user, in the same file as the C# version uses: one "name=value" on each line.
+namespace endless.settings
+
+/// Terminals and code editors, where Tab and exact spelling matter, and password managers.
+pub const BLOCKED: [str; 24] = [
+    "WindowsTerminal", "OpenConsole", "conhost", "cmd", "powershell", "pwsh", "mintty", "alacritty", "wezterm-gui",
+    "Code", "Cursor", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "sublime_text",
+    "EndlessWrite", "KeePass", "KeePassXC", "1Password", "Bitwarden", "LockApp", "LogonUI",
+]
+
+pub const ACCEPT: [str; 6] = ["tab", "enter", "tab-enter", "right", "ctrl-space", "none"]
+pub const LOCAL: str = "http://localhost:11434/v1"
+
+pub struct Settings {
+    pub path: str = ""
+    priv seen: i64 = 0
+    /// There were no settings yet.
+    pub first_run: bool = false
+    pub problem: str = ""
+
+    pub autocorrect: bool = false
+    /// Put missing Ukrainian apostrophes in without asking, also without `autocorrect`.
+    pub apostrophes: bool = false
+    pub learn_phrases: bool = false
+    pub add_space: bool = true
+    pub punctuate: bool = true
+    pub arrows: bool = false
+    pub mixups: bool = true
+    pub next_word: bool = true
+    pub games: bool = true
+    /// Tell screen readers about the suggestions.
+    pub announce: bool = true
+    pub local_model: bool = false
+    pub suggest_file: str = ""
+    pub llama_path: str = ""
+    pub fix_layout: bool = true
+    pub switch_layout: bool = true
+    pub accept: str = "tab"
+    pub theme: str = "windows"
+    pub colour: str = "violet"
+    pub keys: Vec<endless.hotkey.HotKey> = []
+    pub ai_service: str = "anthropic"
+    pub ai_address: str = ""
+    pub ai_file: str = ""
+    pub ai_other: str = ""
+    pub ai_style: str = "improve"
+    pub ai_tone: str = "keep"
+    pub ai_models: Map<str, str>
+    /// Encrypted for this Windows account.
+    pub ai_keys: Map<str, str>
+    pub languages_off: Vec<str> = []
+    /// Similar programs the user has heard about.
+    pub told: Vec<str> = []
+    pub blocked: Vec<str> = []
+}
+
+pub fn Settings.new(path: str) -> Settings {
+    let s = Settings { path: path.clone(), ai_address: LOCAL, ai_models: Map.new(), ai_keys: Map.new() }
+    s.reset()
+    move s
+}
+
+priv fn Settings.reset(mut s: Settings) {
+    for job in 1u64..endless.hotkey.JOBS + 1 { s.keys.push(endless.hotkey.usual(job)) }
+    for app in BLOCKED { s.blocked.push(app.clone()) }
+}
+
+/// Reads the file again when it has changed. Answers whether it had.
+pub fn Settings.reload(mut s: Settings) -> bool needs { std.sys.Fs } {
+    let written = endless.files.written(s.path)
+    if written == 0 { s.first_run = s.seen == 0; return false }
+    if written == s.seen { return false }
+    let text = endless.files.read(s.path) catch { _ => { s.problem = endless.files.UNREADABLE; return false } }
+    let path = s.path.clone()
+    s = Settings.new(path)
+    s.take_lines(text ?? "")
+    s.seen = written
+    true
+}
+
+pub fn Settings.take_lines(mut s: Settings, text: str) {
+    for line in text.lines() {
+        let cut = line.split_once("=") catch { std.NotFound => continue }
+        let name = cut.before.trim().clone()
+        let value = cut.after.trim().clone()
+        let on = value == "on"
+        if name == "autocorrect" { s.autocorrect = on }
+        else if name == "apostrophes" { s.apostrophes = on }
+        else if name == "learn-phrases" { s.learn_phrases = on }
+        else if name == "addspace" { s.add_space = on }
+        else if name == "punctuation" { s.punctuate = on }
+        else if name == "arrows" { s.arrows = on }
+        else if name == "mixed-up-words" { s.mixups = on }
+        else if name == "next-word" { s.next_word = on }
+        else if name == "pause-in-games" { s.games = on }
+        else if name == "announce" { s.announce = on }
+        else if name == "local-model" { s.local_model = on }
+        else if name == "suggest-file" { s.suggest_file = move value }
+        else if name == "llama-path" { s.llama_path = move value }
+        else if name == "layout" { s.fix_layout = on }
+        else if name == "switch-layout" { s.switch_layout = on }
+        else if name == "tab" && value == "off" { s.accept = "none" } // Older versions.
+        else if name == "accept" { if endless.engine.contains(ACCEPT, value) { s.accept = move value } }
+        else if name == "theme" { if value == "windows" || value == "light" || value == "dark" { s.theme = move value } }
+        else if name == "colour" { if value == "windows" || endless.theme.colour(value) is .Some(_) { s.colour = move value } }
+        else if name == "toggle-key" { s.keys[0] = endless.hotkey.parse(value) ?? endless.hotkey.usual(1) }
+        else if name == "rewrite-key" { s.keys[1] = endless.hotkey.parse(value) ?? endless.hotkey.usual(2) }
+        else if name == "check-key" { s.keys[2] = endless.hotkey.parse(value) ?? endless.hotkey.usual(3) }
+        else if name == "ai-service" { s.ai_service = move value }
+        else if name == "ai-address" { s.ai_address = move value }
+        else if name == "ai-file" { s.ai_file = move value }
+        else if name == "ai-other" { s.ai_other = move value }
+        else if name == "ai-style" { s.ai_style = move value }
+        else if name == "ai-tone" { s.ai_tone = move value }
+        else if name.starts_with("ai-model-") { s.ai_models.insert(name[9..].clone(), move value) }
+        else if name.starts_with("ai-key-") { s.ai_keys.insert(name[7..].clone(), move value) }
+        else if name == "language-off" { put(mut s.languages_off, value, true) }
+        else if name == "told" { put(mut s.told, value, true) }
+        else if name == "block" { put(mut s.blocked, value, true) }
+        else if name == "allow" { put(mut s.blocked, value, false) }
+    }
+    if s.keys[0] == s.keys[1] { s.keys[0] = endless.hotkey.usual(1); s.keys[1] = endless.hotkey.usual(2) }
+    // Somebody may have chosen the usual keys for something else before there was anything to check with.
+    let other: u32 = 'F'
+    while s.keys[2] == s.keys[0] || s.keys[2] == s.keys[1] {
+        s.keys[2] = endless.hotkey.HotKey { modifiers: endless.hotkey.CTRL + endless.hotkey.ALT, vk: other }
+        other += 1
+    }
+}
+
+priv fn put(mut list: Vec<str>, value: str, yes: bool) {
+    let wanted = endless.text.lower(value)
+    let at = list.find_index { x => endless.text.lower(x) == wanted }
+    if yes { if at is .None { list.push(value.clone()) } } else { list.retain { x => endless.text.lower(x) != wanted } }
+}
+
+pub fn Settings.set_blocked(mut s: Settings, app: str, yes: bool) { put(mut s.blocked, app, yes) }
+pub fn Settings.set_language_off(mut s: Settings, code: str, off: bool) { put(mut s.languages_off, code, off) }
+pub fn Settings.set_told(mut s: Settings, program: str) { put(mut s.told, program, true) }
+
+pub fn Settings.is_blocked(s: Settings, app: str) -> bool {
+    let wanted = endless.text.lower(app)
+    s.blocked.any { x => endless.text.lower(x) == wanted }
+}
+
+/// Left and Right enter the strip without Up. Not possible while Right takes the word.
+pub fn Settings.arrows_enter(s: Settings) -> bool { s.arrows && s.accept != "right" }
+
+priv fn yes_no(b: bool) -> str { if b { "on" } else { "off" } }
+
+/// `private`: with the encrypted API keys and everything else that only suits this computer.
+pub fn Settings.lines(s: Settings, private: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("autocorrect=${yes_no(s.autocorrect)}")
+    out.push("apostrophes=${yes_no(s.apostrophes)}")
+    out.push("addspace=${yes_no(s.add_space)}")
+    out.push("punctuation=${yes_no(s.punctuate)}")
+    out.push("accept=${s.accept}")
+    out.push("arrows=${yes_no(s.arrows)}")
+    out.push("mixed-up-words=${yes_no(s.mixups)}")
+    out.push("next-word=${yes_no(s.next_word)}")
+    out.push("pause-in-games=${yes_no(s.games)}")
+    out.push("announce=${yes_no(s.announce)}")
+    if private {
+        out.push("learn-phrases=${yes_no(s.learn_phrases)}")
+        out.push("local-model=${yes_no(s.local_model)}")
+        if s.suggest_file != "" { out.push("suggest-file=${s.suggest_file}") }
+        if s.llama_path != "" { out.push("llama-path=${s.llama_path}") }
+    }
+    out.push("layout=${yes_no(s.fix_layout)}")
+    out.push("switch-layout=${yes_no(s.switch_layout)}")
+    out.push("theme=${s.theme}")
+    out.push("colour=${s.colour}")
+    out.push("toggle-key=${s.keys[0].text()}")
+    out.push("rewrite-key=${s.keys[1].text()}")
+    out.push("check-key=${s.keys[2].text()}")
+    out.push("ai-service=${s.ai_service}")
+    out.push("ai-address=${s.ai_address}")
+    if s.ai_other != "" { out.push("ai-other=${s.ai_other}") }
+    if private && s.ai_file != "" { out.push("ai-file=${s.ai_file}") }
+    out.push("ai-style=${s.ai_style}")
+    out.push("ai-tone=${s.ai_tone}")
+    s.ai_models.for_each { id, model => out.push("ai-model-$id=$model") }
+    if private {
+        s.ai_keys.for_each { id, key => out.push("ai-key-$id=$key") }
+        for program in s.told { out.push("told=$program") }
+    }
+    for code in s.languages_off { out.push("language-off=$code") }
+    let usual: Vec<str> = []
+    for app in BLOCKED { usual.push(endless.text.lower(app)) }
+    for app in s.blocked { if !endless.engine.contains(usual, endless.text.lower(app)) { out.push("block=$app") } }
+    for app in BLOCKED { if !s.is_blocked(app) { out.push("allow=$app") } }
+    move out
+}
+
+/// Changes something in what the file says now, because another window may have saved since.
+pub fn Settings.change(mut s: Settings, edit: |mut Settings| -> ()) needs { std.sys.Fs } {
+    let _ = s.reload()
+    edit(mut s)
+    s.save()
+}
+
+pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
+    let all = std.text.join(s.lines(true), "\r\n")
+    s.problem = endless.files.save(s.path, "$all\r\n")
+    s.seen = endless.files.written(s.path)
+}
+
+/// Takes over the settings of a backup, except for what only the user or this computer can say.
+pub fn Settings.apply(mut s: Settings, lines: Vec<str>) needs { std.sys.Fs } {
+    let safe = ""
+    for line in lines {
+        let cut = line.split_once("=") catch { std.NotFound => continue }
+        let name = cut.before.trim().clone()
+        if name.starts_with("ai-key-") { continue }
+        // Whether to remember what is typed is only for the user to say, and a backup must not choose a program to run.
+        if endless.engine.contains(["learn-phrases", "llama-path", "local-model", "suggest-file", "ai-file", "told"], name) { continue }
+        // The window says "on this computer" for this address, so a file from elsewhere may not point it to another one.
+        if (name == "ai-address" || name == "ai-other") && !is_loopback(cut.after) { continue }
+        safe.push("$line\n")
+    }
+    if safe == "" { return }
+    let _ = s.reload()
+    s.languages_off = []
+    s.blocked = []
+    for app in BLOCKED { s.blocked.push(app.clone()) }
+    s.take_lines(safe)
+    s.save()
+}
+
+/// Whether an address leads to this computer.
+pub fn is_loopback(address: str) -> bool {
+    let rest = endless.text.lower(address.trim())
+    if rest.starts_with("http://") { rest = rest[7..].clone() } else if rest.starts_with("https://") { rest = rest[8..].clone() }
+    for (stop) in ["/", "?", "#"] { rest = rest.split(stop)[0].clone() }
+    if rest.contains("@") || rest.contains("\\") { return false }
+    let host = if rest.starts_with("[") { "${rest.split("]")[0]}]" } else { rest.split(":")[0].clone() }
+    host == "localhost" || host == "[::1]" || (host.starts_with("127.") && !endless.text.has_any(host, "abcdefghijklmnopqrstuvwxyz-"))
+}
+
+/// Whether a key press takes the highlighted word. Enter also sends messages, so it only takes a word that looks
+/// unfinished or misspelled.
+pub fn accepts(choice: str, vk: i64, ctrl: bool, misspelled: bool) -> bool {
+    if ctrl { return choice == "ctrl-space" && vk == 0x20 }
+    if vk == 0x09 { return choice == "tab" || choice == "tab-enter" }
+    if vk == 0x0D { return misspelled && (choice == "enter" || choice == "tab-enter") }
+    vk == 0x27 && choice == "right"
+}
+
+/// What to print on the strip, or "" when no key would take the word.
+pub fn accept_label(choice: str, misspelled: bool) -> str {
+    if choice == "tab" || choice == "tab-enter" { return "Tab" }
+    if choice == "enter" { return if misspelled { "Enter" } else { "" } }
+    if choice == "right" { return "→" }
+    if choice == "ctrl-space" { return "Ctrl+Space" }
+    ""
+}

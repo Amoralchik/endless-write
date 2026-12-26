@@ -1,0 +1,191 @@
+/// Which word the user types after a word, and after a pair of words. Off unless the user switches it on. The file is
+/// encrypted for the Windows account, because words with their neighbours say much more than a list of words.
+namespace endless.phrases
+
+/// Followers in all. The rarest and oldest go first.
+priv const MOST: u64 = 20000
+
+priv struct Follower {
+    word: str
+    count: i64
+    /// Rises with every word learned; the highest is the latest.
+    used: i64
+}
+
+pub struct Phrases {
+    priv path: str
+    priv followers: Map<str, Vec<Follower>>
+    priv count: u64 = 0
+    priv clock: i64 = 0
+    /// Something is new since the last `flush`.
+    pub changed: bool = false
+    /// The file is there but could not be read, so it must not be replaced.
+    priv unread: bool = false
+    /// Learn and offer phrases. What was learned before stays when this goes off, until `wipe`.
+    pub on: bool = false
+    pub problem: str = ""
+    /// The file was there when it was last read or written.
+    priv saved: bool = false
+}
+
+/// What to offer after some words, the best first.
+pub struct Guess {
+    /// Typed after the same two words, or more than once after the same one.
+    pub strong: Vec<str>
+    /// Typed once after the same word.
+    pub weak: Vec<str>
+}
+
+pub fn Phrases.new(path: str) -> Phrases { Phrases { path: path.clone(), followers: Map.new() } }
+
+pub fn Phrases.load(mut p: Phrases) needs { std.sys.Fs, endless.win.Win } {
+    p.followers.clear()
+    p.count = 0
+    p.unread = false
+    p.changed = false
+    p.saved = false
+    if p.path == "" || !(std.sys.Fs.exists(p.path) ?? true) { return }
+    let secret = std.sys.Fs.read(p.path) catch {
+        _ => { p.problem = endless.files.UNREADABLE; p.unread = true; return }
+    }
+    p.saved = true
+    let opened = endless.win.bytes_of(secret.len() + 64) { mut out => endless.win.Win.unprotect(secret, mut out) }
+    match opened {
+        .Some(bytes) => p.read(std.text.from_utf8_lossy(bytes))
+        .None => { p.problem = "they were saved by another Windows account, or are damaged"; p.unread = true }
+    }
+}
+
+/// Another window may have wiped them, which counts for those in memory too.
+pub fn Phrases.follow(mut p: Phrases) needs { std.sys.Fs, endless.win.Win } {
+    if p.saved && !(std.sys.Fs.exists(p.path) ?? true) { p.load() }
+}
+
+/// How many are remembered, counting what follows a single word.
+pub fn Phrases.len(p: Phrases) -> u64 {
+    let n: u64 = 0
+    p.followers.for_each { context, list => if !context.contains(" ") { n += list.len() } }
+    n
+}
+
+pub fn has(words: Vec<str>, word: str) -> bool {
+    let wanted = endless.text.lower(word)
+    words.any { w => endless.text.lower(w) == wanted }
+}
+
+priv fn newer(a: Follower, b: Follower) -> Ordering {
+    if a.count != b.count { b.count.cmp(a.count) } else { b.used.cmp(a.used) }
+}
+
+priv fn sorted(list: Vec<Follower>) -> Vec<Follower> {
+    let out = list.clone()
+    out.sort_by { (a: Follower, b: Follower) -> Ordering => newer(a, b) }
+    move out
+}
+
+priv fn last_word(context: str) -> str {
+    (context.rsplit_once(" ") catch { std.NotFound => return context.clone() }).after.clone()
+}
+
+pub fn Phrases.after(p: Phrases, context: str) -> Guess {
+    let g = Guess { strong: [], weak: [] }
+    if !p.on || context == "" { return move g }
+    if context.contains(" ") {
+        for one in sorted(p.followers.lookup(context) ?? Vec.new<Follower>()) {
+            if one.count > 0 { g.strong.push(one.word.clone()) }
+        }
+    }
+    for one in sorted(p.followers.lookup(last_word(context)) ?? Vec.new<Follower>()) {
+        if one.count > 0 && !has(g.strong, one.word) {
+            if one.count > 1 { g.strong.push(one.word.clone()) } else { g.weak.push(one.word.clone()) }
+        }
+    }
+    move g
+}
+
+/// `verdict` is 1 for a word worth remembering and 0 for one that may be a mistake and has to come twice.
+pub fn Phrases.learn(mut p: Phrases, context: str, word: str, verdict: i64) {
+    if !p.on || context == "" || verdict < 0 { return }
+    p.clock += 1
+    p.add(last_word(context), word, verdict)
+    if context.contains(" ") { p.add(context, word, verdict) }
+    if p.count > MOST { p.prune() }
+    p.changed = true
+}
+
+priv fn Phrases.add(mut p: Phrases, context: str, word: str, first: i64) {
+    let list = p.followers.lookup(context) ?? Vec.new<Follower>()
+    let wanted = endless.text.lower(word)
+    match list.find_index({ one => endless.text.lower(one.word) == wanted }) {
+        .Some(i) => {
+            list[i].count += 1
+            list[i].used = p.clock
+            // Follows the latest way to write it, but not somebody shouting.
+            if endless.text.count(word) == 1 || word != endless.text.upper(word) { list[i].word = word.clone() }
+        }
+        .None => {
+            list.push(Follower { word: word.clone(), count: first, used: p.clock })
+            p.count += 1
+        }
+    }
+    p.followers.insert(context.clone(), move list)
+}
+
+priv fn Phrases.prune(mut p: Phrases) {
+    let all: Vec<Follower> = []
+    p.followers.for_each { _, list => for one in list { all.push(one.clone()) } }
+    all.sort_by { (a: Follower, b: Follower) -> Ordering => newer(a, b) }
+    let keep = MOST * 9 / 10
+    if all.len() <= keep { return }
+    // The first one that goes; equals of it go too.
+    let edge = all[keep].clone()
+    let count: u64 = 0
+    p.followers.for_each_mut { _, mut list =>
+        list.retain { one => newer(one, edge) is .Less }
+        count += list.len()
+    }
+    p.followers.retain { _, list => list.len() > 0 }
+    p.count = count
+}
+
+/// Forgets everything, on disk too.
+pub fn Phrases.wipe(mut p: Phrases) needs { std.sys.Fs } {
+    p.followers.clear()
+    p.count = 0
+    p.clock = 0
+    p.changed = false
+    p.problem = ""
+    if p.path == "" || !(std.sys.Fs.exists(p.path) ?? true) { p.unread = false; return }
+    try { std.sys.Fs.remove(p.path)?; p.unread = false } catch { e => { p.problem = "$e" } }
+}
+
+// The file: "context, tab, word, tab, count, tab, used" on each line, encrypted.
+
+priv fn Phrases.read(mut p: Phrases, text: str) {
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 4 { continue }
+        let count = std.num.parse_i64(parts[2]) ?? -1
+        let used = std.num.parse_i64(parts[3]) ?? -1
+        if count < 0 || used < 0 { continue }
+        p.followers.push_entry(parts[0].clone(), Follower { word: parts[1].clone(), count, used })
+        p.count += 1
+        p.clock = std.num.max(p.clock, used)
+    }
+}
+
+/// Saves what is new. Call it a moment after learning, and when the app closes.
+pub fn Phrases.flush(mut p: Phrases) needs { std.sys.Fs, endless.win.Win } {
+    if p.path == "" || p.unread || !p.changed { return }
+    let text = ""
+    p.followers.for_each { context, list =>
+        for one in list { text.push("$context\t${one.word}\t${one.count}\t${one.used}\n") }
+    }
+    let secret = endless.win.bytes_of(text.len() + 1024) { mut out => endless.win.Win.protect(text, mut out) }
+    match secret {
+        .Some(secret) => {
+            try { std.sys.Fs.write_atomic(p.path, secret)?; p.problem = ""; p.changed = false; p.saved = true } catch { e => { p.problem = "$e" } }
+        }
+        .None => { p.problem = "Windows could not encrypt them" }
+    }
+}

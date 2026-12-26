@@ -1,0 +1,188 @@
+/// The part of Windows that Blood can't reach: every call goes to native/*.c.
+/// Text is UTF-8 both ways. A function that gives text back returns the bytes it needs, which may be more than fit.
+namespace endless.win
+
+pub shareable extern service Win {
+    /// 0 when Windows has no dictionary for the language.
+    fn spell_open(tag: [u8]) -> i32 = "ew_spell_open"
+    fn spell_correct(checker: i32, word: [u8]) -> i32 = "ew_spell_correct"
+    /// Up to `limit` words, one per line.
+    fn spell_suggest(checker: i32, word: [u8], limit: i32, mut out: [u8]) -> i64 = "ew_spell_suggest"
+    /// Windows adds words that are typed often to its dictionary by itself, so habitual typos end up "correct".
+    fn spell_learned(checker: i32, word: [u8]) -> i32 = "ew_spell_learned"
+
+    /// Encrypts for this Windows account, or opens what was encrypted. Less than 0 when that fails.
+    fn protect(data: [u8], mut out: [u8]) -> i64 = "ew_protect"
+    fn unprotect(data: [u8], mut out: [u8]) -> i64 = "ew_unprotect"
+
+    /// Keyboard layouts the user has, as Windows' own numbers for them.
+    fn layouts(mut out: [i64]) -> i32 = "ew_layouts"
+    /// Its language, such as "en".
+    fn layout_language(layout: i64, mut out: [u8]) -> i64 = "ew_layout_language"
+    /// What a key types, by its place on the keyboard. 0 for nothing, or for more than one character.
+    fn layout_character(layout: i64, scan: u32, shift: u32) -> u32 = "ew_layout_character"
+    /// The layout of the app being typed in.
+    fn current_layout() -> i64 = "ew_current_layout"
+    fn switch_layout(layout: i64) = "ew_switch_layout"
+
+    /// Starts the hook, the strip and the tray icon. 1 when started, 0 when this app is running already, less than 0
+    /// when Windows refuses the hook. `name` keeps several copies apart.
+    fn start(name: [u8]) -> i32 = "ew_start"
+    fn stop() = "ew_stop"
+    /// Tells the running app: 0 open the settings, 1 read the files again, 2 on or off, 3 stop. 0 when none is running.
+    fn signal(name: [u8], what: i32) -> i32 = "ew_signal"
+    /// 0 not running, 1 on, 2 off.
+    fn running(name: [u8]) -> i32 = "ew_running"
+    /// Waits for something to happen, see `endless.desk.Event`.
+    fn next(mut n: [i64], mut text: [u8], mut length: [i64]) -> i32 = "ew_next"
+    /// Lets `next` return, from another thread.
+    fn wake() = "ew_wake"
+    /// 0 when it came too late, and the key has gone to the app.
+    fn answer(question: i64, swallow: i32, keys: [u64]) -> i32 = "ew_answer"
+    /// Presses keys at any other moment.
+    fn send(keys: [u64]) = "ew_send"
+    fn set_now(version: i64, epoch: i64) = "ew_set_now"
+    fn version() -> i64 = "ew_version"
+    fn epoch() -> i64 = "ew_epoch"
+    /// `on`: no key press is looked at. `paused`: that is the user's own choice.
+    fn rest(on: i32, paused: i32) = "ew_rest"
+    fn watch_games(on: i32) = "ew_watch_games"
+
+    fn strip(n: [i64], colours: [u32], text: [u8]) = "ew_strip"
+    fn strip_hide() = "ew_strip_hide"
+    fn tray(on: i32, tip: [u8]) = "ew_tray"
+    fn notify(text: [u8]) = "ew_notify"
+    fn menu(items: [u8]) = "ew_menu"
+    /// 0 when another program has these keys. No keys: only lets go of the old ones.
+    fn hotkey(id: i32, modifiers: u32, vk: u32) -> i32 = "ew_hotkey"
+
+    /// The program in front, without ".exe".
+    fn app(mut out: [u8]) -> i64 = "ew_app"
+    /// Every program that is running, one on each line.
+    fn programs(mut out: [u8]) -> i64 = "ew_programs"
+    /// The text box with the keyboard, see `endless.field`.
+    fn inspect(mut n: [i64], mut before: [u8]) -> i64 = "ew_inspect"
+
+    fn registry(key: [u8], name: [u8], otherwise: i64) -> i64 = "ew_registry"
+    /// The colours of a contrast theme. 0 when none is on.
+    fn contrast(mut out: [u32]) -> i32 = "ew_contrast"
+    /// Opens a file, a folder or an address with the program Windows has for it.
+    fn open(what: [u8]) -> i32 = "ew_open"
+    fn starts_with_windows(name: [u8]) -> i32 = "ew_starts_with_windows"
+    fn start_with_windows(name: [u8], on: i32) -> i32 = "ew_start_with_windows"
+
+    /// Adds a line to the log, with the time.
+    fn log(path: [u8], line: [u8]) = "ew_log"
+    /// Where this program is.
+    fn program(mut out: [u8]) -> i64 = "ew_program"
+    /// Starts this program once more with these arguments.
+    fn again(arguments: [u8]) -> i32 = "ew_again"
+    /// Brings the window with this title to the front. 0 when there is none.
+    fn front(title: [u8]) -> i32 = "ew_front"
+    fn message(text: [u8]) = "ew_message"
+
+    /// Such as "2026-12-26 02-27-50".
+    fn date(mut out: [u8]) -> i64 = "ew_date"
+    /// Milliseconds since Windows started.
+    fn ticks() -> i64 = "ew_ticks"
+    /// `kinds`: names and patterns, such as "Backup|*.json". 0 when the user changed their mind.
+    fn ask_file(save: i32, name: [u8], kinds: [u8], mut out: [u8]) -> i64 = "ew_ask_file"
+    /// 1 Alt, 2 Ctrl, 4 Shift, 8 Windows, plus 256 times another key. 0 while another program is in front.
+    fn pressed() -> i64 = "ew_pressed"
+    fn title_bar(title: [u8], light: i32) -> i32 = "ew_title_bar"
+    /// New keys are being chosen (1), no longer (0), or are they (-1)?
+    fn choosing(name: [u8], on: i32) -> i32 = "ew_choosing"
+
+    /// The text on the clipboard.
+    fn clipboard(mut out: [u8]) -> i64 = "ew_clipboard"
+
+    fn pause(milliseconds: i32) = "ew_pause"
+    fn foreground() -> i64 = "ew_foreground"
+    /// Waits until the keys of a shortcut are up. 0 when they stay down.
+    fn released(vk: u32) -> i32 = "ew_released"
+    fn go_back(window: i64) -> i32 = "ew_return"
+    /// 'A', 'C' or 'V' with Ctrl, or 0x27 for Right.
+    fn press(key: u32) = "ew_press"
+    fn clip_save() = "ew_clip_save"
+    fn clip_restore() = "ew_clip_restore"
+    /// `passing`: not for the clipboard history.
+    fn clip_put(text: [u8], passing: i32) -> i32 = "ew_clip_put"
+    /// 0 when nothing is selected, less when it could not be read.
+    fn copy(mut out: [u8]) -> i64 = "ew_copy"
+    /// Puts our window next to a text: x, y and height of that.
+    fn place(title: [u8], n: [i64]) = "ew_place"
+    fn show(title: [u8], on: i32) = "ew_show"
+    fn mouse(mut n: [i64]) = "ew_mouse"
+    fn exit() = "ew_exit"
+
+    /// A text box with several lines over our window. n: x, y, width and height in hundredths of a point, the colours of
+    /// the paper and the ink, and whether it is dark, and the top and bottom of what it scrolls in, if anything. Nothing hides it.
+    fn box_place(title: [u8], n: [i64]) = "ew_box_place"
+    /// Before the others: whether it is for a key, which shows as dots, and what stands in it while it is empty. Empties it.
+    /// Enter after a key reaches our window as F9.
+    fn box_kind(secret: i32, hint: [u8]) = "ew_box_kind"
+    fn box_put(title: [u8], text: [u8], edit: i32) = "ew_box_put"
+    fn box_take(mut out: [u8]) -> i64 = "ew_box_take"
+    fn box_focus() = "ew_box_focus"
+
+    /// Starts a request; the answer is its number, or 0. Each header ends with a line break.
+    fn http(method: [u8], address: [u8], headers: [u8], body: [u8]) -> i64 = "ew_http"
+    /// Takes what has arrived. n: 0 on its way, 1 finished or -1 failed; the status; the length if known; got so far.
+    fn http_take(id: i64, mut n: [i64], mut out: [u8]) -> i64 = "ew_http_take"
+    fn http_stop(id: i64) = "ew_http_stop"
+    /// Waits until a request is over, or for so many milliseconds.
+    fn http_wait(id: i64, milliseconds: i32) = "ew_http_wait"
+
+    /// Whether this file is llama.cpp, the program that runs models.
+    fn is_runtime(path: [u8]) -> i32 = "ew_is_runtime"
+    /// Where llama.cpp is: the chosen one, or the first one in the usual places.
+    fn runtime(chosen: [u8], mut out: [u8]) -> i64 = "ew_runtime"
+    /// Starts it, instead of the one before. Gives its port and the secret to ask it with, on two lines.
+    fn model_start(runtime: [u8], arguments: [u8], mut out: [u8]) -> i64 = "ew_model_start"
+    fn model_alive() -> i32 = "ew_model_alive"
+    fn model_stop() = "ew_model_stop"
+    fn processors() -> i64 = "ew_processors"
+    /// The memory of this computer in bytes, or 0.
+    fn memory() -> i64 = "ew_memory"
+    /// 1 for the first program that asks with this name, until it ends.
+    fn alone(name: [u8]) -> i32 = "ew_alone"
+    /// Whether such a program runs now.
+    fn held(name: [u8]) -> i32 = "ew_held"
+    /// Starts to look for models in the background: those that can keep up with typing, or with `chat`, those that can rewrite.
+    fn models_look(chat: i32, own: [u8], chosen: [u8]) = "ew_models_look"
+    fn models_looking(chat: i32) -> i32 = "ew_models_looking"
+    /// Whether this file is a model for that.
+    fn model_can(chat: i32, path: [u8]) -> i32 = "ew_model_can"
+    /// What was found: where, path, name and size on each line, with tabs between.
+    fn models(chat: i32, mut out: [u8]) -> i64 = "ew_models"
+
+    /// Saves something piece by piece. The end gives the SHA-256 of it.
+    fn save_start(path: [u8]) -> i32 = "ew_save_start"
+    fn save_more(data: [u8]) -> i32 = "ew_save_more"
+    fn save_end(mut out: [u8]) -> i64 = "ew_save_end"
+}
+
+/// Runs a call that fills a buffer, once more with a bigger one if the first was too small.
+pub fn text_of(call: |mut [u8]| -> i64) -> str {
+    let room = Vec.zeroed_u8(4096)
+    let n = call(mut room)
+    if n > room.len().to_i64() {
+        room = Vec.zeroed_u8(n.to_u64())
+        n = call(mut room)
+    }
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(room[0..std.num.min(n.to_u64(), room.len())])
+}
+
+pub fn bytes_of(size: u64, call: |mut [u8]| -> i64) -> Option<Vec<u8>> {
+    let room = Vec.zeroed_u8(size)
+    let n = call(mut room)
+    if n < 0 { return .None }
+    if n > room.len().to_i64() {
+        room = Vec.zeroed_u8(n.to_u64())
+        n = call(mut room)
+        if n < 0 { return .None }
+    }
+    room.truncate(n.to_u64())
+    .Some(move room)
+}

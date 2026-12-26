@@ -1,0 +1,145 @@
+/// Real words in the wrong place: "your welcome", "better then me", "он хочет учится". Like the commas, only cases
+/// that are clear from the words next to them, and never applied without asking: a missing fix is better than a wrong one.
+namespace endless.mixups
+
+/// What the bad words become.
+priv enum Fix {
+    Word(str)
+    /// "went" becomes "go".
+    Present
+    /// "учится" becomes "учиться".
+    Infinitive
+    /// "учиться" becomes "учится".
+    Personal
+    Hyphen
+}
+
+priv struct Rule {
+    language: str
+    /// The group "bad" is replaced; the match ends at the end of the text.
+    wrong: regex.PcreMatcher
+    /// Looked for in the sentence before the match.
+    unless: Option<regex.PcreMatcher>
+    fix: Fix
+    /// The last word has to be in the word list: "a" is a word in many languages.
+    known_next: bool
+    /// The new word has to be in the word list.
+    must_exist: bool
+}
+
+priv struct More { next: bool = false, exists: bool = false }
+
+pub struct Mixups { priv rules: Vec<Rule> }
+
+priv const PRESENT: str = " went:go saw:see came:come took:take gave:give knew:know thought:think told:tell said:say made:make found:find bought:buy had:have heard:hear understood:understand wrote:write forgot:forget got:get did:do ate:eat spoke:speak brought:bring "
+
+priv fn Mixups.add(mut m: Mixups, language: str, wrong: str, move fix: Fix, unless: str, more: More = More {}) fails { regex.Refused } {
+    let rule = Rule {
+        language: language.clone()
+        wrong: regex.compile_pcre("(?<![\\p{L}\\d'-])(?:$wrong)$$")?
+        unless: .None, fix: move fix, known_next: more.next, must_exist: more.exists
+    }
+    if unless != "" { rule.unless = .Some(regex.compile_pcre("(?<![\\p{L}'])(?:$unless)(?![\\p{L}'])")?) }
+    m.rules.push(move rule)
+}
+
+priv fn Fix.of(f: Fix, bad: str) -> str {
+    match f {
+        .Word(w) => w.clone()
+        .Present => {
+            let from = (PRESENT.find(" $bad:") catch { std.NotFound => return bad.clone() }) + bad.len() + 2
+            PRESENT[from..PRESENT.find_byte_in(from, PRESENT.len(), 0x20)].clone()
+        }
+        .Infinitive => "${cut(bad, 3)}ться"
+        .Personal => "${cut(bad, 4)}тся"
+        .Hyphen => bad.replace(" ", "-")
+    }
+}
+
+priv fn cut(word: str, n: u64) -> str {
+    let cs = endless.text.chars(word)
+    endless.text.from_chars(cs[0..cs.len() - n])
+}
+
+/// `line` is the text before the caret, up to the space after the last word or one letter further. The engine says
+/// whether a word is known in a language; never for languages that are off.
+pub fn Mixups.advise(m: Mixups, line: str, e: endless.engine.Engine) -> Option<endless.punctuation.Mark> {
+    let .Some(split) = endless.punctuation.split_end(line) else { return .None }
+    let trailing = split.1.clone()
+    let cs = endless.text.chars(split.0)
+    if !endless.text.is_letter(cs[cs.len() - 1]) { return .None }
+    // Only the sentence, or the part of it after a comma, says something about the word.
+    let from = cs.len()
+    while from > 0 && !endless.text.contains_char(".!?…,;:()\"«»“”", cs[from - 1]) { from -= 1 }
+    while from < cs.len() && cs[from] == ' ' { from += 1 }
+    let part = endless.text.from_chars(cs[from..])
+    // Letter by letter, so that places in one are places in the other.
+    let low = endless.text.lower(part.replace("’", "'"))
+    for rule in m.rules {
+        if !e.has(rule.language) { continue }
+        let .Some(found) = rule.wrong.captures_at(low, 0) else { continue }
+        if found.len() < 2 { continue }
+        let .Some(whole) = found[0] else { continue }
+        let .Some(bad) = found[1] else { continue }
+        if rule.unless is .Some(u) { if u.is_match(low[0..whole.lo]) { continue } }
+        if rule.known_next && !e.exists(last_word(low), rule.language) { continue }
+        let was = low[bad.lo..bad.hi].clone()
+        let fresh = rule.fix.of(was)
+        if rule.must_exist && !e.exists(fresh, rule.language) { continue }
+        let before = endless.text.count(low[0..bad.lo])
+        let to = before + endless.text.count(was)
+        let own = endless.text.chars(part)
+        let typed = endless.text.from_chars(own[before..to])
+        let rest = endless.text.from_chars(own[to..])
+        // A single capital is a name: "from A into B".
+        if fresh == was || (typed == "A" && before > 0) { continue }
+        let key = "$typed$rest"
+        let shown = "${endless.text.match_case(typed, fresh)}$rest"
+        return .Some(endless.punctuation.Mark { old: "$key$trailing", fresh: "$shown$trailing", shown, key })
+    }
+    .None
+}
+
+priv fn last_word(text: str) -> str { (text.rsplit_once(" ") catch { std.NotFound => return text.clone() }).after.clone() }
+
+pub fn Mixups.new() -> Mixups fails { regex.Refused } {
+    let m = Mixups { rules: [] }
+    m.add("en", "(?<bad>your) (?:not|gonna|going|trying|getting|doing|making|coming|kidding|joking|lying|just|always|never|still|already|the|an?|so|too|supposed|sorry|sure)", .Word("you're"), "")?
+    m.add("en", "^(?<bad>your) welcome", .Word("you're"), "")?
+    m.add("en", "(?:think |yeah |yes |maybe |guess |hope )(?<bad>your) (?:right|wrong)", .Word("you're"), "")?
+    m.add("en", "(?<bad>you're) (?:own|name|phone|computer|account|password|email|job|house|car|opinion|hair|face|message|brother|sister|mom|dad)", .Word("your"), "")?
+    m.add("en", "(?<bad>its) (?:not|gonna|going|trying|getting|doing|making|coming|kidding|joking|lying|just|always|never|still|already|the|an?|so|too|been|okay|ok|fine|really|because|(?:im)?possible to|me|my|your|you)", .Word("it's"), "")?
+    m.add("en", "(?<bad>it's) own", .Word("its"), "")?
+    m.add("en", "(?<bad>their) (?:is|are|was|were|isn't|aren't|wasn't|weren't)", .Word("there"), "")?
+    m.add("en", "(?<bad>their) (?:not|gonna|going|trying|getting|doing|making|coming|kidding|joking|lying|just|always|never|still|already|the|an?|so|too)", .Word("they're"), "")?
+    m.add("en", "(?<bad>there|they're) own", .Word("their"), "")?
+    m.add("en", "(?<bad>whose) (?:going|coming|there)", .Word("who's"), "")?
+    m.add("en", "(?<bad>who's) (?:fault|idea|turn|phone|car|house)", .Word("whose"), "")?
+    m.add("en", "(?:is|are|was|were|am|be|i'm|you're|he's|she's|it's|that's|we're|they're|much|way|even|far) (?:better|worse|bigger|smaller|older|younger|faster|slower|easier|harder|higher|lower|longer|shorter|taller|stronger|weaker|cheaper|larger|greater|smarter|richer|nicer|earlier|(?:more|less) [a-z]+) (?<bad>then)", .Word("than"), "if|when|once|until|and")?
+    m.add("en", "(?:better|worse|bigger|smaller|older|younger|faster|slower|easier|harder|higher|lower|longer|shorter|taller|stronger|weaker|cheaper|larger|greater|smarter|richer|nicer|earlier|(?:more|less) [a-z]+) (?<bad>then) (?:me|him|us|them|ever|usual|expected|anyone|anything|everyone|nothing|most|before)", .Word("than"), "if|when|once|until|and")?
+    m.add("en", "(?:more|less|rather|other) (?<bad>then) (?:a|an|the|one|two|three|ten|half|enough|that|this|just|my|your|me)", .Word("than"), "if|when|once|until|and")?
+    m.add("en", "(?:and|but|since|until|back) (?<bad>than)", .Word("then"), "more|less|rather|other|[a-z]+er")?
+    m.add("en", "^(?<bad>than) (?:i|you|he|she|it|we|they)", .Word("then"), "")?
+    m.add("en", "(?:could|should|would|must|might|couldn't|shouldn't|wouldn't) (?<bad>of) (?!course)[a-z']+", .Word("have"), "")?
+    m.add("en", "(?:way|it's|that's|its|you're|i'm|he's|she's|are|was) (?<bad>to) (?:much|many|late|early|hard|big|small|expensive|difficult|tired|old|young|bad|good)", .Word("too"), "")?
+    m.add("en", "(?:to|will|don't|gonna|can't|won't|didn't|would|might|could|i'll|you'll|we'll) (?<bad>loose) (?:my|the|your|it|his|her|our|their|weight|everything|hope|money|this|a|to|you|me)", .Word("lose"), "")?
+    m.add("en", "(?:didn't|doesn't|don't|did (?:i|you|he|she|it|we|they)) (?<bad>went|saw|came|took|gave|knew|thought|told|said|made|found|bought|had|heard|understood|wrote|forgot|got|did|ate|spoke|brought)", .Present, "")?
+    m.add("en", "(?<bad>a) (?!one|once|uni(?!n)|us[aeiu]|ut[ei]|eu|ew|ur[an]|ubi|(?:and|are|above|along|also|about|into|after|again|around|exists|upon|under|over|only|even|ever|always|already|instead|if|else)$$|i'|all$$)[aeiou][a-z]{2,}", .Word("an"), "[b-hj-z]|vitamin|plan|grade|option|type|class", next: true)?
+    m.add("en", "(?<bad>an) (?:[bcdfgjklpqtvwyz][a-z]*[aeiou][a-z]+|(?:user|uni(?!n)[a-z]+|useful|one))", .Word("a"), "", next: true)?
+    m.add("ru", "(?:надо|нужно|можно|нельзя|пора|хочу|хочешь|хочет|хотим|хотите|хотят|хотел|хотела|хотели|хочется|могу|можешь|можем|можете|могут|мог|могла|могли|смог|смогла|смогли|смогу|сможет|сможешь|буду|будешь|будет|будем|будете|будут|должен|должна|должно|должны|начал|начала|начали|перестал|перестала|перестань|решил|решила|решили|пытаюсь|пытается|пытался|пыталась|люблю|любит|любишь|умею|умеет|собираюсь|собирается|давай|давайте|стал|стала|стали|готов|готова|готовы|рад|рада|лень) (?:(?:не|тебе|мне|ему|ей|нам|вам|им|там|тут|здесь|сейчас|просто|больше|всегда|ещё|еще|сегодня|завтра) ){0,2}(?<bad>\\p{L}{2,}тся)", .Infinitive, "", exists: true)?
+    m.add("ru", "(?:он|она|оно|кто|никто) (?:не |тоже |всегда |уже )?(?<bad>\\p{L}{2,}[еиё]ться)", .Personal, "надо|нужно|можно|нельзя|пора|хочу|хочешь|хочет|хотим|хотите|хотят|хотел|хотела|хотели|хочется|могу|можешь|можем|можете|могут|мог|могла|могли|смог|смогла|смогли|смогу|сможет|сможешь|буду|будешь|будет|будем|будете|будут|должен|должна|должно|должны|начал|начала|начали|перестал|перестала|перестань|решил|решила|решили|пытаюсь|пытается|пытался|пыталась|люблю|любит|любишь|умею|умеет|собираюсь|собирается|давай|давайте|стал|стала|стали|готов|готова|готовы|рад|рада|лень|может|чтобы|как|где|куда|зачем|чем|пусть|бы", exists: true)?
+    m.add("ru", "они (?:не |тоже |всегда |уже )?(?<bad>\\p{L}{2,}[уюая]ться)", .Personal, "надо|нужно|можно|нельзя|пора|хочу|хочешь|хочет|хотим|хотите|хотят|хотел|хотела|хотели|хочется|могу|можешь|можем|можете|могут|мог|могла|могли|смог|смогла|смогли|смогу|сможет|сможешь|буду|будешь|будет|будем|будете|будут|должен|должна|должно|должны|начал|начала|начали|перестал|перестала|перестань|решил|решила|решили|пытаюсь|пытается|пытался|пыталась|люблю|любит|любишь|умею|умеет|собираюсь|собирается|давай|давайте|стал|стала|стали|готов|готова|готовы|рад|рада|лень|может|чтобы|как|где|куда|зачем|чем|пусть|бы", exists: true)?
+    m.add("ru", "(?:мне|тебе|ему|ей|нам|вам|им|это|всё|все) (?:не |очень |так |тоже |больше |всегда )?(?<bad>нравиться)", .Personal, "надо|нужно|можно|нельзя|пора|хочу|хочешь|хочет|хотим|хотите|хотят|хотел|хотела|хотели|хочется|могу|можешь|можем|можете|могут|мог|могла|могли|смог|смогла|смогли|смогу|сможет|сможешь|буду|будешь|будет|будем|будете|будут|должен|должна|должно|должны|начал|начала|начали|перестал|перестала|перестань|решил|решила|решили|пытаюсь|пытается|пытался|пыталась|люблю|любит|любишь|умею|умеет|собираюсь|собирается|давай|давайте|стал|стала|стали|готов|готова|готовы|рад|рада|лень|может|чтобы|начинает|как|чем")?
+    m.add("ru", "(?:хочу|хочешь|хочет|хотим|хотите|хотят|хотел|хотела|хотели|надо|нужно|прошу|просил|просила|того) (?<bad>что бы)(?! ни)", .Word("чтобы"), "")?
+    m.add("ru", "в (?<bad>течении) (?:дня|недели|месяца|года|часа|минуты|суток|времени|всего|всей|нескольких|двух|трёх|трех|этого|этой|этих)", .Word("течение"), "")?
+    m.add("ru", "(?<bad>(?:кто|что|как|где|куда|когда|какой|какая|какое|какие|какую|чем|кого|кому|чего) (?:нибудь|либо))", .Hyphen, "")?
+    m.add("ru", "(?<bad>(?:где|куда|какой|какая|какое|какие|какую|кто|кого|кому) то)", .Hyphen, "не|ни")?
+    m.add("ru", "(?<bad>из за|во первых|во вторых)", .Hyphen, "")?
+    m.add("ru", "(?<bad>вс[её] таки)", .Word("всё-таки"), "")?
+    m.add("uk", "(?<bad>будь (?:який|яка|яке|які|якого|якої|якому|якій|яку|яким|якою|яких|хто|коли))", .Hyphen, "")?
+    m.add("uk", "(?<bad>(?:хто|що|де|як|який|яка|яке|які|коли|куди) небудь)", .Hyphen, "")?
+    m.add("uk", "(?<bad>по (?:перше|друге|третє))", .Hyphen, "")?
+    m.add("uk", "(?<bad>будь-ласка)", .Word("будь ласка"), "")?
+    m.add("uk", "(?<bad>на протязі) (?:дня|тижня|місяця|року|години|доби|часу|всього|всієї|кількох|двох|трьох|цього)", .Word("протягом"), "")?
+    move m
+}

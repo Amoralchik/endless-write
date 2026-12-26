@@ -1,0 +1,371 @@
+/// Finds the words for what is being typed. Runs on its own thread, always works on the latest key press, and drops
+/// older ones.
+namespace endless.advisor
+
+/// Letters of a saved text on the strip.
+priv const LONGEST_SHOWN: u64 = 44
+/// Milliseconds the strip may wait for the local model.
+priv const PATIENCE: i64 = 60
+priv const MS: u64 = 1000000
+
+/// News for the thread that answers for the keys, see `endless.desk`.
+pub enum Reply {
+    Show(Option<endless.offer.Offer>)
+    Learn(i64, str, bool)
+    Distrust(i64)
+    /// Fix this without asking.
+    Correct(endless.offer.Offer)
+    FixAgain(str)
+    /// The app being typed in.
+    App(str)
+    /// Programs that do a similar job are running.
+    Rivals(Vec<endless.rivals.Rival>)
+    /// Everything is saved.
+    Done
+}
+
+pub struct Places { pub folder: str, pub data: str, pub trace: bool = false }
+
+pub fn Places.file(p: Places, name: str) -> str { endless.files.join(p.folder, name) }
+pub fn Places.log(p: Places, line: str) needs { endless.win.Win } { endless.win.Win.log(p.file("endless.log"), line) }
+
+pub struct Advisor {
+    places: Places
+    settings: endless.settings.Settings
+    engine: endless.engine.Engine
+    shortcuts: endless.shortcuts.Shortcuts
+    slips: endless.layouts.Slips
+    layouts: Vec<endless.layouts.Layout> = []
+    commas: endless.punctuation.Punctuation
+    mixups: endless.mixups.Mixups
+    /// Which languages are loaded, to notice changes.
+    loaded: str
+    /// Visits whose text box was looked at: fine to learn from, or not.
+    trusted: i64 = -1
+    refused: i64 = -1
+    app: str = ""
+    dismissed: str = ""
+    offer: Option<endless.offer.Offer> = .None
+    showing: bool = false
+    model: endless.predictor.Predictor
+    learned_at: u64 = 0
+}
+
+priv fn Places.languages(p: Places, s: endless.settings.Settings) -> str needs { std.sys.Fs } {
+    let out = std.text.join(s.languages_off, " ")
+    for l in endless.packs.all() {
+        let packs = p.file("languages")
+        out.push(" ${endless.files.written(endless.packs.list_path(packs, l.code))} ${endless.files.written(endless.packs.pairs_path(packs, l.code))}")
+    }
+    move out
+}
+
+pub fn Advisor.new(move places: Places) -> Advisor needs { std.sys.Fs, endless.win.Win } fails { regex.Refused } {
+    let settings = endless.settings.Settings.new(places.file("settings.txt"))
+    let _ = settings.reload()
+    let store = endless.store.Store.new(places.folder)
+    store.reload()
+    store.phrases.on = settings.learn_phrases
+    store.phrases.load()
+    let shortcuts = endless.shortcuts.Shortcuts.new(places.file("my-shortcuts.txt"))
+    let _ = shortcuts.reload()
+    let engine = endless.engine.Engine.load(places.data, places.file("languages"), settings.languages_off, move store)
+    let model = endless.predictor.Predictor.new(places.folder, places.trace)
+    model.apply(settings)
+    let a = Advisor {
+        model: move model
+        loaded: places.languages(settings), engine: move engine, shortcuts: move shortcuts, slips: endless.layouts.Slips.new()
+        commas: endless.punctuation.Punctuation.new()?, mixups: endless.mixups.Mixups.new()?, settings: move settings, places: move places
+    }
+    endless.layouts.installed(mut a.layouts)
+    let _ = a.engine.advise(endless.engine.Question { word: "warmupp", finished: true, layout: "en" })
+    a.places.log("Ready: ${a.engine.describe()}")
+    move a
+}
+
+/// Works until it is told to quit.
+pub fn Advisor.run(mut a: Advisor, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<Reply>)
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
+{
+    while true {
+        a.model.step()
+        let patience = if a.showing { 400 * MS } else if a.engine.store.phrases.changed { 5000 * MS } else { 3600000 * MS }
+        let latest: Option<endless.typing.Snapshot> = .None
+        let seen = false
+        let next: Option<endless.desk.Ask> = .None
+        while true {
+            // The model may need something sooner.
+            let some = std.num.min(patience, a.model.pace() * MS)
+            match asks.recv_timeout(some) {
+                .Ok(ask) => { next = .Some(ask.clone()); break }
+                .Err(.Timeout) => {}
+                .Err(.Closed) => return
+            }
+            a.model.step()
+            patience -= some
+            if patience == 0 { break }
+        }
+        let quiet = next is .None
+        while move next is .Some(ask) {
+            match move ask {
+                .Consider(s, dismissed) => { latest = .Some(move s); a.dismissed = move dismissed; seen = true }
+                .Study(lesson) => {
+                    // The text box may not have been looked at yet.
+                    if latest is .Some(s) { if a.trusted != lesson.epoch && s.epoch == lesson.epoch { a.look(s, replies); latest = .None } }
+                    a.study(lesson)
+                }
+                .Picked(word) => { if !word.contains(" ") { a.engine.store.add(word) } }
+                .Corrected(typed, meant, finished) => a.engine.store.typos.learn(typed, meant, finished)
+                .Undone(word) => { let _ = a.engine.store.typos.forget(word); a.engine.store.kept.add(word) }
+                .Added(word) => a.engine.store.add(word)
+                .Hidden => { a.showing = false }
+                .Reload => a.reload(replies)
+                .Quit => { a.model.stop(); a.engine.store.phrases.flush(); tell(replies, .Done); return }
+            }
+            next = match asks.try_recv() { .Ok(more) => .Some(more.clone()), .Err(_) => .None }
+        }
+        if latest is .Some(s) { a.look(s, replies) }
+        else if quiet && a.showing { a.follow(replies) }
+        else if quiet { a.engine.store.phrases.flush() }
+    }
+}
+
+pub fn tell(replies: std.sync.Channel<Reply>, move reply: Reply) needs { endless.win.Win } {
+    let _ = replies.send(move reply)
+    endless.win.Win.wake()
+}
+
+priv fn Advisor.look(mut a: Advisor, s: endless.typing.Snapshot, replies: std.sync.Channel<Reply>)
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
+{
+    let from = std.sys.Clock.now()
+    let offer = a.consider(s, replies)
+    if a.places.trace { a.places.log("v${s.version} ${if offer is .Some(_) { "offer" } else { "nothing" }} ${(std.sys.Clock.now() - from) / 1000} us") }
+    if s.version != endless.win.Win.version() { return } // A newer key press is already waiting.
+    a.publish(move offer, replies)
+}
+
+priv fn Advisor.publish(mut a: Advisor, move offer: Option<endless.offer.Offer>, replies: std.sync.Channel<Reply>) needs { endless.win.Win } {
+    let had = a.showing
+    a.showing = offer is .Some(_)
+    a.offer = offer.clone()
+    if had || a.showing { tell(replies, .Show(move offer)) }
+}
+
+/// Nothing typed for a moment: follow the text box if it scrolled, moved or went away.
+priv fn Advisor.follow(mut a: Advisor, replies: std.sync.Channel<Reply>) needs { endless.win.Win } {
+    let .Some(offer) = a.offer.clone() else { return }
+    if offer.version != endless.win.Win.version() { return }
+    let f = endless.field.inspect()
+    if !f.editable || f.password || f.caret.height == 0 { a.publish(.None, replies); return }
+    if f.caret == offer.caret { return }
+    offer.caret = f.caret
+    a.publish(.Some(move offer), replies)
+}
+
+/// Picks up what other windows have changed.
+priv fn Advisor.reload(mut a: Advisor, replies: std.sync.Channel<Reply>) needs { std.sys.Fs, endless.win.Win } {
+    let _ = a.settings.reload()
+    let _ = a.shortcuts.reload()
+    a.model.apply(a.settings)
+    let kept = a.engine.store.kept.words.clone()
+    a.engine.store.reload()
+    for word in kept.items_view() { if !a.engine.store.kept.words.contains(word) { tell(replies, .FixAgain(word.clone())) } }
+    a.engine.store.phrases.on = a.settings.learn_phrases
+    a.engine.store.phrases.follow()
+    let now = a.places.languages(a.settings)
+    if now != a.loaded {
+        a.loaded = move now
+        a.engine.languages(a.places.data, a.places.file("languages"), a.settings.languages_off)
+        a.places.log("Languages: ${a.engine.describe()}")
+    }
+}
+
+/// Learns phrases and counts unknown words, but only from a text box that is known to be no password box, in an app
+/// that is not blocked.
+priv fn Advisor.study(mut a: Advisor, l: endless.typing.Lesson) needs { endless.win.Win } {
+    if l.epoch != a.trusted || l.epoch == a.refused { return }
+    if l.counting { a.engine.count_unknown(l.text, l.from, l.layout) } else { a.engine.learn_phrases(l.text, l.from, l.layout) }
+}
+
+priv fn Advisor.consider(mut a: Advisor, s: endless.typing.Snapshot, replies: std.sync.Channel<Reply>) -> Option<endless.offer.Offer>
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
+{
+    // Nothing worth asking the app about.
+    let mark: Option<endless.punctuation.Mark> = if s.known && a.settings.punctuate { a.commas.advise(s.line) } else { .None }
+    if mark is .None && s.known && a.settings.mixups { mark = a.mixups.advise(s.line, a.engine) }
+    let drop = match mark { .Some(m) => !m.ends_sentence && !s.typed(m.old), .None => false }
+    let shortcut = s.known && s.word != "" && !s.spelling_done && a.shortcuts.find(s.word) != ""
+    if drop || shortcut { mark = .None }
+    let ends = match mark { .Some(m) => m.ends_sentence, .None => false }
+    let slip: Option<endless.layouts.Slip> = .None
+    let handle = endless.win.Win.current_layout()
+    if s.known && a.settings.fix_layout && !shortcut && !s.inside_word && !s.spelling_done && !ends {
+        endless.layouts.installed(mut a.layouts)
+        slip = a.slips.find(a.engine, s.line, a.layouts, handle)
+    }
+    let theirs = match slip { .Some(x) => !s.typed("${x.old}${x.trailing}"), .None => false }
+    if theirs { slip = .None }
+    if s.known && s.word == "" && mark is .None && slip is .None { return .None }
+    if !s.known && s.line == "" { return .None }
+
+    let app = endless.field.app()
+    if !app.starts_with("EndlessWrite") && app != a.app && app != "" { a.app = app.clone(); tell(replies, .App(app.clone())) }
+    if a.settings.is_blocked(app) || app.starts_with("EndlessWrite") { return .None }
+
+    let field = endless.field.inspect()
+    if field.password || !field.editable { a.refused = s.epoch; return .None }
+    // When the user has moved on since, this may be another text box.
+    if endless.win.Win.epoch() == s.epoch { a.trusted = s.epoch }
+
+    if !s.known {
+        // The caret jumped. The app may not have drawn the newest letters yet, so give it a moment.
+        for _ in 0..4 {
+            if field.before is .None || field.ends(s.line) { break }
+            if s.version != endless.win.Win.version() { return .None }
+            std.sys.Clock.sleep(std.time.millis(25))
+            field = endless.field.inspect()
+        }
+        match field.before {
+            .Some(before) => {
+                if field.ends(s.line) {
+                    let cs = endless.text.chars(before)
+                    let kept = cs.len() - endless.text.count(s.line)
+                    tell(replies, .Learn(s.epoch, endless.text.from_chars(cs[0..kept]), field.letter_after))
+                }
+            }
+            .None => { if s.after_focus { tell(replies, .Learn(s.epoch, "", false)) } }
+        }
+        return .None
+    }
+
+    let finished = s.trailing != ""
+    // Starts on the next word now, so that the answer is there when its letters come.
+    if finished && !s.inside_word { let _ = a.model.ask(s.line, 0) }
+    let layout = endless.layouts.language_of(handle)
+    let offer: Option<endless.offer.Offer> = match slip { .Some(x) => a.from_slip(x), .None => .None }
+    if offer is .Some(_) {}
+    else if ends || s.word == "" || s.spelling_done { offer = a.from_mark(mark) }
+    else if finished {
+        offer = a.from_word(s.word, s.trailing, layout, s.line)
+        if offer is .None { offer = a.from_mark(mark) }
+    } else {
+        // A mistake just left behind matters more than the first letter of the next word.
+        if s.earlier_word != "" { offer = a.from_word(s.earlier_word, s.earlier_trailing, layout, s.line) }
+        if offer is .None { offer = a.from_mark(mark) }
+        if offer is .None { offer = a.from_word(s.word, "", layout, s.line) }
+    }
+    if offer is .None && a.settings.next_word && !s.inside_word && finished { offer = a.from_next(s, layout) }
+    let .Some(o) = move offer else { return .None }
+    o.version = s.version
+
+    // Other software (Word's own autocorrect, undo, input methods) can change text behind our back.
+    let tries: u64 = 0
+    while field.before is .Some(_) && !field.ends(o.old) {
+        if s.version != endless.win.Win.version() { return .None }
+        if tries == 6 {
+            if !ends { tell(replies, .Distrust(s.version)) } // Some editors hide the second space.
+            return .None
+        }
+        tries += 1
+        std.sys.Clock.sleep(std.time.millis(25))
+        field = endless.field.inspect()
+        if field.password || !field.editable { return .None }
+    }
+    // Without asking, only text that was seen on the screen gets changed.
+    let seen = field.ends(o.old)
+    if ends { if seen { tell(replies, .Correct(o.clone())) }; return .None }
+    if field.caret.height == 0 { return .None }
+    o.caret = field.caret
+    if seen && o.certain && (a.settings.autocorrect || (o.apostrophe && a.settings.apostrophes)) && o.old.ends_with(" ") {
+        tell(replies, .Correct(o.clone()))
+    }
+    .Some(move o)
+}
+
+priv fn Advisor.from_mark(a: Advisor, mark: Option<endless.punctuation.Mark>) -> Option<endless.offer.Offer> {
+    let .Some(m) = mark else { return .None }
+    if m.key == a.dismissed { return .None }
+    .Some(endless.offer.Offer {
+        word: m.key.clone(), old: m.old.clone(), words: [m.shown.clone()], fresh: [m.fresh.clone()], certain: m.certain, punctuation: true
+    })
+}
+
+priv fn Advisor.from_slip(a: Advisor, s: endless.layouts.Slip) -> Option<endless.offer.Offer> {
+    if s.old == a.dismissed { return .None }
+    let ending = if s.trailing != "" { s.trailing.clone() } else if a.settings.add_space && !s.unfinished { " " } else { "" }
+    let fresh: Vec<str> = []
+    for word in s.fresh { fresh.push("$word$ending") }
+    let change = a.settings.switch_layout && !s.active
+    let all = endless.packs.all()
+    let at = endless.packs.place(s.code)
+    let to = if change && at < all.len() { " · switches to ${all[at].name}" } else { "" }
+    .Some(endless.offer.Offer {
+        word: s.old.clone(), old: "${s.old}${s.trailing}", words: s.fresh.clone(), fresh: move fresh, misspelled: true
+        switch_to: if change { s.meant } else { 0 }, notice: "Wrong keyboard layout$to"
+    })
+}
+
+priv fn Advisor.from_next(mut a: Advisor, s: endless.typing.Snapshot, layout: str) -> Option<endless.offer.Offer> needs { std.sys.Fs, endless.win.Win } {
+    if s.trailing != " " { return .None }
+    let .Some(previous) = endless.pairs.previous(s.line) else { return .None }
+    let opinion: Option<endless.engine.Opinion> = .None
+    if a.engine.to_expect(previous, layout) is .Some(usual) {
+        if a.model.ask(s.line, PATIENCE) is .Some(at) {
+            if a.model.of(at, usual) is .Some(chances) { opinion = .Some(endless.engine.Opinion { chances: chances.clone(), words: a.model.words(at) }) }
+        }
+    }
+    let words = a.engine.next(previous, layout, endless.pairs.context(s.line), opinion)
+    if words.len() == 0 { return .None }
+    let fresh: Vec<str> = []
+    for word in words { fresh.push(if a.settings.add_space { "$word " } else { word.clone() }) }
+    .Some(endless.offer.Offer { next: true, word: "", old: "", words: move words, fresh: move fresh })
+}
+
+priv fn Advisor.from_word(mut a: Advisor, word: str, trailing: str, layout: str, line: str) -> Option<endless.offer.Offer>
+    needs { std.sys.Fs, endless.win.Win }
+{
+    if word == a.dismissed { return .None }
+    a.engine.store.reload()
+    let saved = a.shortcuts.find(word)
+    let cs = endless.text.chars(line)
+    let size = endless.text.count(word) + endless.text.count(trailing)
+    let before = if cs.len() > size { endless.text.from_chars(cs[0..cs.len() - size]) } else { "" }
+    let finished = trailing != ""
+    let draft = a.engine.draft(endless.engine.Question {
+        word: word.clone(), finished, layout: layout.clone(), previous: endless.pairs.previous(before), phrase: endless.pairs.context(before)
+    })
+    let chances: Option<Vec<f64>> = .None
+    let judged = a.engine.to_judge(draft)
+    if judged.len() > 0 {
+        let answer = if finished { a.model.known(before) } else { a.model.ask(before, PATIENCE) }
+        if answer is .Some(at) { chances = a.model.of(at, judged) }
+    }
+    let advice = a.engine.finish(move draft, chances)
+    let words = advice.words.clone()
+    let meant = advice.originals.clone()
+    if saved != "" {
+        // The words stay within reach, because the shortcut may be the beginning of one.
+        words = [saved.clone()]
+        meant = [saved.clone()]
+        for i in 0..advice.words.len() {
+            if advice.words[i] == saved || words.len() >= endless.engine.MAX_WORDS { continue }
+            words.push(advice.words[i].clone())
+            meant.push(advice.originals[i].clone())
+        }
+    }
+    if words.len() == 0 { return .None }
+    let ending = if finished { trailing.clone() } else if a.settings.add_space { " " } else { "" }
+    let fresh: Vec<str> = []
+    for w in words { fresh.push("$w$ending") }
+    if saved != "" && endless.text.count(saved) > LONGEST_SHOWN {
+        words[0] = "${endless.text.from_chars(endless.text.chars(saved)[0..LONGEST_SHOWN - 1]).trim_end()}…"
+    }
+    .Some(endless.offer.Offer {
+        word: word.clone(), old: "$word$trailing", words: move words, meant: move meant, fresh: move fresh
+        can_add: saved == "" && advice.misspelled && finished && endless.text.count(word) > 2
+        // A shortcut is certain because the user said so.
+        certain: if saved == "" { advice.certain } else { endless.shortcuts.can_undo(saved) }
+        apostrophe: advice.apostrophe && saved == "", misspelled: advice.misspelled, shortcut: saved != ""
+    })
+}

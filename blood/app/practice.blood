@@ -1,0 +1,71 @@
+/// A short round of typing the words the user gets wrong most. Each comes twice: first it is shown, later only the
+/// usual mistake is. A word that goes wrong comes back once more at the end.
+namespace endless.practice
+
+pub const MAX_WORDS: u64 = 6
+
+priv struct Step { typo: endless.store.Typo, hidden: bool, extra: bool }
+
+pub struct Practice {
+    priv steps: Vec<Step> = []
+    priv at: u64 = 0
+    priv stumbled: bool = false
+    /// At the first try.
+    pub right: u64 = 0
+    /// Words finished so far.
+    pub tries: u64 = 0
+}
+
+/// The most frequent first.
+pub fn order(typos: Vec<endless.store.Typo>) -> Vec<endless.store.Typo> {
+    let out = typos.clone()
+    out.sort_by { (a: endless.store.Typo, b: endless.store.Typo) -> std.Ordering =>
+        if a.count > b.count { .Less } else if a.count < b.count { .Greater } else { std.text.cmp(endless.text.lower(a.typed), endless.text.lower(b.typed)) }
+    }
+    move out
+}
+
+/// `seed` shuffles the second half of the round.
+pub fn Practice.new(typos: Vec<endless.store.Typo>, seed: u64) -> Practice {
+    let chosen: Vec<endless.store.Typo> = []
+    let seen: Set<str> = Set.new()
+    for one in order(typos) { // Several typos can stand for one word.
+        if chosen.len() < MAX_WORDS && seen.insert(endless.text.lower(one.meant)) { chosen.push(one.clone()) }
+    }
+    let p = Practice {}
+    for one in chosen { p.steps.push(Step { typo: one.clone(), hidden: false, extra: false }) }
+    let n = seed % 2147483647
+    let i = chosen.len()
+    while i > 1 {
+        n = (n * 48271 + 11) % 2147483647
+        i -= 1
+        let other = n % (i + 1)
+        let held = chosen[i].clone()
+        chosen[i] = chosen[other].clone()
+        chosen[other] = move held
+    }
+    for one in chosen { p.steps.push(Step { typo: one.clone(), hidden: true, extra: false }) }
+    move p
+}
+
+pub fn Practice.done(p: Practice) -> bool { p.at >= p.steps.len() }
+pub fn Practice.current(p: Practice) -> endless.store.Typo { p.steps[p.at].typo.clone() }
+/// Only the usual mistake is shown, until the word goes wrong once.
+pub fn Practice.hidden(p: Practice) -> bool { p.steps[p.at].hidden && !p.stumbled }
+pub fn Practice.number(p: Practice) -> u64 { p.at + 1 }
+pub fn Practice.total(p: Practice) -> u64 { p.steps.len() }
+
+/// Answers whether it was right, and the next word is due.
+pub fn Practice.answer(mut p: Practice, typed: str) -> bool {
+    let now = p.current()
+    if endless.text.plain_lower(typed.trim()) != endless.text.plain_lower(now.meant) {
+        if !p.stumbled && !p.steps[p.at].extra { p.steps.push(Step { typo: move now, hidden: true, extra: true }) }
+        p.stumbled = true
+        return false
+    }
+    p.tries += 1
+    if !p.stumbled { p.right += 1 }
+    p.stumbled = false
+    p.at += 1
+    true
+}

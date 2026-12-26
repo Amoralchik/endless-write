@@ -1,0 +1,337 @@
+/// Follows the keys, and decides what each of them does. It only looks and answers: what should happen outside is left
+/// in the fields at the end, so that the tests need no Windows.
+namespace endless.desk
+
+pub struct Key {
+    pub vk: i64
+    pub scan: i64 = 0
+    /// The key is still held since it was kept from the app.
+    pub held: bool = false
+    pub focus: i64 = 0
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub win: bool = false
+    pub right_alt: bool = false
+    pub left_alt: bool = false
+    /// Language of the keyboard layout.
+    pub layout: str = "en"
+    pub text: str = ""
+}
+
+/// News for the thread that finds the words, see `endless.advisor`.
+pub enum Ask {
+    Consider(endless.typing.Snapshot, str)
+    Study(endless.typing.Lesson)
+    Picked(str)
+    /// What was typed, what was meant, and whether the word was finished.
+    Corrected(str, str, bool)
+    /// The user took an automatic fix back; false when it was no spelling.
+    Undone(str)
+    Added(str)
+    /// The strip is not on the screen.
+    Hidden
+    /// The files have changed.
+    Reload
+    Quit
+}
+
+pub enum Strip { Same, Hide, Draw, Speak }
+
+priv struct Undo { old: str, fresh: str, word: str, spelling: bool }
+
+pub struct Desk {
+    pub settings: endless.settings.Settings
+    typing: endless.typing.Typing
+    /// What is on the strip now.
+    pub shown: Option<endless.offer.Offer> = .None
+    pub selected: u64 = 0
+    pub choosing: bool = false
+    accept_when_ready: i64 = -1
+    /// The digit that took a word with Alt, until another key goes down.
+    number_held: i64 = 0
+    space_added: bool = false
+    dismissed: str = ""
+    undo: Option<Undo> = .None
+    leave_alone: Set<str>
+    last_focus: i64 = 0
+    typed_on: str = "en"
+    /// The user's own choice.
+    pub paused: bool = false
+    pub in_game: bool = false
+
+    // What should happen now.
+    pub asks: Vec<Ask> = []
+    /// Key presses: vk | scan << 16 | flags << 32.
+    pub keys: Vec<u64> = []
+    pub strip: Strip = .Same
+    pub switch_to: i64 = 0
+}
+
+pub fn Desk.new(move settings: endless.settings.Settings) -> Desk {
+    Desk { settings: move settings, typing: endless.typing.Typing.new(), leave_alone: Set.new() }
+}
+
+pub fn Desk.resting(d: Desk) -> bool { d.paused || d.in_game }
+pub fn Desk.version(d: Desk) -> i64 { d.typing.version }
+/// Another one means that the user went somewhere else.
+pub fn Desk.epoch(d: Desk) -> i64 { d.typing.epoch }
+
+// ---- What the other thread says -------------------------------------------------------------------
+
+/// Shows new words, or nothing.
+pub fn Desk.show(mut d: Desk, offer: Option<endless.offer.Offer>) {
+    let .Some(o) = offer else { d.shown = .None; d.choosing = false; d.strip = .Hide; return }
+    if o.version != d.typing.version || d.resting() { d.asks.push(.Hidden); return }
+    // The same words come again when the text box has moved: the user may be choosing one of them.
+    let again = match d.shown { .Some(old) => old.version == o.version && old.words == o.words, .None => false }
+    d.shown = .Some(o.clone())
+    if !again { d.selected = 0; d.choosing = false }
+    d.strip = .Draw
+    let now = d.accept_when_ready == o.version
+    d.accept_when_ready = -1
+    if now { d.accept(o, 0, false) }
+}
+
+pub fn Desk.learn(mut d: Desk, epoch: i64, before: str, letter_after: bool) {
+    d.typing.learn(epoch, before, letter_after)
+    d.publish(false)
+}
+
+/// The text on screen is not what we thought: forget it and look again.
+pub fn Desk.distrust(mut d: Desk, version: i64) { if d.typing.version == version { d.typing.reset(false, false) } }
+
+/// Fixes without asking.
+pub fn Desk.correct(mut d: Desk, o: endless.offer.Offer) {
+    if o.version == d.typing.version && !d.leave_alone.contains(endless.text.lower(o.word)) { d.accept(o, 0, true) }
+}
+
+/// The word was left alone since a fix was taken back; not any more.
+pub fn Desk.fix_again(mut d: Desk, word: str) { let _ = d.leave_alone.shift_remove(endless.text.lower(word)) }
+
+/// A click on the strip.
+pub fn Desk.click(mut d: Desk, version: i64, index: u64) {
+    if (d.shown.clone()) is .Some(o) { if o.version == version && version == d.typing.version { d.accept(o, index, false) } }
+}
+
+pub fn Desk.click_away(mut d: Desk) {
+    if d.typing.idle() && d.shown is .None { return }
+    d.forget(false, false)
+}
+
+/// What was typed before or during a game says nothing about the text box after it.
+pub fn Desk.rest(mut d: Desk, paused: bool, in_game: bool) {
+    d.paused = paused
+    d.in_game = in_game
+    d.forget(false, true)
+}
+
+// ---- Forgetting and telling -----------------------------------------------------------------------
+
+/// Hands over the words the user has moved on from.
+priv fn Desk.count(mut d: Desk, done: bool, going: bool) {
+    if d.typing.count(done, going) is .Some(l) { d.asks.push(.Study(endless.typing.Lesson { layout: d.typed_on.clone(), ..l.clone() })) }
+}
+
+priv fn Desk.teach(mut d: Desk, done: bool, going: bool) {
+    if !d.settings.learn_phrases { return }
+    if d.typing.teach(done, going) is .Some(l) { d.asks.push(.Study(endless.typing.Lesson { layout: d.typed_on.clone(), ..l.clone() })) }
+}
+
+/// `known`: the text box is empty now, because Enter sent the text or started a new line.
+pub fn Desk.forget(mut d: Desk, known: bool, from_focus: bool) {
+    d.count(known, false)
+    d.teach(known, false)
+    d.typing.reset(known, from_focus)
+    d.space_added = false
+    d.undo = .None
+    d.dismissed = ""
+    d.clear()
+}
+
+priv fn Desk.clear(mut d: Desk) {
+    if d.shown is .Some(_) { d.strip = .Hide; d.asks.push(.Hidden) }
+    d.shown = .None
+    d.choosing = false
+    d.accept_when_ready = -1
+}
+
+priv fn Desk.publish(mut d: Desk, spelling_done: bool) {
+    let s = d.typing.take()
+    s.spelling_done = spelling_done
+    d.asks.push(.Consider(move s, d.dismissed.clone()))
+}
+
+// ---- Keys -----------------------------------------------------------------------------------------
+
+/// Answers true to keep the key from reaching the app.
+pub fn Desk.key_down(mut d: Desk, k: Key) -> bool {
+    if k.focus != d.last_focus { d.last_focus = k.focus; d.forget(false, true) }
+    let plain = !k.ctrl && !k.alt && !k.win && !k.shift
+    // A held Enter that just took a word must not go on to send the message.
+    if k.vk == 0x0D && k.held { return true }
+    // Nor may a held digit type itself, even when Alt is released first.
+    if k.vk == d.number_held && k.held { return true }
+    d.number_held = 0
+    if (d.shown.clone()) is .Some(o) { if d.on_strip(k, o, plain) is .Some(swallow) { return swallow } }
+    if d.choosing { d.choosing = false; d.select(0) }
+    d.accept_when_ready = -1
+
+    if k.vk == 0x08 { return d.back(k, plain) }
+    if k.vk == 0x0D { d.forget(!k.alt && !k.win, false); return false }
+
+    let text = if k.win || k.ctrl != k.alt { "" } else { k.text.clone() }
+    if text == "" {
+        // Copying, volume keys and the like leave the caret where it is.
+        let harmless = (k.ctrl && !k.alt && k.vk == 0x43) || k.vk == 0x2C || (k.vk >= 0xA6 && k.vk <= 0xB7) || k.vk == 0x2E || k.vk == 0xE7
+        if !harmless { d.forget(false, false) }
+        return false
+    }
+
+    d.undo = .None
+    if d.space_added {
+        d.space_added = false
+        if text == " " { return true } // The space is already there.
+        if endless.text.count(text) == 1 && ".,!?;:)".contains(text) && d.typing.ends_with(" ") {
+            d.send(" ", text)
+            d.publish(false)
+            return true
+        }
+    }
+    for c in endless.text.chars(text) { d.typing.type_char(c) }
+    d.typed_on = k.layout.clone()
+    if text == " " { d.count(false, true) }
+    if d.settings.learn_phrases && d.typing.full() { d.teach(false, true) }
+    d.publish(false)
+    false
+}
+
+/// Keys that choose or take a word. `.None` when the key means what it always does.
+priv fn Desk.on_strip(mut d: Desk, k: Key, o: endless.offer.Offer, plain: bool) -> Option<bool> {
+    let current = o.version == d.typing.version
+    // Alt+1, 2 and 3 take that word. Not the digits of the number pad, which type characters by their code with Alt.
+    if k.alt && !k.ctrl && !k.win && !k.shift && k.vk >= 0x31 && k.vk <= 0x33 && (k.vk - 0x31).to_u64() < o.words.len() {
+        d.number_held = k.vk
+        d.accept_with_alt(o, (k.vk - 0x31).to_u64(), k)
+        return .Some(true)
+    }
+    if !d.choosing && !k.alt && !k.win && !k.shift && endless.settings.accepts(d.settings.accept, k.vk, k.ctrl, o.misspelled) {
+        if current { d.accept(o, 0, false); return .Some(true) }
+        // Typing faster than the words change: wait for the fresh ones instead of losing the Tab. Not for Enter, which
+        // may be meant for the app.
+        if k.vk == 0x09 { d.accept_when_ready = d.typing.version; return .Some(true) }
+    }
+    if !plain || !current { return .None }
+    if k.vk == 0x1B {
+        if !o.next { d.dismissed = o.word.clone() }
+        d.clear()
+        return .Some(true)
+    }
+    let last = o.count() - 1
+    if !d.choosing {
+        if k.vk == 0x26 { d.choose(0); return .Some(true) }
+        // The first word is already highlighted.
+        if d.settings.arrows_enter() && !o.next && last > 0 && (k.vk == 0x25 || k.vk == 0x27) {
+            d.choose(if k.vk == 0x27 { 1 } else { last })
+            return .Some(true)
+        }
+        return .None
+    }
+    if k.vk == 0x0D || (k.vk == 0x09 && endless.settings.accepts(d.settings.accept, k.vk, false, true)) {
+        d.accept(o, d.selected, false)
+        return .Some(true)
+    }
+    if k.vk == 0x27 || k.vk == 0x26 || k.vk == 0x09 { d.choose(if d.selected == last { 0 } else { d.selected + 1 }); return .Some(true) }
+    if k.vk == 0x25 { d.choose(if d.selected == 0 { last } else { d.selected - 1 }); return .Some(true) }
+    if k.vk == 0x28 { d.choosing = false; d.select(0); return .Some(true) }
+    .None
+}
+
+priv fn Desk.back(mut d: Desk, k: Key, plain: bool) -> bool {
+    d.space_added = false
+    if plain {
+        if (d.undo.clone()) is .Some(u) {
+            if d.typing.ends_with(u.fresh) {
+                // Backspace right after an automatic fix brings back what was typed, and it stays that way.
+                let _ = d.leave_alone.insert(endless.text.lower(u.word))
+                if u.spelling { d.asks.push(.Undone(u.word.clone())) }
+                d.send(u.fresh, u.old)
+                d.undo = .None
+                d.publish(false)
+                return true
+            }
+        }
+    }
+    d.undo = .None
+    if k.ctrl || k.alt || k.win { d.forget(false, false); return false }
+    d.typing.backspace()
+    d.publish(false)
+    false
+}
+
+// ---- Choosing and typing ---------------------------------------------------------------------------
+
+priv fn Desk.choose(mut d: Desk, index: u64) { d.choosing = true; d.select(index) }
+
+/// The user moved, and waits to hear where to.
+priv fn Desk.select(mut d: Desk, index: u64) { d.selected = index; d.strip = if d.choosing { .Speak } else { .Draw } }
+
+priv fn Desk.accept(mut d: Desk, o: endless.offer.Offer, index: u64, automatic: bool) {
+    if !d.typing.ends_with(o.old) { d.clear(); return }
+    d.undo = .None
+    if index >= o.words.len() {
+        d.dismissed = o.word.clone()
+        d.clear()
+        d.asks.push(.Added(o.word.clone()))
+        return
+    }
+    let fresh = o.fresh[index].clone()
+    let saved = o.shortcut && index == 0
+    if saved { d.count(false, true); d.teach(false, true) } // The saved text itself is not learned.
+    d.send(o.old, fresh)
+    if o.switch_to != 0 { d.switch_to = o.switch_to }
+    d.space_added = !automatic && o.old == o.word && fresh.ends_with(" ")
+    if automatic { d.undo = .Some(Undo { old: o.old.clone(), fresh: fresh.clone(), word: o.word.clone(), spelling: !o.punctuation && !o.shortcut }) }
+    d.clear()
+    if saved { d.typing.settle(); return } // Nothing in it to fix or to learn from.
+    // A fixed word may still need a comma, and a word before a new full stop may still need fixing.
+    if (d.settings.punctuate || d.settings.next_word || d.settings.mixups) && fresh.ends_with(" ") { d.publish(!o.punctuation) }
+    if automatic || o.punctuation || o.next { return }
+    d.asks.push(.Picked(o.words[index].clone()))
+    if o.misspelled && o.meant.len() > index { d.asks.push(.Corrected(o.word.clone(), o.meant[index].clone(), o.old != o.word)) }
+}
+
+/// Lets go of Alt while the word is typed, because Alt+Backspace means undo, and holds it again for the next word.
+/// A key that does nothing goes with each press of Alt, or releasing it would open the menu of the app.
+priv fn Desk.accept_with_alt(mut d: Desk, o: endless.offer.Offer, index: u64, k: Key) {
+    let left = k.left_alt || !k.right_alt
+    d.press(0xE8, 0, 0)
+    if left { d.add_key(0xA4, 0x38, 2) }
+    if k.right_alt { d.add_key(0xA5, 0x38, 3) }
+    // When the strip is about to change, the number may belong to another word by now: take nothing.
+    if o.version == d.typing.version { d.accept(o, index, false) }
+    if left { d.add_key(0xA4, 0x38, 0) }
+    if k.right_alt { d.add_key(0xA5, 0x38, 1) }
+    d.press(0xE8, 0, 0)
+}
+
+/// Changes only what differs, in one batch that real key presses cannot interrupt.
+priv fn Desk.send(mut d: Desk, old: str, fresh: str) {
+    let a = endless.text.chars(old)
+    let b = endless.text.chars(fresh)
+    let same: u64 = 0
+    while same < a.len() && same < b.len() && a[same] == b[same] { same += 1 }
+    for _ in same..a.len() { d.press(0x08, 0x0E, 0) }
+    for i in same..b.len() {
+        let c = b[i].to_u64()
+        if c > 0xFFFF { // Emoji and the like take two.
+            d.press(0, 0xD800 + (c - 0x10000) / 1024, 4)
+            d.press(0, 0xDC00 + (c - 0x10000) % 1024, 4)
+        } else { d.press(0, c, 4) }
+    }
+    d.typing.replace(old, fresh)
+}
+
+priv fn Desk.press(mut d: Desk, vk: u64, scan: u64, flags: u64) { d.add_key(vk, scan, flags); d.add_key(vk, scan, flags + 2) }
+
+priv fn Desk.add_key(mut d: Desk, vk: u64, scan: u64, flags: u64) { d.keys.push(vk + scan * 65536 + flags * 4294967296) }

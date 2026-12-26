@@ -1,0 +1,225 @@
+/// Downloading languages, in a program of its own: it takes a while and must not slow anything down. What it has to
+/// say is in a small file, "busy 40", "done 50000" or "failed Try again later."; without that file it stops.
+namespace endless.fetch
+
+pub fn note_path(folder: str, code: str) -> str { endless.files.join(folder, "$code.state") }
+
+pub fn state(folder: str, code: str) -> str needs { std.sys.Fs } { endless.files.text(note_path(folder, code)) }
+pub fn busy(state: str) -> bool { state.starts_with("busy") }
+/// Also stops a download.
+pub fn clear(folder: str, code: str) needs { std.sys.Fs } { std.sys.Fs.remove(note_path(folder, code)) catch { _ => {} } }
+
+/// Deletes something that was downloaded, and leaves a note when that fails.
+pub fn remove(folder: str, code: str, path: str) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? false) { return }
+    std.sys.Fs.remove(path) catch { e => { let _ = endless.files.save(note_path(folder, code), "failed It could not be deleted: $e") } }
+}
+
+pub fn start(folder: str, code: str, what: str, arguments: str) needs { std.sys.Fs, endless.win.Win } {
+    std.sys.Fs.make_dir_all(folder) catch { _ => {} }
+    let _ = endless.files.save(note_path(folder, code), "busy 0")
+    if endless.win.Win.again("$what $code$arguments") == 0 { let _ = endless.files.save(note_path(folder, code), "failed The download did not start.") }
+}
+
+/// How much a download of next words reads, in millions of bytes. The files are far larger, but the beginning is enough.
+pub fn size(code: str) -> u64 { if code == "ca" { 17 } else if code == "lv" { 21 } else if code == "lt" { 50 } else { 100 } }
+
+/// " 40%", or "" while nothing is known.
+pub fn percent(state: str) -> str { if state.starts_with("busy ") && state != "busy 0" { " ${state[5..].trim()}%" } else { "" } }
+
+// ---- The work itself -------------------------------------------------------------------------------
+
+priv const LISTS: str = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018"
+priv const SUBTITLES: str = "https://object.pouta.csc.fi/OPUS-OpenSubtitles"
+priv const FAILED: str = "Download failed. Check your internet connection and try again."
+
+/// `source`: another server, for tests.
+pub fn run(places: endless.advisor.Places, code: str, pairs: bool, source: str) needs { std.sys.Fs, endless.win.Win } {
+    let folder = places.file("languages")
+    let i = endless.packs.all().find_index({ l => l.code == code }) ?? return
+    let language: endless.packs.Language = endless.packs.all()[i].clone()
+    let result = if pairs { get_pairs(places, folder, language, if source == "" { SUBTITLES } else { source }) } else { get_list(folder, language, if source == "" { LISTS } else { source }) }
+    // Stopped, or something new began: then there is nothing to say.
+    if busy(state(folder, code)) { let _ = endless.files.save(note_path(folder, code), result) }
+}
+
+priv fn get_list(folder: str, language: endless.packs.Language, source: str) -> str needs { std.sys.Fs, endless.win.Win } {
+    let whole = endless.net.Whole.new(endless.net.get("$source/${language.code}/${language.code}_50k.txt"))
+    while !whole.step() {
+        endless.win.Win.pause(50)
+        if whole.size() > 8 * 1024 * 1024 { return "failed The downloaded list was unexpectedly large, so it was not used." }
+    }
+    if whole.call.status != 200 || !whole.call.reached { return "failed $FAILED" }
+    let list = clean(whole.text, language.tag)
+    if list.len() < 1000 { return "failed The downloaded list was incomplete. Try again later." }
+    if !busy(state(folder, language.code)) { return "" }
+    let problem = endless.files.save(endless.packs.list_path(folder, language.code), "${std.text.join(list, "\n")}\n")
+    if problem == "" { "done ${list.len()}" } else { "failed The list could not be saved: $problem" }
+}
+
+/// The raw lists come from film subtitles. Keeps what the Windows spell checker accepts, or only the more frequent
+/// words when Windows lacks the language, and scales counts so languages can be compared.
+pub fn clean(text: str, tag: str) -> Vec<str> needs { endless.win.Win } {
+    let speller = endless.win.Win.spell_open(tag)
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let scale: f64 = 0.0
+    let rank: u64 = 0
+    for line in text.lines() {
+        let cut = line.split_once(" ") catch { std.NotFound => continue }
+        let count = std.num.parse_f64(cut.after.trim()) ?? 0.0
+        if cut.before.len() == 0 || count <= 0.0 { continue }
+        rank += 1
+        if scale == 0.0 { scale = 20000000.0 / count }
+        let word = cut.before.replace("’", "'")
+        if !endless.text.is_word(word) || (endless.text.count(word) == 1 && rank > 150) { continue }
+        if speller == 0 { if count < 20.0 { continue } }
+        else {
+            if endless.win.Win.spell_correct(speller, word) == 0 {
+                word = endless.text.capital(word)
+                if endless.win.Win.spell_correct(speller, word) == 0 { continue }
+            }
+            if endless.win.Win.spell_learned(speller, word) != 0 { continue }
+        }
+        if seen.insert(word.clone()) { out.push("$word ${(count * scale + 0.5).to_i64()}") }
+    }
+    move out
+}
+
+priv fn get_pairs(places: endless.advisor.Places, folder: str, language: endless.packs.Language, source: str) -> str needs { std.sys.Fs, endless.win.Win } {
+    let list = if language.built_in() { "${places.data}/${language.code}.txt" } else { endless.packs.list_path(folder, language.code) }
+    let b = Builder.new(endless.files.text(list))
+    // Languages with little text in the 2018 collection have much more in the one of 2024.
+    let year = if endless.engine.contains(["uk", "ca", "lt", "lv"], language.code) { "v2024" } else { "v2018" }
+    let call = endless.net.get("$source/$year/mono/${language.code}.txt.gz")
+    defer call.stop()
+    let most = size(language.code) * 1000000
+    let unpacker = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let text: Vec<u8> = []
+    let got: u64 = 0
+    let shown: u64 = 0
+    while true {
+        call.step()
+        if call.length > 0 && call.length.to_u64() < most { most = call.length.to_u64() }
+        got += call.fresh.len()
+        let at: u64 = 0
+        while at < call.fresh.len() {
+            let to = std.num.min(at + 65536, call.fresh.len())
+            let _ = unpacker.push_bounded(call.fresh[at..to], 0, mut text) catch { _ => return "failed $FAILED" }
+            b.feed(mut text)
+            at = to
+        }
+        if call.done && (call.status != 200 || !call.reached) { return "failed $FAILED" }
+        if call.done || got >= most { break }
+        let percent = std.num.min(got * 100 / most, 99)
+        // The settings window takes the file away to stop this.
+        if !busy(state(folder, language.code)) { return "" }
+        if percent != shown { shown = percent; let _ = endless.files.save(note_path(folder, language.code), "busy $percent") }
+        endless.win.Win.pause(30)
+    }
+    if text.len() > 0 { text.push('\n'); b.feed(mut text) }
+    let words = b.finish()
+    if words.len() < 500 { return "failed There was too little text to learn from. Try again later." }
+    if !busy(state(folder, language.code)) { return "" }
+    let problem = endless.files.save(endless.packs.pairs_path(folder, language.code), "${std.text.join(words, "\n")}\n")
+    if problem == "" { "done ${words.len()}" } else { "failed The next words could not be saved: $problem" }
+}
+
+/// Followers remembered for each word.
+priv const KEPT: u64 = 120
+
+/// Counts which words follow each other. Everything is compared in small letters, but shown the way the word list
+/// writes it.
+pub struct Builder {
+    numbers: Map<str, u64>
+    names: Vec<str>
+    /// One number for each pair.
+    counts: Map<u64, u32>
+    totals: Vec<u64>
+    limit: u64 = 5000000
+}
+
+pub fn Builder.new(list: str) -> Builder {
+    let v = endless.vocab.Vocabulary.parse(list)
+    let order: Vec<u64> = []
+    for i in 0..v.words.len() { order.push(i) }
+    order.sort_by { (a: u64, b: u64) -> Ordering => if v.frequencies[a] > v.frequencies[b] || (v.frequencies[a] == v.frequencies[b] && a < b) { .Less } else { .Greater } }
+    let b = Builder { numbers: Map.new(), names: ["."], counts: Map.new(), totals: [0] }
+    for i in order {
+        let low = endless.text.lower(v.words[i])
+        if b.numbers.contains(low) { continue }
+        b.numbers.insert(move low, b.names.len())
+        b.names.push(v.words[i].clone())
+        b.totals.push(0)
+    }
+    move b
+}
+
+/// Takes the whole lines out of `text` and leaves the rest.
+pub fn Builder.feed(mut b: Builder, mut text: Vec<u8>) {
+    let end = text.len()
+    while end > 0 && text[end - 1] != '\n' { end -= 1 }
+    if end == 0 { return }
+    let whole = std.text.from_utf8_lossy(text[0..end])
+    for line in whole.lines() { if endless.text.count(line) <= 2000 { b.line(line) } }
+    let rest = text[end..].to_vec()
+    text = move rest
+}
+
+priv fn Builder.line(mut b: Builder, line: str) {
+    let cs = endless.text.chars(line)
+    let size = b.names.len()
+    let previous: Option<u64> = .Some(0)
+    let i: u64 = 0
+    while i < cs.len() {
+        let c = cs[i]
+        if !endless.text.is_letter(c) {
+            if c == '.' || c == '!' || c == '?' || c == 0x2026 { previous = .Some(0) }
+            else if c != ' ' && !(previous == .Some(0) && (c == '-' || c == '"' || c == 0x27)) { previous = .None }
+            i += 1
+            continue
+        }
+        let from = i
+        while i < cs.len() && endless.pairs.is_part(cs[i]) { i += 1 }
+        let to = i
+        while cs[to - 1] == 0x27 || cs[to - 1] == 0x2019 { to -= 1 }
+        let .Some(word) = b.numbers.lookup(endless.text.lower(endless.text.from_chars(cs[from..to]).replace("’", "'"))) else { previous = .None; continue }
+        if previous is .Some(p) {
+            let pair = p * size + word
+            b.counts.insert(pair, (b.counts.lookup(pair) ?? 0) + 1)
+            b.totals[p] += 1
+        }
+        previous = .Some(word)
+    }
+    if b.counts.len() > b.limit {
+        // Keeps the memory in bounds; the rare pairs would not be saved anyway.
+        b.counts.retain { _pair, n => n > 1 }
+        b.limit = std.num.max(5000000, b.counts.len() + 2500000)
+    }
+}
+
+/// The lines of the file.
+pub fn Builder.finish(b: Builder) -> Vec<str> {
+    let size = b.names.len()
+    let all: Vec<(u64, u32)> = []
+    for (pair, n) in b.counts.entries() { if n >= 3 { all.push((pair, n)) } }
+    all.sort_by { (x: (u64, u32), y: (u64, u32)) -> Ordering =>
+        let p = x.0 / size
+        let q = y.0 / size
+        if p < q || (p == q && (x.1 > y.1 || (x.1 == y.1 && x.0 < y.0))) { .Less } else { .Greater }
+    }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let word = all[i].0 / size
+        let line = "${endless.text.lower(b.names[word])} ${b.totals[word]}"
+        let n: u64 = 0
+        while i < all.len() && all[i].0 / size == word {
+            if n < KEPT { line.push(" ${b.names[all[i].0 % size]} ${all[i].1}") }
+            n += 1
+            i += 1
+        }
+        out.push(move line)
+    }
+    move out
+}
