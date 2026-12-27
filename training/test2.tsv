@@ -1,0 +1,75 @@
+# Grammar, written before any example of the second round was made. Same form as test.tsv. Never train on these.
+en	she didnt went to work today	she didn't go to work today
+en	there was three cars outside	there were three cars outside
+en	do you knows where he live	do you know where he lives
+en	i am not understand this question	I don't understand this question|I do not understand this question
+en	we have been there last week	we were there last week
+en	he is more taller than me	he is taller than me
+en	i have saw this movie already	I have seen this movie already
+en	how much friends do you have here	how many friends do you have here
+en	she can to help you with that	she can help you with that
+en	where you bought this phone	where did you buy this phone
+en	my parents was very happy about it	my parents were very happy about it
+en	i will call you when i will finish	I will call you when I finish|I'll call you when I finish
+en	everybody are waiting for us	everybody is waiting for us
+en	he works here since 2020	he has worked here since 2020|he has been working here since 2020
+en	this is most interesting book i have	this is the most interesting book I have
+en	i want that you come with me	I want you to come with me
+en	it depends from the weather	it depends on the weather
+en	she speak english very good	she speaks English very well
+en	we didnt had enough time to finish	we didn't have enough time to finish
+en	what means this word	what does this word mean
+en	Everyone is here except Dan.	=
+en	if I were you I'd wait a bit	=
+en	he's been working on it since Monday	=
+en	there were only two of us left	=
+en	she didn't say when she'd be back	=
+uk	вона прийшов раніше ніж ми	вона прийшла раніше ніж ми
+uk	я чекаю на автобусі вже годину	я чекаю на автобус вже годину
+uk	у нас немає вільний місць	у нас немає вільних місць
+uk	ми були в кіно з мої друзями	ми були в кіно з моїми друзями
+uk	ці книга дуже цікава	ця книга дуже цікава
+uk	він не можуть зараз говорити	він не може зараз говорити
+uk	я подзвоню тобі коли буду мати вільного часу	я подзвоню тобі коли буду мати вільний час
+uk	вони завжди допомагає мені	вони завжди допомагають мені
+uk	я бачив твій брат вчора	я бачив твого брата вчора
+uk	нам потрібно більше часом	нам потрібно більше часу
+uk	у неї два старших брат	у неї два старших брати|у неї два старші брати
+uk	діти грається на вулиці	діти граються на вулиці
+uk	я живу в цьому місто п'ять років	я живу в цьому місті п'ять років
+uk	вона працює лікарка в лікарні	вона працює лікаркою в лікарні
+uk	ти бачила мою ключі	ти бачила мої ключі
+uk	ми поїдемо туди на машина	ми поїдемо туди на машині
+uk	його сестра дуже гарний	його сестра дуже гарна
+uk	я вчора купив п'ять яблука	я вчора купив п'ять яблук
+uk	він розповіла мені цю історію	він розповів мені цю історію
+uk	на столі лежить дві книги	на столі лежать дві книги
+uk	Ніхто не знав, що робити далі.	=
+uk	мені треба ще трохи часу	=
+uk	вони вже поїхали, а ми ще ні	=
+uk	у нього троє дітей і собака	=
+uk	давай без мене сьогодні	=
+ru	она пришел раньше чем мы	она пришла раньше чем мы
+ru	я жду автобусом уже час	я жду автобус уже час|я жду автобуса уже час
+ru	у нас нет свободные места	у нас нет свободных мест
+ru	мы были в кино с моих друзьями	мы были в кино с моими друзьями
+ru	этот книга очень интересная	эта книга очень интересная
+ru	он не могут сейчас говорить	он не может сейчас говорить
+ru	я позвоню тебе когда у меня будет время	=
+ru	они всегда помогает мне	они всегда помогают мне
+ru	я видел твой брат вчера	я видел твоего брата вчера
+ru	нам нужно больше временем	нам нужно больше времени
+ru	у неё два старших брат	у неё два старших брата
+ru	дети играет на улице	дети играют на улице
+ru	я живу в этом город пять лет	я живу в этом городе пять лет
+ru	она работает врач в больнице	она работает врачом в больнице
+ru	ты видела мой ключи	ты видела мои ключи|ты видела мой ключ
+ru	мы поедем туда на машина	мы поедем туда на машине
+ru	его сестра очень красивый	его сестра очень красивая
+ru	я вчера купил пять яблоки	я вчера купил пять яблок
+ru	он рассказала мне эту историю	он рассказал мне эту историю
+ru	на столе лежит две книги	на столе лежат две книги|на столе лежат 2 книги
+ru	Никто не знал, что делать дальше.	=
+ru	мне нужно ещё немного времени	=
+ru	они уже уехали, а мы ещё нет	=
+ru	давай без меня сегодня	=
