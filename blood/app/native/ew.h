@@ -15,5 +15,9 @@ void ew_live_region(HWND label);
 HICON ew_icon(int size, int on);
 /* The window with the keyboard. */
 HWND ew_focus(void);
+/* Accessibility, for the thread that asks. */
+struct IUIAutomation *ew_automation(void);
+/* Waits, but answers other programs that ask for something. */
+void ew_pause(int32_t milliseconds);
 /* Whether a full-screen game is in front. */
 int32_t ew_game(void);

@@ -69,6 +69,23 @@ pub fn Proofreader.check(mut p: Proofreader, text: str, rules: Rules, active: i6
     move found
 }
 
+/// Picks up words and shortcuts that changed.
+pub fn Proofreader.reload(mut p: Proofreader) needs { std.sys.Fs } {
+    p.engine.store.reload()
+    let _ = p.shortcuts.reload()
+}
+
+/// The user's own word or shortcut.
+pub fn Proofreader.is_own(p: Proofreader, word: str) -> bool { p.engine.store.words.contains(word) || p.shortcuts.find(word) != "" }
+
+/// Which characters are links, code, mentions or names of files.
+pub fn Proofreader.covered(p: Proofreader, text: str) -> Vec<bool> {
+    let skip = Vec.filled<bool>(endless.text.count(text) + 1, false)
+    cover(p.fixed, text, mut skip)
+    cover(p.site, text, mut skip)
+    move skip
+}
+
 /// The text with everything that was chosen put in.
 pub fn apply(text: str, flaws: Vec<Flaw>) -> str {
     let cs = endless.text.chars(text)

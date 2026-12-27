@@ -1,6 +1,7 @@
 /* llama.cpp, the separate program that runs models: finding it and its models, and starting it so that it never stays behind. */
 #include "ew.h"
 #include <bcrypt.h>
+#include <io.h>
 #include <share.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -230,10 +231,11 @@ static void skip(Reader *r, uint32_t type) {
 
 /* 0 when it does not write text, such as models for speech, pictures and search; 2 when it can also follow instructions,
  * because it says how to talk to it. Reads the description at the start. */
-static int writes_text(const wchar_t *path, int64_t size) {
-    Reader r = {_wfsopen(path, L"rb", _SH_DENYNO), size, 0};
+static int writes_text(const wchar_t *path) {
+    Reader r = {_wfsopen(path, L"rb", _SH_DENYNO), 0, 0};
     int words = 0, search = 0, chat = 0;
     if (!r.f) return 0;
+    r.size = _filelengthi64(_fileno(r.f));
     setvbuf(r.f, NULL, _IOFBF, 1 << 16);
     if (number(&r, 4) != 0x46554747 || number(&r, 4) < 2) r.bad = 1; /* "GGUF" */
     number(&r, 8);
@@ -252,12 +254,11 @@ static int writes_text(const wchar_t *path, int64_t size) {
     return chat ? 2 : !r.bad && words && !search;
 }
 
-typedef struct { wchar_t *own, *chosen, *out; size_t length, room; int chat; } Look;
+typedef struct { wchar_t *own, *chosen[2], *out; size_t length, room; } Look;
 
 static SRWLOCK list_lock = SRWLOCK_INIT;
-static wchar_t *lists[2];    /* Of the last look around: models for suggestions, and for rewriting. */
-static int looking[2];
-#define MOST_FOR_TYPING 2000000000
+static wchar_t *list; /* Of the last look around. */
+static int looking;
 
 static void add(Look *l, const wchar_t *path, const wchar_t *source, int own) {
     WIN32_FILE_ATTRIBUTE_DATA f;
@@ -272,19 +273,16 @@ static void add(Look *l, const wchar_t *path, const wchar_t *source, int own) {
         if (GetFileSizeEx(h, &real)) size = real.QuadPart;
         CloseHandle(h);
     }
+    /* Large models come in parts, and the first one stands for all. */
     const wchar_t *part = wcsstr(name, L"-of-0");
-    if (l->chat) {
-        /* Large models come in parts, and the first one stands for all. */
-        if (part && (part - name < 6 || wcsncmp(part - 6, L"-00001", 6))) return;
-        if (writes_text(path, size) < 2) return;
-        if (part) size = 0;
-    }
-    /* Larger ones cannot keep up with typing, and those in parts are always larger. */
-    else if (size > MOST_FOR_TYPING || part) return;
+    if (part && (part - name < 6 || wcsncmp(part - 6, L"-00001", 6))) return;
+    if (part) size = 0;
     wchar_t same[400];
-    _snwprintf(same, 399, L"\t%ls\t%lld\n", name, (long long)size);
+    _snwprintf(same, 399, L"\t%ls\t%lld\t", name, (long long)size);
     same[399] = 0;
-    if ((l->out && wcsstr(l->out, path == l->chosen ? path : same)) || (!l->chat && !writes_text(path, size))) return;
+    if (l->out && wcsstr(l->out, path == l->chosen[0] || path == l->chosen[1] ? path : same)) return;
+    int kind = writes_text(path);
+    if (!kind) return;
     size_t need = l->length + wcslen(path) + 500;
     if (need > l->room) {
         wchar_t *more = (wchar_t *)realloc(l->out, need * 2 * sizeof(wchar_t));
@@ -292,7 +290,7 @@ static void add(Look *l, const wchar_t *path, const wchar_t *source, int own) {
         l->out = more;
         l->room = need * 2;
     }
-    int n = _snwprintf(l->out + l->length, l->room - l->length - 1, L"%ls\t%ls%ls", source, path, same);
+    int n = _snwprintf(l->out + l->length, l->room - l->length - 1, L"%ls\t%ls%ls%d\n", source, path, same, kind);
     if (n > 0) l->length += (size_t)n;
     l->out[l->length] = 0;
 }
@@ -323,6 +321,13 @@ static void place(Look *l, const wchar_t *variable, const wchar_t *below, const 
     collect(l, folder, 6, source, 0);
 }
 
+static void drop(Look *l) {
+    free(l->own);
+    free(l->chosen[0]);
+    free(l->chosen[1]);
+    free(l);
+}
+
 static DWORD WINAPI look(LPVOID arg) {
     Look *l = (Look *)arg;
     wchar_t none[2];
@@ -333,60 +338,54 @@ static DWORD WINAPI look(LPVOID arg) {
     place(l, NULL, L"", L"%USERPROFILE%\\.cache\\lm-studio\\models", L"LM Studio");
     place(l, L"LLAMA_CACHE", L"", L"%LOCALAPPDATA%\\llama.cpp", L"llama.cpp");
     place(l, NULL, L"", L"%LOCALAPPDATA%\\EndlessWrite\\model", L"Endless Write");
-    for (wchar_t *p = l->chosen; *p; p++) if (*p == L'/') *p = L'\\';
-    if (l->chosen[0]) add(l, l->chosen, L"Chosen file", 0);
+    for (int i = 0; i < 2; i++) {
+        for (wchar_t *p = l->chosen[i]; *p; p++) if (*p == L'/') *p = L'\\';
+        if (l->chosen[i][0]) add(l, l->chosen[i], L"Chosen file", 0);
+    }
     AcquireSRWLockExclusive(&list_lock);
-    free(lists[l->chat]);
-    lists[l->chat] = l->out;
-    looking[l->chat] = 0;
+    free(list);
+    list = l->out;
+    looking = 0;
     ReleaseSRWLockExclusive(&list_lock);
-    free(l->own);
-    free(l->chosen);
-    free(l);
+    drop(l);
     return 0;
 }
 
-/* Starts to look for models: those that can keep up with typing, or those that can chat. */
-void ew_models_look(int32_t chat, const uint8_t *own, size_t n, const uint8_t *chosen, size_t m) {
-    chat = chat != 0;
+/* Starts to look for models. The chosen files, for the next words and for rewriting, can be anywhere. */
+void ew_models_look(const uint8_t *own, size_t n, const uint8_t *words, size_t m, const uint8_t *rewriting, size_t k) {
     AcquireSRWLockExclusive(&list_lock);
-    if (!looking[chat]) {
+    if (!looking) {
         Look *l = (Look *)calloc(1, sizeof *l);
         HANDLE thread = NULL;
         if (l) {
-            l->chat = chat;
             l->own = ew_wide(own, n);
-            l->chosen = ew_wide(chosen, m);
-            if (l->own && l->chosen) {
+            l->chosen[0] = ew_wide(words, m);
+            l->chosen[1] = ew_wide(rewriting, k);
+            if (l->own && l->chosen[0] && l->chosen[1]) {
                 for (wchar_t *p = l->own; *p; p++) if (*p == L'/') *p = L'\\';
                 thread = CreateThread(NULL, 0, look, l, 0, NULL);
             }
-            if (thread) { CloseHandle(thread); looking[chat] = 1; }
-            else { free(l->own); free(l->chosen); free(l); }
+            if (thread) { CloseHandle(thread); looking = 1; }
+            else drop(l);
         }
     }
     ReleaseSRWLockExclusive(&list_lock);
 }
 
-int32_t ew_models_looking(int32_t chat) { return looking[chat != 0]; }
+int32_t ew_models_looking(void) { return looking; }
 
-/* Whether a file is a model for this. */
-int32_t ew_model_can(int32_t chat, const uint8_t *path, size_t n) {
+/* Whether a file is a model that writes text: 0 when it is not, 2 when it can also follow instructions. */
+int32_t ew_model_kind(const uint8_t *path, size_t n) {
     wchar_t *w = ew_wide(path, n);
-    WIN32_FILE_ATTRIBUTE_DATA f;
-    int can = 0;
-    if (w && GetFileAttributesExW(w, GetFileExInfoStandard, &f) && !(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        int64_t size = ((int64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow;
-        can = chat ? writes_text(w, size) == 2 : size <= MOST_FOR_TYPING && writes_text(w, size);
-    }
+    int32_t kind = w && there(w) ? writes_text(w) : 0;
     free(w);
-    return can;
+    return kind;
 }
 
-/* What was found: where, path, name and size on each line, with tabs between. */
-int64_t ew_models(int32_t chat, uint8_t *out, size_t room) {
+/* What was found: where, path, name, size and kind on each line, with tabs between. */
+int64_t ew_models(uint8_t *out, size_t room) {
     AcquireSRWLockShared(&list_lock);
-    int64_t n = lists[chat != 0] ? ew_give(lists[chat != 0], -1, out, room) : 0;
+    int64_t n = list ? ew_give(list, -1, out, room) : 0;
     ReleaseSRWLockShared(&list_lock);
     return n;
 }

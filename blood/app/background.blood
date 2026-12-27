@@ -16,6 +16,7 @@ priv const QUIT: i32 = 12
 priv const TOGGLE: i32 = 13
 priv const BALLOON: i32 = 14
 priv const GAME: i32 = 15
+priv const MARK: i32 = 16
 
 priv enum Choice { Toggle, Here, Settings, WindowsTyping, Rivals, Exit }
 
@@ -51,21 +52,25 @@ pub fn run(move places: endless.advisor.Places, name: str, arguments: str)
     let _ = settings.reload()
     let asks: std.sync.Channel<endless.desk.Ask> = std.sync.Channel.unbounded()
     let replies: std.sync.Channel<endless.advisor.Reply> = std.sync.Channel.unbounded()
+    let jobs: std.sync.Channel<endless.marks.Job> = std.sync.Channel.unbounded()
     scope {
         let finder = fork { advise(places.clone(), asks, replies) }
+        let marker = fork { endless.marks.run(places.clone(), arguments, jobs, replies) }
         let watcher = fork { endless.rivals.watch(replies) }
         let b = Background {
             places: places.clone(), arguments: arguments.clone(), name: name.clone(), desk: endless.desk.Desk.new(move settings)
             taken: Vec.filled<bool>(endless.hotkey.JOBS, false)
         }
         b.start()
-        while b.step(asks, replies) {}
+        while b.step(asks, jobs, replies) {}
         b.places.log("Stopped")
         endless.win.Win.stop() // Ends the program: the other threads may sleep for long.
         std.tasks.Task.cancel(move finder)
+        std.tasks.Task.cancel(move marker)
         std.tasks.Task.cancel(move watcher)
     }
     asks.release()
+    jobs.release()
     replies.release()
 }
 
@@ -115,7 +120,7 @@ priv fn Background.rest(b: Background) needs { endless.win.Win } {
 priv fn Background.toggle(mut b: Background) needs { endless.win.Win } { b.desk.rest(!b.desk.paused, b.desk.in_game); b.rest() }
 
 /// Waits for one thing to happen and deals with it. False when it is time to stop.
-priv fn Background.step(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<endless.advisor.Reply>) -> bool
+priv fn Background.step(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, jobs: std.sync.Channel<endless.marks.Job>, replies: std.sync.Channel<endless.advisor.Reply>) -> bool
     needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
 {
     let n: Vec<i64> = Vec.filled<i64>(8, 0)
@@ -137,6 +142,7 @@ priv fn Background.step(mut b: Background, asks: std.sync.Channel<endless.desk.A
     else if kind == FOCUS { b.desk.forget(false, true) }
     else if kind == CLICK_AWAY { b.desk.click_away() }
     else if kind == CHOICE { b.desk.click(n[0], n[1].to_u64()) }
+    else if kind == MARK { b.desk.forget(false, false); let _ = jobs.send(.Choose(n[0], n[1].to_u64())) }
     else if kind == HOTKEY { b.hotkey(n[0]) }
     else if kind == TRAY || kind == OPEN { b.settings_window("") }
     else if kind == BALLOON { b.settings_window("typing") }
@@ -149,7 +155,7 @@ priv fn Background.step(mut b: Background, asks: std.sync.Channel<endless.desk.A
     while true {
         match replies.try_recv() { .Ok(reply) => b.hear(move reply), .Err(_) => break }
     }
-    b.carry_out(asks)
+    b.carry_out(asks, jobs)
     true
 }
 
@@ -174,11 +180,13 @@ priv fn Background.hear(mut b: Background, move reply: endless.advisor.Reply) ne
     match move reply {
         .Show(offer) => b.desk.show(offer)
         .Learn(epoch, before, letter) => b.desk.learn(epoch, before, letter)
+        .Ghost(version, ghost) => b.desk.haunt(version, ghost)
         .Distrust(version) => b.desk.distrust(version)
         .Correct(offer) => b.desk.correct(offer)
         .FixAgain(word) => b.desk.fix_again(word)
         .App(name) => { b.app = move name }
         .Rivals(list) => b.warn(list)
+        .Pass(ask) => b.desk.asks.push(move ask)
         .Done => {}
     }
 }
@@ -195,7 +203,7 @@ priv fn Background.warn(mut b: Background, running: Vec<endless.rivals.Rival>) n
 }
 
 /// Does what the desk decided.
-priv fn Background.carry_out(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>) needs { endless.win.Win } {
+priv fn Background.carry_out(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, jobs: std.sync.Channel<endless.marks.Job>) needs { endless.win.Win } {
     endless.win.Win.set_now(b.desk.version(), b.desk.epoch())
     if b.desk.keys.len() > 0 { endless.win.Win.send(b.desk.keys); b.desk.keys.clear() }
     if b.desk.switch_to != 0 { endless.win.Win.switch_layout(b.desk.switch_to); b.desk.switch_to = 0 }
@@ -206,9 +214,16 @@ priv fn Background.carry_out(mut b: Background, asks: std.sync.Channel<endless.d
         .Speak => b.draw(true)
     }
     b.desk.strip = .Same
+    if b.desk.veil is .Hide { endless.win.Win.ghost_hide() }
+    else if b.desk.veil is .Same {}
+    else if b.desk.ghost is .Some(g) { b.haunt(g) }
+    b.desk.veil = .Same
     let all = b.desk.asks.clone()
     b.desk.asks.clear()
-    for ask in all { let _ = asks.send(ask.clone()) }
+    for ask in all {
+        if ask is .Reload { let _ = jobs.send(.Reload) }
+        let _ = asks.send(ask.clone())
+    }
 }
 
 priv fn Background.draw(mut b: Background, speak: bool) needs { endless.win.Win } {
@@ -225,7 +240,9 @@ priv fn Background.draw(mut b: Background, speak: bool) needs { endless.win.Win 
     b.drawn = o.version
     let s: view endless.settings.Settings = b.desk.settings
     let choosing = b.desk.choosing
-    let hint = endless.settings.accept_label(s.accept, o.misspelled)
+    // The grey text has this key while it is there.
+    let taken = b.desk.ghost is .Some(_) && endless.settings.accept_label(s.accept, o.misspelled) == endless.ghost.label(s.accept)
+    let hint = if taken { "Alt+1" } else { endless.settings.accept_label(s.accept, o.misspelled) }
     let lines: Vec<str> = []
     for i in 0..o.count() { lines.push(o.label(i)) }
     lines.push(if choosing { "Enter" } else { hint.clone() })
@@ -238,6 +255,16 @@ priv fn Background.draw(mut b: Background, speak: bool) needs { endless.win.Win 
         b.anchor.x, b.anchor.y, b.caret.y, b.caret.y + b.caret.height, if speak { 1 } else { 0 }
     ]
     endless.win.Win.strip(n, [t.back, t.border, t.text, t.muted, t.accent, t.on_accent, t.hover, t.key], std.text.join(lines, "\n"))
+}
+
+priv fn Background.haunt(b: Background, g: endless.ghost.Ghost) needs { endless.win.Win } {
+    let s: view endless.settings.Settings = b.desk.settings
+    let t = endless.theme.current(s)
+    let key = endless.ghost.label(s.accept)
+    let p: view endless.ghost.Place = g.place
+    let said = if s.announce { "${g.text.trim()}, ${if key == "→" { "Right arrow" } else { key.clone() }}" } else { "" }
+    let lines = std.text.join([g.text.clone(), g.typed.clone(), key.clone(), p.sample.clone(), p.font.clone(), said], "\n")
+    endless.win.Win.ghost([p.caret.x, p.caret.y, p.caret.height, p.right, p.wide], [t.back, t.border, t.text, t.muted], lines)
 }
 
 priv fn near(a: i64, b: i64) -> bool { a - b < 4 && b - a < 4 }

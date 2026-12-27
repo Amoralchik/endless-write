@@ -1,0 +1,367 @@
+/// Underlines the mistakes in the text box somebody writes in, and puts in the word they choose. Runs on its own thread,
+/// because reading a whole text can take a while. The rules answer at once. A model on this computer, if there is one, looks
+/// at each line after a short pause. All of it is forgotten when another text box gets the keyboard.
+namespace endless.marks
+
+/// Characters of the longest text that is looked at.
+priv const LONGEST: i32 = 10000
+priv const MOST: u64 = 40
+/// Milliseconds between two looks.
+priv const PACE: i64 = 250
+/// Without a key press before the model is asked.
+priv const PAUSE: i64 = 900
+/// A word at the caret may not be finished yet.
+priv const WRITING: i64 = 1200
+
+/// News from the thread that answers for the keys.
+pub enum Job {
+    /// Which mark, and which row of its card.
+    Choose(i64, u64)
+    Reload
+}
+
+priv struct Shown { id: i64, m: endless.grammar.Mistake }
+priv struct Piece { cs: Vec<u32>, found: Vec<endless.grammar.Mistake> }
+
+pub struct Marker {
+    places: endless.advisor.Places
+    /// For the program that runs the model.
+    arguments: str
+    settings: endless.settings.Settings
+    loaded: str
+    reader: endless.proofreader.Proofreader
+    // The text box, and what is in it.
+    box: i64 = 0
+    window: i64 = 0
+    text: Vec<u32> = []
+    caret: i64 = -1
+    shown: Vec<Shown> = []
+    /// What was drawn last, to draw only changes.
+    drawn: Vec<i64> = []
+    words: str = ""
+    last: i64 = 0
+    /// Lower case, with what it would have become.
+    ignored: Set<str>
+    // Times.
+    version: i64 = -1
+    epoch: i64 = -1
+    touched: i64 = 0
+    looked: i64 = 0
+    /// What was found in each line.
+    ruled: Map<str, Vec<endless.grammar.Mistake>>
+    judged: Map<str, Vec<endless.grammar.Mistake>>
+    before: Vec<Piece> = []
+    // The model.
+    ai: endless.ai.Ai
+    wanted: str = ""
+    asking: str = ""
+    guest: Option<endless.host.Guest> = .None
+    call: Option<endless.net.Call> = .None
+    answer: endless.ai.Answer = endless.ai.Answer {}
+    rest_until: i64 = 0
+}
+
+pub fn run(move places: endless.advisor.Places, arguments: str, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<endless.advisor.Reply>)
+    needs { std.sys.Fs, std.sys.Clock, endless.win.Win }
+{
+    let m = Marker.new(places.clone(), arguments) catch { e => { places.log("marks: $e"); return } }
+    while true {
+        let wait: u64 = if m.settings.underline { 60 } else { 1000 }
+        match jobs.recv_timeout(wait * 1000000) {
+            .Ok(.Choose(id, row)) => m.choose(id, row, replies)
+            .Ok(.Reload) => m.reload()
+            .Err(.Timeout) => {}
+            .Err(.Closed) => return
+        }
+        m.step()
+    }
+}
+
+priv fn ai_of(s: endless.settings.Settings) -> endless.ai.Ai needs { std.sys.Fs, endless.win.Win } { endless.ai.Ai.new(s, endless.styles.Styles.new("")) }
+
+pub fn Marker.new(move places: endless.advisor.Places, arguments: str) -> Marker needs { std.sys.Fs, endless.win.Win } fails { regex.Refused } {
+    let settings = endless.settings.Settings.new(places.file("settings.txt"))
+    let _ = settings.reload()
+    let store = endless.store.Store.new(places.folder)
+    store.reload()
+    let shortcuts = endless.shortcuts.Shortcuts.new(places.file("my-shortcuts.txt"))
+    let _ = shortcuts.reload()
+    let engine = endless.engine.Engine.load(places.data, places.file("languages"), settings.languages_off, move store)
+    let reader = endless.proofreader.Proofreader.new(move engine, move shortcuts)?
+    Marker {
+        ai: ai_of(settings), loaded: places.languages(settings), reader: move reader, settings: move settings, places: move places, arguments: arguments.clone()
+        ignored: Set.new(), ruled: Map.new(), judged: Map.new()
+    }
+}
+
+/// Picks up what other windows have changed.
+priv fn Marker.reload(mut m: Marker) needs { std.sys.Fs, endless.win.Win } {
+    let _ = m.settings.reload()
+    m.reader.reload()
+    let now = m.places.languages(m.settings)
+    if now != m.loaded {
+        m.loaded = move now
+        m.reader.engine.languages(m.places.data, m.places.file("languages"), m.settings.languages_off)
+    }
+    m.ai = ai_of(m.settings)
+    m.rest_until = 0
+    m.stop()
+    m.forget()
+}
+
+// ---- Looking ---------------------------------------------------------------------------------------
+
+/// Nothing of the text stays behind.
+priv fn Marker.forget(mut m: Marker) {
+    m.ruled = Map.new()
+    m.judged = Map.new()
+    m.before.clear()
+    m.text.clear()
+    m.box = 0
+    m.window = 0
+    m.wanted = ""
+}
+
+priv fn Marker.hide(mut m: Marker) needs { endless.win.Win } {
+    m.shown.clear()
+    if m.drawn.len() > 0 { endless.win.Win.marks_show([], [], "") }
+    m.drawn.clear()
+    m.words = ""
+}
+
+priv fn Marker.leave(mut m: Marker) needs { endless.win.Win } {
+    m.hide()
+    if m.box != 0 || m.text.len() > 0 { m.stop(); m.forget(); endless.win.Win.marks_forget() }
+}
+
+priv fn Marker.step(mut m: Marker) needs { std.sys.Fs, endless.win.Win } {
+    if !m.settings.underline || endless.win.Win.resting() != 0 { m.leave(); return }
+    let now = endless.win.Win.ticks()
+    let version = endless.win.Win.version()
+    let epoch = endless.win.Win.epoch()
+    if version != m.version || epoch != m.epoch { m.version = version; m.epoch = epoch; m.touched = now }
+    if m.drawn.len() > 0 && endless.win.Win.foreground() != m.window { m.hide(); m.touched = now }
+    let news = m.step_model()
+    // An app may take a moment to change its text, and marks have to follow their words.
+    if news || ((m.shown.len() > 0 || now - m.touched < 3000) && now - m.looked >= PACE) { m.look() }
+}
+
+/// Reads the text box. False when there is nothing to correct.
+priv fn Marker.read(mut m: Marker) -> bool needs { endless.win.Win } {
+    let app = endless.field.app()
+    if app == "" || app.starts_with("EndlessWrite") || m.settings.is_blocked(app) { return false }
+    let n: Vec<i64> = [0, 0, 0, 0]
+    let room = Vec.zeroed_u8(LONGEST.to_u64() * 3 + 16)
+    let size = endless.win.Win.marks_read(LONGEST, mut n, mut room)
+    if size < 0 && m.places.trace { m.places.log("marks: not read ($size)") }
+    if size < 0 || size.to_u64() > room.len() { return false }
+    if n[0] != m.box || n[1] != m.window { m.stop(); m.forget(); m.shown.clear(); m.box = n[0]; m.window = n[1] }
+    let cs = endless.text.chars(std.text.from_utf8_lossy(room[0..size.to_u64()]))
+    // Rich editors put invisible things in their text.
+    for i in 0..cs.len() { if cs[i] == 0xFEFF || cs[i] == 0x200B || cs[i] == 0x2060 || cs[i] == 0xFFFC || cs[i] == 0xA0 || cs[i] == 9 { cs[i] = 0x20 } }
+    m.text = move cs
+    m.caret = n[2]
+    true
+}
+
+priv fn Marker.look(mut m: Marker) needs { std.sys.Fs, endless.win.Win } {
+    if !m.read() { m.leave(); m.looked = endless.win.Win.ticks(); return }
+    let now = endless.win.Win.ticks()
+    let writing = now - m.touched < WRITING
+    let all: Vec<endless.grammar.Mistake> = []
+    let pieces: Vec<Piece> = []
+    m.wanted = ""
+    let spans = endless.grammar.pieces(m.text)
+    if m.ruled.len() > 300 { m.ruled = Map.new() }
+    if m.judged.len() > 300 { m.judged = Map.new() }
+    let alive = false
+    for i in 0..spans.len() {
+        let from = spans[i].from
+        let cs: Vec<u32> = m.text[from..spans[i].to].to_vec()
+        let key = endless.text.from_chars(cs)
+        let rules = m.rules(cs, key)
+        let model: Vec<endless.grammar.Mistake> = []
+        if m.asks() {
+            match m.judged.lookup(key) {
+                .Some(known) => { model = known.clone() }
+                .None => {
+                    // Until the model has seen the new line, what it said about the old one holds where nothing changed.
+                    if i < m.before.len() { model = endless.grammar.carry(m.before[i].found, m.before[i].cs, cs) }
+                    let here = m.caret >= from.to_i64() && m.caret <= spans[i].to.to_i64()
+                    if (m.wanted == "" || here) && endless.grammar.worth_asking(cs) { m.wanted = key.clone() }
+                }
+            }
+        }
+        if key == m.asking { alive = true }
+        for one in endless.grammar.merge(rules, model) {
+            let at = one.clone()
+            at.start += from
+            at.end += from
+            if writing && m.caret >= at.start.to_i64() && m.caret <= at.end.to_i64() { continue }
+            if m.ignored.contains(name_of(at)) || all.len() >= MOST { continue }
+            all.push(move at)
+        }
+        pieces.push(Piece { cs: move cs, found: move model })
+    }
+    m.before = move pieces
+    if m.asking != "" && !alive { m.stop() }
+    m.show(all)
+    m.looked = endless.win.Win.ticks()
+    if m.places.trace { m.places.log("marks: ${all.len()} in ${m.text.len()} characters, ${m.looked - now} ms") }
+}
+
+priv fn name_of(m: endless.grammar.Mistake) -> str { "${endless.text.lower(m.old)}>${m.choices[0]}" }
+
+/// What needs no model.
+priv fn Marker.rules(mut m: Marker, cs: Vec<u32>, key: str) -> Vec<endless.grammar.Mistake> needs { std.sys.Fs, endless.win.Win } {
+    if m.ruled.lookup(key) is .Some(known) { return known.clone() }
+    let found: Vec<endless.grammar.Mistake> = []
+    let rules = endless.proofreader.Rules { layout: m.settings.fix_layout, mixups: m.settings.mixups, commas: m.settings.punctuate }
+    for f in m.reader.check(key, rules, endless.win.Win.current_layout()) { if endless.grammar.of_flaw(f, cs) is .Some(one) { found.push(one.clone()) } }
+    if m.reader.engine.tongues.any({ t => t.code == "en" }) {
+        let skip = m.reader.covered(key)
+        for one in endless.grammar.simple(cs) { if !skip[one.start] { found.push(one.clone()) } }
+    }
+    let all = endless.grammar.merge(found, [])
+    m.ruled.insert(key.clone(), all.clone())
+    move all
+}
+
+priv fn Marker.show(mut m: Marker, all: Vec<endless.grammar.Mistake>) needs { endless.win.Win } {
+    let shown: Vec<Shown> = []
+    let at: Vec<i64> = []
+    for one in all {
+        // The same mark keeps its number, so that an open card stays.
+        let id: i64 = 0
+        for old in m.shown { if id == 0 && old.m == one { id = old.id } }
+        if id == 0 { m.last += 1; id = m.last }
+        shown.push(Shown { id, m: one.clone() })
+        at.push(one.start.to_i64())
+        at.push(one.end.to_i64())
+    }
+    m.shown = move shown
+    if at.len() == 0 { if m.drawn.len() > 0 { m.hide() }; return }
+    let places = Vec.filled<i64>(at.len() * 4, 0)
+    endless.win.Win.marks_where(at, mut places)
+    let n: Vec<i64> = [m.window]
+    let lines: Vec<str> = []
+    for i in 0..m.shown.len() {
+        if places[i * 8 + 3] == 0 && places[i * 8 + 2] == 0 { continue } // Not visible.
+        let one: view endless.grammar.Mistake = m.shown[i].m
+        let choices = std.num.min<u64>(one.choices.len(), 3)
+        n.push(m.shown[i].id)
+        n.push(choices.to_i64())
+        n.push(choices.to_i64() + if can_add(one) { 2 } else { 1 })
+        for k in 0u64..8 { n.push(places[i * 8 + k]) }
+        lines.push(one.title.clone())
+        for c in one.choices[0..choices] { lines.push(c.replace("\n", " ")) }
+        lines.push("Ignore")
+        if can_add(one) { lines.push("Add to my words") }
+    }
+    if n.len() == 1 { let kept = m.shown.clone(); m.hide(); m.shown = move kept; return }
+    let words = std.text.join(lines, "\n")
+    if n == m.drawn && words == m.words { return }
+    // The user went somewhere else in the meantime.
+    if endless.win.Win.foreground() != m.window { m.hide(); return }
+    let t = endless.theme.current(m.settings)
+    let line: u32 = if t.contrast { t.accent } else { 0xFFE81515 }
+    endless.win.Win.marks_show(n, [t.back, t.border, t.text, t.muted, t.accent, t.on_accent, t.hover, line], words)
+    m.drawn = move n
+    m.words = move words
+}
+
+/// A single word that a dictionary does not know.
+priv fn can_add(m: endless.grammar.Mistake) -> bool { m.meant.len() > 0 && !m.old.contains(" ") }
+
+// ---- Choosing --------------------------------------------------------------------------------------
+
+priv fn Marker.choose(mut m: Marker, id: i64, row: u64, replies: std.sync.Channel<endless.advisor.Reply>) needs { std.sys.Fs, endless.win.Win } {
+    let .Some(i) = m.shown.find_index({ s => s.id == id }) else { return }
+    let one = m.shown[i].m.clone()
+    let choices = std.num.min<u64>(one.choices.len(), 3)
+    if row == choices { let _ = m.ignored.insert(name_of(one)) }
+    else if row > choices {
+        endless.advisor.tell(replies, .Pass(.Added(endless.text.plain(one.old))))
+        let _ = m.ignored.insert(name_of(one)) // The other thread needs a moment to save it.
+        m.ruled = Map.new()
+    }
+    else if m.replace(one, one.choices[row]) {
+        if row < one.meant.len() { endless.advisor.tell(replies, .Pass(.Corrected(one.old.clone(), one.meant[row].clone(), true))) }
+    } else { m.places.log("A marked word could not be replaced") }
+    m.touched = endless.win.Win.ticks() - WRITING // Nobody is typing: the click may have been counted.
+    m.look()
+}
+
+/// Types the new word over the old one, and goes back to where the caret was. False when the text is not what it was.
+priv fn Marker.replace(mut m: Marker, one: endless.grammar.Mistake, fresh: str) -> bool needs { endless.win.Win } {
+    let window = m.window
+    let box = m.box
+    let old = m.text.clone()
+    if endless.win.Win.released(0) == 0 || !m.read() || m.window != window || m.box != box || m.text != old { return false }
+    if endless.text.from_chars(old[one.start..one.end]) != one.old { return false }
+    if endless.win.Win.marks_select(one.start.to_i64(), one.end.to_i64()) == 0 || endless.win.Win.foreground() != window { return false }
+    let caret = m.caret
+    endless.win.Win.send(endless.desk.typed(fresh))
+    let new = endless.text.chars(fresh)
+    let wanted: Vec<u32> = old[0..one.start].to_vec()
+    for c in new { wanted.push(c) }
+    for c in old[one.end..] { wanted.push(c) }
+    let place = if caret >= one.end.to_i64() { caret + new.len().to_i64() - (one.end - one.start).to_i64() } else if caret > one.start.to_i64() { (one.start + new.len()).to_i64() } else { caret }
+    for _ in 0..15 {
+        endless.win.Win.pause(40)
+        if !m.read() || m.box != box { return true }
+        if m.text != wanted { continue }
+        if caret >= 0 && place != m.caret { endless.win.Win.marks_caret(place) }
+        return true
+    }
+    true
+}
+
+// ---- The model -------------------------------------------------------------------------------------
+
+priv fn Marker.asks(m: Marker) -> bool { m.settings.grammar && m.ai.service.id == "local" }
+
+priv fn Marker.stop(mut m: Marker) needs { endless.win.Win } {
+    if std.mem.replace(mut m.call, .None) is .Some(call) { endless.net.stop(call) }
+    m.guest = .None
+    m.asking = ""
+}
+
+priv fn Marker.ask(mut m: Marker) needs { endless.win.Win } {
+    m.answer = endless.ai.Answer {}
+    m.call = .Some(endless.net.Call.start(m.ai.correct(m.asking)))
+}
+
+/// Answers true when it found something out.
+priv fn Marker.step_model(mut m: Marker) -> bool needs { std.sys.Fs, endless.win.Win } {
+    let now = endless.win.Win.ticks()
+    if m.asking == "" {
+        if m.wanted == "" || now - m.touched < PAUSE || now < m.rest_until || !m.asks() { return false }
+        if !m.ai.stays_here() { m.rest_until = now + 60000; return false }
+        m.asking = m.wanted.clone()
+        // It may have been closed since the last line, so it is asked for each time.
+        if m.ai.file != "" { m.guest = .Some(endless.host.load(m.places.folder, m.arguments, m.ai.file, m.ai.runtime)) } else { m.ask() }
+    }
+    if std.mem.replace(mut m.guest, .None) is .Some(old) {
+        let guest = move old
+        guest.keep()
+        match guest.stand() {
+            .Loading => { m.guest = .Some(move guest); return false }
+            .Failed(_) => { m.places.log("marks: the model did not start"); m.asking = ""; m.rest_until = now + 600000; return false }
+            .Ready { address, key } => { m.ai.address = address.clone(); m.ai.key = key.clone(); m.ask() }
+        }
+    }
+    let .Some(going) = std.mem.replace(mut m.call, .None) else { return false }
+    let call = move going
+    call.step()
+    m.answer.take(call.fresh, false)
+    if !call.done { m.call = .Some(move call); return false }
+    m.answer.finish(false)
+    let line = std.mem.replace(mut m.asking, "")
+    if m.answer.problem(m.ai, call.status, call.reached) != "" { m.places.log("marks: no answer from the model (${call.status})"); m.rest_until = now + 30000; return false }
+    let corrected = endless.ai.tidy(m.answer.text).trim().clone()
+    let found: Vec<endless.grammar.Mistake> = []
+    for one in endless.grammar.compare(endless.text.chars(line), corrected, m.reader.covered(line)) { if !m.reader.is_own(one.old) { found.push(one.clone()) } }
+    m.judged.insert(move line, move found)
+    true
+}

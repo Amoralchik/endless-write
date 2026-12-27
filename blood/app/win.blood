@@ -50,6 +50,10 @@ pub shareable extern service Win {
 
     fn strip(n: [i64], colours: [u32], text: [u8]) = "ew_strip"
     fn strip_hide() = "ew_strip_hide"
+    /// Grey text after the caret. n: x, top and height of the caret, right edge of the text box, width of the sample.
+    /// text, one line each: what goes there, what was typed since, the key, the sample, its font, what a screen reader says.
+    fn ghost(n: [i64], colours: [u32], text: [u8]) = "ew_ghost"
+    fn ghost_hide() = "ew_ghost_hide"
     fn tray(on: i32, tip: [u8]) = "ew_tray"
     fn notify(text: [u8]) = "ew_notify"
     fn menu(items: [u8]) = "ew_menu"
@@ -62,6 +66,23 @@ pub shareable extern service Win {
     fn programs(mut out: [u8]) -> i64 = "ew_programs"
     /// The text box with the keyboard, see `endless.field`.
     fn inspect(mut n: [i64], mut before: [u8]) -> i64 = "ew_inspect"
+
+    /// Where text after the caret would go, see `endless.field.place`. 0 when there is no place for it.
+    fn after_caret(mut n: [i64], mut out: [u8]) -> i64 = "ew_after_caret"
+
+    /// Reads all of the text box with the keyboard. n: box, window, caret or -1, whether text is selected. Less than 0
+    /// when it is nothing to correct. This and the other calls about marks are for one thread only.
+    fn marks_read(limit: i32, mut n: [i64], mut out: [u8]) -> i64 = "ew_marks_read"
+    /// Lets go of that text.
+    fn marks_forget() = "ew_marks_forget"
+    /// Where pieces of that text are, in characters: first and after the last. Gives two rectangles for each.
+    fn marks_where(at: [i64], mut out: [i64]) = "ew_marks_where"
+    fn marks_select(from: i64, to: i64) -> i32 = "ew_marks_select"
+    fn marks_caret(at: i64) = "ew_marks_caret"
+    /// n: window, then for each mark: id, words to choose, rows, two rectangles. text: title and rows of each.
+    fn marks_show(n: [i64], colours: [u32], text: [u8]) = "ew_marks_show"
+    /// Nothing is looked at now: switched off, or a game is in front.
+    fn resting() -> i32 = "ew_resting"
 
     fn registry(key: [u8], name: [u8], otherwise: i64) -> i64 = "ew_registry"
     /// The colours of a contrast theme. 0 when none is on.
@@ -149,12 +170,12 @@ pub shareable extern service Win {
     /// Whether such a program runs now.
     fn held(name: [u8]) -> i32 = "ew_held"
     /// Starts to look for models in the background: those that can keep up with typing, or with `chat`, those that can rewrite.
-    fn models_look(chat: i32, own: [u8], chosen: [u8]) = "ew_models_look"
-    fn models_looking(chat: i32) -> i32 = "ew_models_looking"
-    /// Whether this file is a model for that.
-    fn model_can(chat: i32, path: [u8]) -> i32 = "ew_model_can"
-    /// What was found: where, path, name and size on each line, with tabs between.
-    fn models(chat: i32, mut out: [u8]) -> i64 = "ew_models"
+    fn models_look(own: [u8], words: [u8], rewriting: [u8]) = "ew_models_look"
+    fn models_looking() -> i32 = "ew_models_looking"
+    /// 0 when this file is no model that writes text, 2 when it can also follow instructions.
+    fn model_kind(path: [u8]) -> i32 = "ew_model_kind"
+    /// What was found: where, path, name, size and kind on each line, with tabs between.
+    fn models(mut out: [u8]) -> i64 = "ew_models"
 
     /// Saves something piece by piece. The end gives the SHA-256 of it.
     fn save_start(path: [u8]) -> i32 = "ew_save_start"

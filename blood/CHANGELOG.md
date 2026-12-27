@@ -1,3 +1,13 @@
+## 1.6-blood
+
+- Our own models: Endless 2B for rewriting and grammar, and Endless 0.8B for next words and autocomplete. Both know English, Ukrainian and Russian, and are the first ones to download.
+- Local model and AI rewriting are now one page, AI models. Any model on this computer can do either job, or both: press Next words or Rewriting next to it.
+- New installations rewrite on this computer unless you choose Anthropic or OpenRouter.
+- Mistakes in what you wrote are underlined, right in the text box. Point at one to see what is wrong, such as “Wrong verb form”, and click the right word to put it in.
+- Grammar is checked too when a model on this computer does the rewriting. The text never leaves your computer.
+- Both have a switch in Settings, Typing.
+- Autocomplete: while you type, the rest of the sentence can appear in grey after the text cursor. Tab takes it, Esc sends it away, and typing on ignores it. Switch it on in Settings, Typing, Next words. It needs a model for next words, and works best in English.
+
 ## 1.5.1-blood
 
 - Written again in Blood, a new programming language, as an experiment. It can do almost everything version 1.5 can, and keeps its own settings and words.

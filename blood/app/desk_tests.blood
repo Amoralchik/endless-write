@@ -60,6 +60,7 @@ priv fn asked(d: Desk) -> str {
             .Undone(w) => out.push("undone $w;")
             .Added(w) => out.push("added $w;")
             .Hidden => {}
+            .NoGhost => {}
             .Reload => {}
             .Quit => {}
         }
@@ -265,4 +266,134 @@ test "the same words arriving again, because the text box moved, keep the choice
     let _ = press(mut e, [UP, RIGHT])
     e.show(.Some(words(e, "hello", "hello", ["third", "fourth"])))
     assert !e.choosing && e.selected == 0
+}
+
+priv fn haunted(accept: str, text: str, ghost: str) -> Desk {
+    let d = ready(accept, text)
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: ghost.clone() }))
+    d.veil = .Same
+    move d
+}
+
+priv fn left(d: Desk) -> str { match d.ghost { .Some(g) => "${g.typed}|${g.text}", .None => "none" } }
+
+test "Tab takes the grey text, with a space after it" {
+    let d = haunted("tab", "if you ha", "ve any questions")
+    assert press(mut d, [TAB]) == "S if you have any questions "
+    assert left(d) == "none" && d.veil is .Hide
+    // That space is not typed twice, and a full stop goes before it.
+    let e = haunted("tab", "if you ha", "ve any questions")
+    let _ = press(mut e, [TAB])
+    assert e.key_down(Key { vk: 0x20, focus: 1, text: " " })
+    let f = haunted("none", "if you ha", "ve any questions")
+    let _ = press(mut f, [TAB])
+    assert f.key_down(Key { vk: 0xBE, focus: 1, text: "." })
+    assert f.typing.take().line == "if you have any questions."
+}
+
+test "a full stop that is there already is not typed twice" {
+    let d = haunted("tab", "if you ha", "ve any questions.")
+    let _ = press(mut d, [TAB])
+    assert d.key_down(Key { vk: 0xBE, focus: 1, text: "." })
+    assert d.typing.take().line == "if you have any questions."
+}
+
+test "half a word is no mistake while the grey text is typed" {
+    let d = haunted("tab", "if you ha", "ve any")
+    let _ = d.key_down(Key { vk: 0x56, focus: 1, text: "v" })
+    let o = words(d, "hav", "hav", ["have"])
+    o.misspelled = true
+    d.show(.Some(o.clone()))
+    assert left(d) == "v|e any"
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: "e any" }))
+    assert left(d) == "|e any"
+    o.old = "hav "
+    d.show(.Some(move o))
+    assert left(d) == "none"
+}
+
+test "Esc is not undone by grey text that was on its way" {
+    let d = haunted("tab", "if you ha", "ve any")
+    let version = d.typing.version
+    assert d.key_down(plain(ESC))
+    d.haunt(version, .Some(endless.ghost.Ghost { text: "ve any" }))
+    assert left(d) == "none"
+    let _ = d.key_down(Key { vk: 0x56, focus: 1, text: "v" })
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: "e any" }))
+    assert left(d) == "|e any"
+}
+
+test "a held Tab does not take more, nor reach the app" {
+    let d = haunted("tab", "if you ha", "ve any")
+    assert d.key_down(plain(TAB))
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: "questions" }))
+    assert d.key_down(Key { vk: TAB, focus: 1, held: true })
+    assert d.typing.take().line == "if you have any "
+    assert d.key_down(plain(TAB))
+    assert d.typing.take().line == "if you have any questions "
+}
+
+test "typing uses the grey text up, or sends it away" {
+    let d = haunted("tab", "if you ha", "ve any")
+    assert !d.key_down(Key { vk: 0x56, focus: 1, text: "v" })
+    assert left(d) == "v|e any" && d.veil is .Draw
+    assert !d.key_down(Key { vk: 0x58, focus: 1, text: "x" })
+    assert left(d) == "none" && d.veil is .Hide
+    for vk in [8i64, ENTER, LEFT] {
+        let e = haunted("tab", "if you ha", "ve any")
+        assert !e.key_down(plain(vk))
+        assert left(e) == "none"
+    }
+    let g = haunted("tab", "if you ha", "ve any")
+    assert press(mut g, [ESC, ESC]) == "Sp "
+}
+
+test "grey text for an older line is not shown" {
+    let d = ready("tab", "if you ha")
+    let old = d.typing.version
+    d.typing.type_char('v')
+    d.haunt(old, .Some(endless.ghost.Ghost { text: "ve any" }))
+    assert left(d) == "none"
+}
+
+test "a correction keeps its Tab, other words give it to the grey text" {
+    let d = ready("tab", "becuse")
+    let o = words(d, "becuse", "becuse", ["because"])
+    d.show(.Some(o.clone()))
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: " nothing else" }))
+    assert left(d) == "| nothing else"
+    o.misspelled = true
+    d.show(.Some(o))
+    assert left(d) == "none"
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: " nothing else" }))
+    assert left(d) == "none"
+    assert press(mut d, [TAB]) == "S because "
+    let e = haunted("tab", "hel", "lo there")
+    e.shown = .Some(words(e, "hel", "hel", ["help", "hello"]))
+    assert press(mut e, [UP, RIGHT, TAB]) == "SSS hello "
+}
+
+test "a half-typed word leaves room for the grey text that finishes it" {
+    let d = ready("tab", "please recei")
+    let o = words(d, "recei", "recei", ["receive"])
+    o.misspelled = true
+    d.show(.Some(o.clone()))
+    assert !o.forbids("tab")
+    d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: "ve the" }))
+    assert left(d) == "|ve the"
+}
+
+test "a correction and grey text are both there when different keys take them" {
+    for accept in ["none", "enter", "tab"] {
+        let d = ready(accept, "becuse ")
+        let o = words(d, "becuse", "becuse ", ["because"])
+        o.misspelled = true
+        d.show(.Some(o.clone()))
+        d.haunt(d.typing.version, .Some(endless.ghost.Ghost { text: "it was" }))
+        assert o.forbids(accept) == (accept == "tab")
+        assert left(d) == if accept == "tab" { "none" } else { "|it was" }
+        // Nothing can follow a text on the wrong keyboard layout.
+        o.notice = "Wrong keyboard layout"
+        assert o.forbids(accept)
+    }
 }

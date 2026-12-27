@@ -31,6 +31,8 @@ pub enum Ask {
     Added(str)
     /// The strip is not on the screen.
     Hidden
+    /// The user does not want the grey text there now.
+    NoGhost
     /// The files have changed.
     Reload
     Quit
@@ -47,8 +49,12 @@ pub struct Desk {
     pub shown: Option<endless.offer.Offer> = .None
     pub selected: u64 = 0
     pub choosing: bool = false
+    /// The rest of the sentence, in grey after the caret. It always fits what is typed now.
+    pub ghost: Option<endless.ghost.Ghost> = .None
+    /// The version whose grey text was sent away with Esc. It may be on its way once more.
+    unwanted: i64 = -1
     accept_when_ready: i64 = -1
-    /// The digit that took a word with Alt, until another key goes down.
+    /// The key that took a word with Alt, or the grey text, until another key goes down.
     number_held: i64 = 0
     space_added: bool = false
     dismissed: str = ""
@@ -65,6 +71,7 @@ pub struct Desk {
     /// Key presses: vk | scan << 16 | flags << 32.
     pub keys: Vec<u64> = []
     pub strip: Strip = .Same
+    pub veil: Strip = .Same
     pub switch_to: i64 = 0
 }
 
@@ -87,6 +94,7 @@ pub fn Desk.show(mut d: Desk, offer: Option<endless.offer.Offer>) {
     let again = match d.shown { .Some(old) => old.version == o.version && old.words == o.words, .None => false }
     d.shown = .Some(o.clone())
     if !again { d.selected = 0; d.choosing = false }
+    if o.outranks(d.haunting(), d.settings.accept) { d.drop_ghost() } // The mistake comes first.
     d.strip = .Draw
     let now = d.accept_when_ready == o.version
     d.accept_when_ready = -1
@@ -100,6 +108,31 @@ pub fn Desk.learn(mut d: Desk, epoch: i64, before: str, letter_after: bool) {
 
 /// The text on screen is not what we thought: forget it and look again.
 pub fn Desk.distrust(mut d: Desk, version: i64) { if d.typing.version == version { d.typing.reset(false, false) } }
+
+/// The grey text, or none. It is dropped when something was typed since it was looked for.
+pub fn Desk.haunt(mut d: Desk, version: i64, ghost: Option<endless.ghost.Ghost>) {
+    if version != d.typing.version || version == d.unwanted || d.resting() { return }
+    let text = match ghost { .Some(g) => g.text.clone(), .None => "" }
+    let blocked = match d.shown { .Some(o) => o.version == version && o.outranks(text, d.settings.accept), .None => false }
+    if ghost is .None || blocked { d.drop_ghost(); return }
+    if ghost == d.ghost { return }
+    let fresh = d.ghost is .None
+    d.ghost = ghost.clone()
+    d.veil = .Draw
+    if fresh { d.relabel() }
+}
+
+priv fn Desk.haunting(d: Desk) -> str { match d.ghost { .Some(g) => g.text.clone(), .None => "" } }
+
+priv fn Desk.drop_ghost(mut d: Desk) {
+    if d.ghost is .None { return }
+    d.ghost = .None
+    d.veil = .Hide
+    d.relabel()
+}
+
+/// The strip says which key takes a word, and that depends on the grey text.
+priv fn Desk.relabel(mut d: Desk) { if d.shown is .Some(_) && !d.choosing && d.strip is .Same { d.strip = .Draw } }
 
 /// Fixes without asking.
 pub fn Desk.correct(mut d: Desk, o: endless.offer.Offer) {
@@ -153,6 +186,8 @@ priv fn Desk.clear(mut d: Desk) {
     if d.shown is .Some(_) { d.strip = .Hide; d.asks.push(.Hidden) }
     d.shown = .None
     d.choosing = false
+    d.drop_ghost()
+    d.asks.push(.NoGhost)
     d.accept_when_ready = -1
 }
 
@@ -170,9 +205,10 @@ pub fn Desk.key_down(mut d: Desk, k: Key) -> bool {
     let plain = !k.ctrl && !k.alt && !k.win && !k.shift
     // A held Enter that just took a word must not go on to send the message.
     if k.vk == 0x0D && k.held { return true }
-    // Nor may a held digit type itself, even when Alt is released first.
+    // Nor may a held digit type itself, even when Alt is released first, or a held Tab go to the next field.
     if k.vk == d.number_held && k.held { return true }
     d.number_held = 0
+    if (d.ghost.clone()) is .Some(g) { if d.on_ghost(k, g, plain) { return true } }
     if (d.shown.clone()) is .Some(o) { if d.on_strip(k, o, plain) is .Some(swallow) { return swallow } }
     if d.choosing { d.choosing = false; d.select(0) }
     d.accept_when_ready = -1
@@ -193,17 +229,44 @@ pub fn Desk.key_down(mut d: Desk, k: Key) -> bool {
         d.space_added = false
         if text == " " { return true } // The space is already there.
         if endless.text.count(text) == 1 && ".,!?;:)".contains(text) && d.typing.ends_with(" ") {
-            d.send(" ", text)
+            // Grey text may have brought its own full stop.
+            d.send(" ", if d.typing.ends_with("$text ") { "" } else { text.clone() })
+            d.drop_ghost()
             d.publish(false)
             return true
         }
     }
     for c in endless.text.chars(text) { d.typing.type_char(c) }
+    d.follow_ghost(text)
     d.typed_on = k.layout.clone()
     if text == " " { d.count(false, true) }
     if d.settings.learn_phrases && d.typing.full() { d.teach(false, true) }
     d.publish(false)
     false
+}
+
+/// Typing what is there already uses the grey text up; anything else takes it away.
+priv fn Desk.follow_ghost(mut d: Desk, text: str) {
+    let .Some(g) = d.ghost.clone() else { return }
+    if !g.text.starts_with(text) || g.text == text { d.drop_ghost(); return }
+    d.ghost = .Some(endless.ghost.Ghost { text: g.text[text.len()..].clone(), typed: "${g.typed}$text", place: g.place.clone() })
+    d.veil = .Draw
+}
+
+/// Whether the key took the grey text, or sent it away.
+priv fn Desk.on_ghost(mut d: Desk, k: Key, g: endless.ghost.Ghost, plain: bool) -> bool {
+    if d.choosing || k.alt || k.win || k.shift { return false }
+    if plain && k.vk == 0x1B { d.unwanted = d.typing.version; d.clear(); return true }
+    if !endless.ghost.takes(d.settings.accept, k.vk, k.ctrl) { return false }
+    let spaced = d.settings.add_space && !g.text.ends_with(" ")
+    d.undo = .None
+    d.number_held = k.vk
+    d.send("", if spaced { "${g.text} " } else { g.text.clone() })
+    d.space_added = spaced
+    d.clear()
+    d.count(false, true)
+    d.publish(false)
+    true
 }
 
 /// Keys that choose or take a word. `.None` when the key means what it always does.
@@ -224,6 +287,7 @@ priv fn Desk.on_strip(mut d: Desk, k: Key, o: endless.offer.Offer, plain: bool) 
     if !plain || !current { return .None }
     if k.vk == 0x1B {
         if !o.next { d.dismissed = o.word.clone() }
+        d.unwanted = d.typing.version
         d.clear()
         return .Some(true)
     }
@@ -265,6 +329,7 @@ priv fn Desk.back(mut d: Desk, k: Key, plain: bool) -> bool {
     d.undo = .None
     if k.ctrl || k.alt || k.win { d.forget(false, false); return false }
     d.typing.backspace()
+    d.drop_ghost()
     d.publish(false)
     false
 }
@@ -322,14 +387,19 @@ priv fn Desk.send(mut d: Desk, old: str, fresh: str) {
     let same: u64 = 0
     while same < a.len() && same < b.len() && a[same] == b[same] { same += 1 }
     for _ in same..a.len() { d.press(0x08, 0x0E, 0) }
-    for i in same..b.len() {
-        let c = b[i].to_u64()
-        if c > 0xFFFF { // Emoji and the like take two.
-            d.press(0, 0xD800 + (c - 0x10000) / 1024, 4)
-            d.press(0, 0xDC00 + (c - 0x10000) % 1024, 4)
-        } else { d.press(0, c, 4) }
-    }
+    for key in typed(endless.text.from_chars(b[same..])) { d.keys.push(key) }
     d.typing.replace(old, fresh)
+}
+
+/// The key presses that type a text on any layout.
+pub fn typed(text: str) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    for one in endless.text.chars(text) {
+        let c = one.to_u64()
+        let units: Vec<u64> = if c > 0xFFFF { [0xD800 + (c - 0x10000) / 1024, 0xDC00 + (c - 0x10000) % 1024] } else { [c] } // Emoji and the like take two.
+        for u in units { keys.push(u * 65536 + 4 * 4294967296); keys.push(u * 65536 + 6 * 4294967296) }
+    }
+    move keys
 }
 
 priv fn Desk.press(mut d: Desk, vk: u64, scan: u64, flags: u64) { d.add_key(vk, scan, flags); d.add_key(vk, scan, flags + 2) }

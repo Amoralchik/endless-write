@@ -1,9 +1,13 @@
-/// The models for the suggestions and for rewriting: those on this computer, and good ones to download.
+/// The models: those on this computer, and good ones to download. Each can be used for the next words, for rewriting, or for both.
 namespace endless.models
 
 pub struct Known { pub name: str, pub maker: str, pub file: str, pub size: i64, pub languages: u64, pub licence: str, pub about: str, address: str, hash: str
-    /// For suggestions, not for rewriting.
+    /// Made for the next words. The others are made for rewriting, but nothing keeps anybody from using them for both.
     pub small: bool = false
+    /// Our own, and the first choice for its job.
+    pub best: bool = false
+    /// The languages by name, when they are few.
+    tongues: str = ""
     pub tested: bool = false
     /// Shown when models are compared, with a word on what makes it special.
     pub featured: bool = false
@@ -12,9 +16,21 @@ pub struct Known { pub name: str, pub maker: str, pub file: str, pub size: i64, 
 
 priv const HUB: str = "https://huggingface.co"
 
-/// For the suggestions. They have to answer while somebody types, so all are small. The first is the recommended one.
+/// For the suggestions. They have to answer while somebody types, so all are small. The first is the best one.
 pub fn offers() -> Vec<Known> {
     [
+        Known {
+            name: "Endless 0.8B", maker: "Endless Write", file: "endless-0.8b-Q4_0.gguf", size: 501452480, languages: 3, tongues: "English, Ukrainian and Russian", licence: "Apache 2.0"
+            small: true, best: true, tested: true, featured: true
+            about: "Our own model, trained on chat messages."
+            address: "/Amoralchik/endless-0.8b/resolve/main/endless-0.8b-Q4_0.gguf", hash: "f5a7a36ee8e94b7018665862286d65f8e8e830e4b901fb8a793ebaa3d50b9499"
+        }
+        Known {
+            name: "Endless 0.8B, more exact", maker: "Endless Write", file: "endless-0.8b-Q8_0.gguf", size: 811843264, languages: 3, tongues: "English, Ukrainian and Russian", licence: "Apache 2.0"
+            small: true, tested: true
+            about: "The same model in a larger file, and a little slower."
+            address: "/Amoralchik/endless-0.8b/resolve/main/endless-0.8b-Q8_0.gguf", hash: "2ea928e7744593b78e1c03650919d1dd41b4dba2caaf8408e61c5ad5eb3bf67a"
+        }
         Known {
             name: "Gemma 3 270M", maker: "Google", file: "gemma-3-270m-Q8_0.gguf", size: 291543744, languages: 140, licence: "Gemma terms"
             small: true, tested: true, featured: true
@@ -30,7 +46,7 @@ pub fn offers() -> Vec<Known> {
         Known {
             name: "Gemma 3 270M, compact", maker: "Google", file: "gemma-3-270m-qat-Q4_0.gguf", size: 241409024, languages: 140, licence: "Gemma terms"
             small: true, featured: true, tag: "Smallest"
-            about: "The recommended model, packed smaller by Google."
+            about: "Gemma 3 270M, packed smaller by Google."
             address: "/ggml-org/gemma-3-270m-qat-GGUF/resolve/main/gemma-3-270m-qat-Q4_0.gguf", hash: "0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f"
         }
         Known {
@@ -42,9 +58,20 @@ pub fn offers() -> Vec<Known> {
     ]
 }
 
-/// The same for rewriting. Tested means tried with this app; only recommend those.
+/// The same for rewriting. Tested means tried with this app; only recommend those. The first is the best one.
 pub fn chat_offers() -> Vec<Known> {
     [
+        Known {
+            name: "Endless 2B", maker: "Endless Write", file: "endless-2b-v2-Q4_K_M.gguf", size: 1274396384, languages: 3, tongues: "English, Ukrainian and Russian", licence: "Apache 2.0"
+            best: true, tested: true, featured: true
+            about: "Our own model. In our tests it fixed as many mistakes as models twice its size, or more. A larger one can be better for unusual instructions."
+            address: "/Amoralchik/endless-2b/resolve/main/endless-2b-v2-Q4_K_M.gguf", hash: "1416cef7e007fb5491f7124691996573da34be4afedb43e93db772e9bd23a04f"
+        }
+        Known {
+            name: "Endless 2B, more exact", maker: "Endless Write", file: "endless-2b-v2-Q8_0.gguf", size: 2012012256, languages: 3, tongues: "English, Ukrainian and Russian", licence: "Apache 2.0", tested: true
+            about: "The same model in a larger file, and a little slower."
+            address: "/Amoralchik/endless-2b/resolve/main/endless-2b-v2-Q8_0.gguf", hash: "cb1b0eb23a8ec58565c4d34f5a0f12bb52d6f308710fd769c7bec6964f6f0c6c"
+        }
         Known {
             name: "Gemma 3 4B", maker: "Google", file: "gemma-3-4b-it-Q4_K_M.gguf", size: 2489757856, languages: 140, licence: "Gemma terms", tested: true, featured: true
             about: "Small and fast. Good in English, but misses some mistakes in Russian and Ukrainian."
@@ -103,11 +130,19 @@ pub fn chat_offers() -> Vec<Known> {
     ]
 }
 
-/// Those for the suggestions first.
+/// Ours first.
 pub fn all_offers() -> Vec<Known> {
-    let all = offers()
-    for one in chat_offers() { all.push(one.clone()) }
+    let all: Vec<Known> = []
+    for best in [true, false] {
+        for one in chat_offers() { if one.best == best { all.push(one.clone()) } }
+        for one in offers() { if one.best == best { all.push(one.clone()) } }
+    }
     move all
+}
+
+/// What it is the best one for, or what else is special about it, as a sentence with a space after it. "" for nothing.
+pub fn praise(one: Known) -> str {
+    if one.tongues != "" { if one.small { "Best for next words. " } else { "Best for rewriting and grammar. " } } else if one.tag != "" { "${one.tag}. " } else { "" }
 }
 
 pub fn known(file: str) -> Option<Known> {
@@ -127,7 +162,13 @@ pub fn title(path: str) -> str {
 }
 
 /// A model on this computer.
-pub struct Here { pub path: str, pub size: i64, pub source: str, pub own: bool }
+pub struct Here {
+    pub path: str, pub size: i64, pub source: str
+    /// Downloaded by this app.
+    pub own: bool
+    /// Made to follow instructions, and not only to go on with a text.
+    pub chat: bool
+}
 
 /// A model in a program that runs now, such as Ollama.
 pub struct Running { pub name: str, pub address: str, pub source: str }
@@ -163,29 +204,40 @@ priv fn letters(text: str) -> str {
 /// The page about it.
 pub fn page(one: Known) -> str { "$HUB${one.address.split("/resolve/")[0]}" }
 
-/// Reads what `Win.models` found. Leaves out what was made for the other job.
-pub fn found(lines: str, own: str, small: bool) -> Vec<Here> {
+/// Reads what `Win.models` found. Our own models come first.
+pub fn found(lines: str, own: str) -> Vec<Here> {
     let out: Vec<Here> = []
     let folder = endless.text.lower("${own.replace("\\", "/")}/")
     for line in lines.lines() {
         let parts = line.split("\t")
         if parts.len() < 4 { continue }
-        if known(parts[1]) is .Some(k) { if k.small != small { continue } }
         out.push(Here {
-            source: parts[0].clone(), path: parts[1].clone(), size: std.num.parse_i64(parts[3]) ?? 0
+            chat: parts.len() > 4 && parts[4] == "2", source: parts[0].clone(), path: parts[1].clone(), size: std.num.parse_i64(parts[3]) ?? 0
             own: endless.text.lower(parts[1].replace("\\", "/")).starts_with(folder)
         })
     }
-    move out
+    let sorted: Vec<Here> = []
+    for ours in [true, false] { for one in out { if is_ours(one.path) == ours { sorted.push(one.clone()) } } }
+    move sorted
 }
 
-pub fn spoken(one: Known) -> str { if one.languages == 1 { "English" } else { "${one.languages} languages" } }
+/// Whether one of our own models for this job is there, in either size.
+pub fn have_ours(all: Vec<Here>, small: bool) -> bool { all.any({ one => is_ours(one.path) && (match known(one.path) { .Some(k) => k.small == small, .None => false }) }) }
+
+priv fn is_ours(path: str) -> bool { match known(path) { .Some(one) => one.tongues != "", .None => false } }
+
+/// Models from here on are likely to be too slow for the next words, which only use the processor.
+priv const SLOW: i64 = 2000000000
+/// Large models in parts have no size here.
+pub fn is_slow(size: i64) -> bool { size <= 0 || size > SLOW }
+
+pub fn spoken(one: Known) -> str { if one.tongues != "" { one.tongues.clone() } else if one.languages == 1 { "English" } else { "${one.languages} languages" } }
 
 pub fn bytes(size: i64) -> str {
     if size >= 1000000000 { let tenths = (size + 50000000) / 100000000; "${tenths / 10}.${tenths % 10} GB" } else { "${(size + 500000) / 1000000} MB" }
 }
 
-/// About how much memory it takes while it runs. An estimate, so it does not look exact.
+/// About how much memory it takes while it runs. `small`: for the next words, with little text at a time. An estimate, so it does not look exact.
 pub fn memory(size: i64, small: bool) -> str { roughly(need(size, small)) }
 
 /// 0 when that is not known.

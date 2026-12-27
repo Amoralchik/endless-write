@@ -38,4 +38,17 @@ pub fn Field.ends(f: Field, text: str) -> bool {
     match f.before { .Some(b) => b.replace("’", "'").ends_with(text.replace("’", "'")), .None => false }
 }
 
+/// Where text after the caret would go, and how the text before it looks. `.None` when something is after the caret, or
+/// when the app does not say exactly.
+pub fn place(mut why: i64) -> Option<endless.ghost.Place> needs { endless.win.Win } {
+    let n: Vec<i64> = Vec.filled<i64>(5, 0)
+    let room = Vec.zeroed_u8(1024)
+    let size = endless.win.Win.after_caret(mut n, mut room)
+    why = size
+    if size <= 0 || size > 1024 { return .None }
+    let lines = std.text.from_utf8_lossy(room[0..size.to_u64()])
+    let cut = lines.split_once("\n") catch { std.NotFound => return .None }
+    .Some(endless.ghost.Place { caret: endless.offer.Spot { x: n[0], y: n[1], height: n[2] }, right: n[3], wide: n[4], sample: cut.before.clone(), font: cut.after.clone() })
+}
+
 pub fn app() -> str needs { endless.win.Win } { endless.win.text_of { mut out => endless.win.Win.app(mut out) } }

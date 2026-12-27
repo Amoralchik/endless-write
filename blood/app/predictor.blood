@@ -50,7 +50,14 @@ pub struct Predictor {
     answers: Vec<Answer> = []
     /// The first piece of each word, as this model cuts them.
     firsts: Map<str, i64>
+    /// It also writes whole pieces of text, in a place of its own, so that the words stay fast.
+    writes: bool = false
+    /// None or one.
+    writing: Vec<Draft> = []
 }
+
+/// What the model writes after a text, as far as it has come.
+priv struct Draft { call: endless.net.Call, line: Vec<u8> = [], pieces: Vec<endless.ghost.Piece> = [], began: i64 }
 
 pub fn Predictor.new(folder: str, trace: bool) -> Predictor {
     Predictor { folder: folder.clone(), log: endless.files.join(folder, "endless.log"), trace, firsts: Map.new() }
@@ -60,8 +67,13 @@ pub fn Predictor.new(folder: str, trace: bool) -> Predictor {
 
 pub fn own_folder(folder: str) -> str { endless.files.join(folder, "model") }
 
-/// The chosen model, or the usual one.
-pub fn model_path(folder: str, chosen: str) -> str { if chosen != "" { chosen.clone() } else { "${own_folder(folder)}/gemma-3-270m-Q8_0.gguf" } }
+/// The chosen model, or the usual one: our own, or the one that was usual in older versions when only that is there.
+pub fn model_path(folder: str, chosen: str) -> str needs { std.sys.Fs } {
+    if chosen != "" { return chosen.clone() }
+    let ours = "${own_folder(folder)}/${endless.models.offers()[0].file}"
+    let old = "${own_folder(folder)}/gemma-3-270m-Q8_0.gguf"
+    if !(std.sys.Fs.exists(ours) ?? false) && (std.sys.Fs.exists(old) ?? false) { old } else { ours }
+}
 
 /// Where llama.cpp is, or "".
 pub fn runtime(chosen: str) -> str needs { endless.win.Win } { endless.win.text_of({ mut out => endless.win.Win.runtime(chosen, mut out) }) }
@@ -74,10 +86,11 @@ pub fn state_path(folder: str) -> str { endless.files.join(folder, "model.state"
 /// Starts or stops llama.cpp to match the settings. Returns at once.
 pub fn Predictor.apply(mut p: Predictor, s: endless.settings.Settings) needs { std.sys.Fs, endless.win.Win } {
     let model = model_path(p.folder, s.suggest_file)
-    let wish = if s.local_model { "${s.llama_path}\n$model\n${endless.files.written(model)}" } else { "" }
+    let wish = if s.local_model { "${s.llama_path}\n$model\n${endless.files.written(model)}\n${s.autocomplete}" } else { "" }
     if wish == p.wish { return }
     p.stop()
     p.wish = move wish
+    p.writes = s.autocomplete
     p.restarts = 0
     p.answers.clear()
     p.firsts.clear() // Every model cuts words in its own way.
@@ -90,6 +103,7 @@ pub fn Predictor.apply(mut p: Predictor, s: endless.settings.Settings) needs { s
 
 pub fn Predictor.stop(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } {
     p.hang_up()
+    p.stop_writing()
     endless.win.Win.model_stop()
     p.waiting = ""
     p.become(.Off)
@@ -112,7 +126,8 @@ priv fn Predictor.launch(mut p: Predictor) needs { std.sys.Fs, endless.win.Win }
     if p.runtime == "" || !(std.sys.Fs.exists(p.model) ?? false) { return }
     // On the processor only: it is fast enough, and leaves the graphics card to games.
     let threads = std.num.max(1, std.num.min(4, endless.win.Win.processors() / 2))
-    let arguments = "-m \"${p.model}\" --device none -ngl 0 -c 512 -np 1 --cache-ram 0 -t $threads"
+    let places = if p.writes { "-c 1024 -np 2" } else { "-c 512 -np 1" }
+    let arguments = "-m \"${p.model}\" --device none -ngl 0 $places --cache-ram 0 -t $threads"
     let made = endless.win.text_of { mut out => endless.win.Win.model_start(p.runtime, arguments, mut out) }
     let cut = made.split_once("\n") catch { std.NotFound => { p.say("Local model could not be started"); return } }
     p.address = "http://127.0.0.1:${cut.before}"
@@ -133,7 +148,7 @@ priv fn Predictor.broke(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } 
 }
 
 /// How long to wait before the next `step`, in milliseconds.
-pub fn Predictor.pace(p: Predictor) -> u64 { if p.stage == .Starting { 150 } else if p.call.len() > 0 || p.waiting != "" { 20 } else { 5000 } }
+pub fn Predictor.pace(p: Predictor) -> u64 { if p.stage == .Starting { 150 } else if p.call.len() > 0 || p.waiting != "" || p.writing.len() > 0 { 20 } else { 5000 } }
 
 /// Takes what has arrived, and asks what is waiting.
 pub fn Predictor.step(mut p: Predictor) needs { std.sys.Fs, endless.win.Win } {
@@ -173,10 +188,62 @@ priv fn Predictor.ask_now(mut p: Predictor, text: str) needs { endless.win.Win }
     w.field_i64("n_probs", ASKED)
     w.field_i64("temperature", 0)
     w.field_bool("cache_prompt", true)
+    if p.writes { w.field_i64("id_slot", 0) }
     w.end_object()
     p.asking = text.clone()
     p.began = endless.win.Win.ticks()
     p.call.push(endless.net.Whole.new(p.send("/completion", (move w).finish())))
+}
+
+// ---- Letting it write ------------------------------------------------------------------------------
+
+/// Pieces of text in each answer; enough for a few words.
+priv const LENGTH: i64 = 14
+
+/// Whether it could write now. Words that are being looked for go first.
+pub fn Predictor.free(p: Predictor) -> bool { p.writes && p.stage == .Ready && p.call.len() == 0 && p.waiting == "" && p.writing.len() == 0 }
+
+pub fn Predictor.write(mut p: Predictor, q: endless.ghost.Question) needs { endless.win.Win } {
+    p.stop_writing()
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("prompt", q.before)
+    w.field_str("grammar", endless.ghost.grammar(q.start))
+    w.field_i64("n_predict", LENGTH)
+    w.field_i64("n_probs", 1)
+    w.field_i64("temperature", 0)
+    w.field_bool("cache_prompt", true)
+    w.field_bool("stream", true)
+    w.field_i64("id_slot", 1)
+    w.end_object()
+    p.writing.push(Draft { call: p.send("/completion", (move w).finish()), began: endless.win.Win.ticks() })
+}
+
+pub fn Predictor.is_writing(p: Predictor) -> bool { p.writing.len() > 0 }
+
+/// llama.cpp notices that nobody listens any more, and stops too.
+pub fn Predictor.stop_writing(mut p: Predictor) needs { endless.win.Win } {
+    for i in 0..p.writing.len() { p.writing[i].call.stop() }
+    p.writing.clear()
+}
+
+/// What it wrote so far, and whether that is all. `.None` when it is not writing.
+pub fn Predictor.written(mut p: Predictor) -> Option<(Vec<endless.ghost.Piece>, bool)> needs { endless.win.Win } {
+    if p.writing.len() == 0 { return .None }
+    p.writing[0].call.step()
+    let fresh = p.writing[0].call.fresh.clone()
+    for b in fresh {
+        if b != '\n' { p.writing[0].line.push(b); continue }
+        let line = std.text.from_utf8_lossy(p.writing[0].line)
+        p.writing[0].line.clear()
+        if endless.ghost.read(line) is .Some(piece) { p.writing[0].pieces.push(piece.clone()) }
+    }
+    let now = endless.win.Win.ticks()
+    let done = p.writing[0].call.done
+    let pieces = p.writing[0].pieces.clone()
+    if p.trace && done { p.say("model wrote ${pieces.len()} pieces in ${now - p.writing[0].began} ms, status ${p.writing[0].call.status}") }
+    if done || now - p.writing[0].began > 5000 { p.stop_writing(); return .Some((move pieces, true)) }
+    .Some((move pieces, false))
 }
 
 // ---- Asking it -------------------------------------------------------------------------------------

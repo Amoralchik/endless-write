@@ -1,0 +1,369 @@
+/// What is wrong in a text, with a few words that say why. Some of it comes from simple rules, the rest from comparing the
+/// text with one that a model corrected. Models like to rewrite, so only changes that look like a correction are kept: a
+/// missing mark is better than a wrong one.
+namespace endless.grammar
+
+@derive(Eq, Show)
+pub struct Mistake {
+    /// In characters.
+    pub start: u64
+    pub end: u64
+    pub old: str
+    /// Such as "Wrong verb form".
+    pub title: str
+    pub choices: Vec<str>
+    /// For spelling: the choices as they are in the dictionary.
+    pub meant: Vec<str> = []
+}
+
+priv struct Word { from: u64, to: u64, text: str, low: str }
+
+// Forms of the same verb. The others follow the usual endings.
+priv const VERBS: [str; 62] = [
+    " be am is are was were been being isn't aren't wasn't weren't i'm you're we're they're he's she's it's that's ", " have has had having haven't hasn't hadn't i've you've we've they've ", " do does did done doing don't doesn't didn't ", " go goes went gone going ",
+    " can can't could couldn't ", " will won't would wouldn't ", " say says said saying ", " see sees saw seen seeing ", " come comes came coming ", " take takes took taken taking ", " give gives gave given giving ",
+    " know knows knew known knowing ", " think thinks thought thinking ", " tell tells told telling ", " make makes made making ", " find finds found finding ", " buy buys bought buying ", " hear hears heard hearing ",
+    " understand understands understood understanding ", " write writes wrote written writing ", " forget forgets forgot forgotten forgetting ", " get gets got gotten getting ", " eat eats ate eaten eating ",
+    " speak speaks spoke spoken speaking ", " bring brings brought bringing ", " run runs ran running ", " begin begins began begun beginning ", " break breaks broke broken breaking ", " build builds built building ",
+    " catch catches caught catching ", " choose chooses chose chosen choosing ", " drive drives drove driven driving ", " drink drinks drank drunk drinking ", " fall falls fell fallen falling ", " feel feels felt feeling ",
+    " fly flies flew flown flying ", " grow grows grew grown growing ", " hold holds held holding ", " keep keeps kept keeping ", " leave leaves left leaving ", " lose loses lost losing ", " mean means meant meaning ",
+    " meet meets met meeting ", " pay pays paid paying ", " read reads reading ", " ride rides rode ridden riding ", " rise rises rose risen rising ", " sell sells sold selling ", " send sends sent sending ",
+    " show shows showed shown showing ", " sing sings sang sung singing ", " sit sits sat sitting ", " sleep sleeps slept sleeping ", " spend spends spent spending ", " stand stands stood standing ", " steal steals stole stolen stealing ",
+    " swim swims swam swum swimming ", " teach teaches taught teaching ", " throw throws threw thrown throwing ", " wake wakes woke woken waking ", " wear wears wore worn wearing ", " win wins won winning ",
+]
+priv const ARTICLES: str = " a an the "
+priv const PREPOSITIONS: str = " in on at to for of from by with about into onto over under after before since until during between among through as than out off up down в во на за по с со о об про до от из у к для при без через над під із з зі від біля перед між между "
+priv const PRONOUNS: str = " i you he she it we they me him her us them my your his its our their mine yours hers ours theirs this that these those who whom which "
+priv const JOINING: str = " and or but so if then not no there here any some much many few little less more most very too also just what how why when where while because whether "
+/// How people write in chats, on purpose.
+priv const CHAT: str = " pls plz thx ty u ur r im idk idc brb lol lmao omg btw imo tbh ngl rn gonna wanna gotta kinda sorta dunno yeah yep yup nah nope ok okay k cuz cause bro dude hey hi yo ya щас ща норм спс пж плиз че чё чо ок оке дяк спс нзч "
+/// Words that turn a sentence around, written without apostrophes.
+priv const NEGATIONS: str = " not no never nor neither none nobody nothing nowhere cannot dont doesnt didnt cant couldnt wont wouldnt shouldnt mustnt isnt arent wasnt werent havent hasnt hadnt aint не ни нет никто ничего никогда нигде ні ніхто нічого ніколи ніде "
+priv const TWICE: str = " had that very really so ha bye no да нет ну так очень дуже ні ну чуть еле ледь ha haha blah "
+
+priv fn is_in(list: str, word: str) -> bool { word != "" && !word.contains(" ") && list.contains(" $word ") }
+
+priv fn low(text: str) -> str { endless.text.lower(text.replace("’", "'")) }
+
+priv fn is_part(c: u32) -> bool { endless.text.is_letter(c) || endless.text.is_digit(c) }
+
+priv fn split(cs: [u32]) -> Vec<Word> {
+    let found: Vec<Word> = []
+    let i: u64 = 0
+    while i < cs.len() {
+        if !is_part(cs[i]) { i += 1; continue }
+        let to = i + 1
+        while to < cs.len() && (is_part(cs[to]) || (to + 1 < cs.len() && (cs[to] == 0x27 || cs[to] == 0x2019 || cs[to] == '-') && is_part(cs[to + 1]))) { to += 1 }
+        let text = endless.text.from_chars(cs[i..to])
+        found.push(Word { from: i, to, low: low(text), text: move text })
+        i = to
+    }
+    move found
+}
+
+priv fn ends_sentence(c: u32) -> bool { c == '.' || c == '!' || c == '?' || c == 0x2026 || c == 10 || c == 13 }
+
+/// Whether a sentence starts here.
+priv fn starts(cs: [u32], at: u64) -> bool {
+    let i = at
+    while i > 0 && !is_part(cs[i - 1]) { if ends_sentence(cs[i - 1]) { return true }; i -= 1 }
+    i == 0
+}
+
+priv fn breaks(cs: [u32], from: u64, to: u64) -> bool {
+    for c in cs[from..to] { if ends_sentence(c) { return true } }
+    false
+}
+
+// ---- Rules -----------------------------------------------------------------------------------------
+
+/// "i" and "the the". The proofreader knows the harder ones.
+pub fn simple(cs: [u32]) -> Vec<Mistake> {
+    let found: Vec<Mistake> = []
+    let all = split(cs)
+    for i in 0..all.len() {
+        let w: view Word = all[i]
+        if is_in(" i i'm i'll i've i'd ", w.low) && w.text.starts_with("i") {
+            // The letter also stands alone in lists, in file names and between Ukrainian words.
+            let left = i == 0 || (endless.text.script(all[i - 1].text) != 'C' && w.from > 0 && (cs[w.from - 1] == ' ' || cs[w.from - 1] == 10 || endless.text.contains_char("(\"“'*", cs[w.from - 1])))
+            let right = w.to == cs.len() || endless.text.contains_char(" ,!?\n\r", cs[w.to]) || (cs[w.to] == '.' && w.to + 1 == cs.len())
+            let next = i + 1 == all.len() || endless.text.script(all[i + 1].text) != 'C'
+            if left && right && next && (w.from == 0 || i > 0 || cs[w.from - 1] == ' ' || cs[w.from - 1] == 10) {
+                found.push(Mistake { start: w.from, end: w.to, old: w.text.clone(), title: "Capital letter", choices: ["I${w.text[1..]}"] })
+            }
+        }
+        if i > 0 && all[i - 1].low == w.low && w.to - w.from > 1 && !endless.text.is_digit(cs[w.from]) && !is_in(TWICE, w.low) && !is_in(CHAT, w.low) {
+            let gap = all[i - 1].to
+            while gap < w.from && cs[gap] == ' ' { gap += 1 }
+            if gap == w.from { found.push(Mistake { start: all[i - 1].from, end: w.to, old: endless.text.from_chars(cs[all[i - 1].from..w.to]), title: "Repeated word", choices: [all[i - 1].text.clone()] }) }
+        }
+    }
+    move found
+}
+
+/// A place the proofreader found. A comma has no width, so the word before it stands for it.
+pub fn of_flaw(f: endless.proofreader.Flaw, cs: [u32]) -> Option<Mistake> {
+    if f.choices.len() == 0 { return .None }
+    if f.kind == .Comma {
+        let from = f.start
+        while from > 0 && (is_part(cs[from - 1]) || cs[from - 1] == 0x27 || cs[from - 1] == 0x2019 || cs[from - 1] == '-') { from -= 1 }
+        if from == f.start { return .None }
+        let old = endless.text.from_chars(cs[from..f.start])
+        return .Some(Mistake { start: from, end: f.start, title: "Missing comma", choices: ["$old,"], old: move old })
+    }
+    let title = if f.kind == .Layout { "Wrong keyboard layout" } else if f.kind == .MixedUp { "Mixed-up words" } else { "Spelling mistake" }
+    .Some(Mistake { start: f.start, end: f.end, old: f.old.clone(), title, choices: f.choices.clone(), meant: f.meant.clone() })
+}
+
+// ---- Comparing -------------------------------------------------------------------------------------
+
+/// What a model changed in a text, as far as it looks like a correction. `skip` marks characters that are no text, such as links.
+pub fn compare(cs: [u32], corrected: str, skip: Vec<bool>) -> Vec<Mistake> {
+    let ds = endless.text.chars(corrected)
+    let a = split(cs)
+    let b = split(ds)
+    let found: Vec<Mistake> = []
+    if a.len() == 0 || b.len() == 0 || a.len() > 400 || b.len() > 500 { return move found }
+    // The longest row of words that both have.
+    let wide = b.len() + 1
+    let table = Vec.filled<u32>((a.len() + 1) * wide, 0)
+    for i in 1..a.len() + 1 {
+        for j in 1..b.len() + 1 {
+            table[i * wide + j] = if a[i - 1].low == b[j - 1].low { table[(i - 1) * wide + j - 1] + 1 } else { std.num.max(table[(i - 1) * wide + j], table[i * wide + j - 1]) }
+        }
+    }
+    // Most words have to stay, or it is another text.
+    let same = table[a.len() * wide + b.len()].to_u64()
+    if a.len() - same > std.num.max<u64>(2, a.len() * 2 / 5) { return move found }
+    let pairs: Vec<(u64, u64)> = []
+    let i = a.len()
+    let j = b.len()
+    while i > 0 && j > 0 {
+        if a[i - 1].low == b[j - 1].low { pairs.push((i - 1, j - 1)); i -= 1; j -= 1 }
+        else if table[(i - 1) * wide + j] >= table[i * wide + j - 1] { i -= 1 } else { j -= 1 }
+    }
+    let n = pairs.len()
+    let from_a: u64 = 0
+    let from_b: u64 = 0
+    for step in 0..n + 1 {
+        let to = if step < n { pairs[n - 1 - step] } else { (a.len(), b.len()) }
+        if to.0 > from_a || to.1 > from_b { if changed(cs, ds, a, b, (from_a, to.0), (from_b, to.1), skip) is .Some(m) { found.push(m.clone()) } }
+        if step < n {
+            let x: view Word = a[to.0]
+            let y: view Word = b[to.1]
+            // "monday". A capital at the start of a sentence is a matter of style in a chat.
+            if x.text != y.text && endless.text.is_lower(cs[x.from]) && endless.text.is_upper(ds[y.from]) && !starts(ds, y.from) && !starts(cs, x.from) && !skip[x.from] {
+                found.push(Mistake { start: x.from, end: x.to, old: x.text.clone(), title: "Capital letter", choices: [y.text.clone()] })
+            }
+        }
+        from_a = to.0 + 1
+        from_b = to.1 + 1
+    }
+    move found
+}
+
+priv fn changed(cs: [u32], ds: [u32], a: Vec<Word>, b: Vec<Word>, old: (u64, u64), new: (u64, u64), skip: Vec<bool>) -> Option<Mistake> {
+    let (a0, a1) = old
+    let (b0, b1) = new
+    if a1 - a0 > 4 || b1 - b0 > 5 { return .None }
+    let gone: Vec<str> = []
+    let come: Vec<str> = []
+    for w in a[a0..a1] { gone.push(w.low.clone()) }
+    for w in b[b0..b1] { come.push(w.low.clone()) }
+    for w in gone { if is_in(CHAT, w) { return .None } }
+    let before = if a0 > 0 { a[a0 - 1].low.clone() } else { "" }
+    let title = explain(gone, come, before)
+    if title == "" { return .None }
+    // A word that is missing or too much needs a neighbour to be seen.
+    if a1 == a0 || b1 == b0 {
+        if a1 < a.len() && b1 < b.len() { a1 += 1; b1 += 1 } else if a0 > 0 && b0 > 0 { a0 -= 1; b0 -= 1 } else { return .None }
+    }
+    let from = a[a0].from
+    let to = a[a1 - 1].to
+    if breaks(cs, from, to) || breaks(ds, b[b0].from, b[b1 - 1].to) { return .None }
+    for i in from..to { if skip[i] { return .None } }
+    if from > 0 && endless.text.contains_char("@#/", cs[from - 1]) { return .None }
+    let typed = endless.text.from_chars(cs[from..to])
+    let fresh = endless.text.from_chars(ds[b[b0].from..b[b1 - 1].to])
+    if endless.text.script(typed) != endless.text.script(fresh) { return .None }
+    if endless.text.is_lower(cs[from]) && endless.text.is_upper(ds[b[b0].from]) && starts(ds, b[b0].from) && !is_in(" i i'm i'll i've i'd ", b[b0].low) {
+        let first = endless.text.chars(fresh)
+        fresh = "${endless.text.lower(endless.text.from_chars(first[0..1]))}${endless.text.from_chars(first[1..])}"
+    }
+    if typed.contains("’") { fresh = fresh.replace("'", "’") }
+    if fresh == typed { return .None }
+    .Some(Mistake { start: from, end: to, old: move typed, title: move title, choices: [move fresh] })
+}
+
+priv fn all_in(list: str, words: Vec<str>) -> bool {
+    for w in words { if !is_in(list, w) { return false } }
+    words.len() > 0
+}
+
+priv fn negative(words: Vec<str>) -> bool {
+    for w in words { if is_in(NEGATIONS, w.replace("'", "")) { return true } }
+    false
+}
+
+/// A small word that holds a sentence together, rather than one that says something.
+priv fn is_small(w: str) -> bool {
+    if is_in(ARTICLES, w) || is_in(PREPOSITIONS, w) || is_in(PRONOUNS, w) || is_in(JOINING, w) { return true }
+    for i in 0u64..6 { if is_in(VERBS[i], w) { return true } }
+    endless.text.script(w) == 'C' && endless.text.count(w) <= 3
+}
+
+/// In a few words, or "" when it is no correction but another way to say it.
+pub fn explain(gone: Vec<str>, come: Vec<str>, before: str) -> str {
+    // "she can to help you" is not "she can't help you". A model that adds or takes away a "not" changes what the person
+    // says, and it is easy to send without noticing. Only a space, as in "незнаю", may change.
+    if negative(gone) != negative(come) && std.text.join(gone, "").replace("'", "") != std.text.join(come, "").replace("'", "") { return "" }
+    if gone.len() == 0 {
+        if all_in(ARTICLES, come) { return "Missing article" }
+        for w in come { if !is_small(w) { return "" } }
+        return if come.len() > 2 { "" } else { "Missing word" }
+    }
+    if come.len() == 0 {
+        if all_in(ARTICLES, gone) { return "Unneeded article" }
+        for w in gone { if !is_small(w) { return "" } }
+        return if gone.len() > 2 { "" } else { "Unneeded word" }
+    }
+    let was = std.text.join(gone, " ")
+    let now = std.text.join(come, " ")
+    if was.replace("'", "") == now.replace("'", "") { return "Apostrophe" }
+    if was.replace(" ", "").replace("-", "") == now.replace(" ", "").replace("-", "") { return if now.contains("-") { "Hyphen" } else if gone.len() > come.len() { "Written as one word" } else { "Written as separate words" } }
+    if all_in(ARTICLES, gone) && all_in(ARTICLES, come) { return "Wrong article" }
+    for x in gone { for y in come {
+        if x == y { continue }
+        let kind = related(x, y, before)
+        if kind != "" { return move kind }
+    } }
+    let small = true
+    for w in gone { if !is_small(w) { small = false } }
+    for w in come { if !is_small(w) { small = false } }
+    if small {
+        if all_in(PRONOUNS, gone) && all_in(PRONOUNS, come) { return "Wrong pronoun" }
+        if all_in(PREPOSITIONS, gone) && all_in(PREPOSITIONS, come) { return "Wrong preposition" }
+        return if gone.len() + come.len() > 4 { "" } else { "Wrong word" }
+    }
+    // "loose" and "lose".
+    if gone.len() == 1 && come.len() == 1 && endless.text.count(was) > 3 && slips(was, now) <= 2 && was.starts_with(endless.text.from_chars([endless.text.first(now)])) { return "Wrong word" }
+    ""
+}
+
+/// Two forms of one word, or "".
+priv fn related(x: str, y: str, before: str) -> str {
+    for group in VERBS { if is_in(group, x) && is_in(group, y) { return "Wrong verb form" } }
+    let a = endless.text.chars(x)
+    let b = endless.text.chars(y)
+    let same: u64 = 0
+    while same < a.len() && same < b.len() && a[same] == b[same] { same += 1 }
+    let longer = std.num.max(a.len(), b.len())
+    if endless.text.script(x) == 'C' { return if same >= 3 && same * 2 >= longer { "Wrong form of the word" } else { "" } }
+    if same < 2 || !same_stem(x, y) { return "" }
+    if x.ends_with("ed") || x.ends_with("ing") || y.ends_with("ed") || y.ends_with("ing") { return "Wrong verb form" }
+    if is_in(" i you he she it we they who that this to don't doesn't didn't can will would could should must ", before) { "Wrong verb form" } else { "Singular or plural" }
+}
+
+/// Whether two words can be forms of one: "stopped" and "stops", "needs" and "need".
+priv fn same_stem(x: str, y: str) -> bool {
+    let all = stems(y)
+    for one in stems(x) { if endless.engine.contains(all, one) { return true } }
+    false
+}
+
+priv fn stems(w: str) -> Vec<str> {
+    let found: Vec<str> = [bare(w)]
+    for (ending) in ["ing", "ies", "ied", "es", "ed", "s"] {
+        if !w.ends_with(ending) || w.len() < ending.len() + 2 { continue }
+        let s = "${w[..w.len() - ending.len()]}${if ending.starts_with("ie") { "y" } else { "" }}"
+        if endless.text.has_any(s, "aeiouy") { found.push(bare(s)) }
+    }
+    move found
+}
+
+/// Without a silent "e" or a doubled letter at the end.
+priv fn bare(w: str) -> str {
+    let s = w.clone()
+    if s.ends_with("e") && s.len() > 2 { s = s[..s.len() - 1].clone() }
+    let cs = endless.text.chars(s)
+    if cs.len() > 3 && cs[cs.len() - 1] == cs[cs.len() - 2] { s = endless.text.from_chars(cs[0..cs.len() - 1]) }
+    move s
+}
+
+/// How many letters have to change.
+priv fn slips(x: str, y: str) -> u64 {
+    let a = endless.text.chars(x)
+    let b = endless.text.chars(y)
+    let row: Vec<u64> = []
+    for j in 0..b.len() + 1 { row.push(j) }
+    for i in 1..a.len() + 1 {
+        let corner = row[0]
+        row[0] = i
+        for j in 1..b.len() + 1 {
+            let above = row[j]
+            row[j] = std.num.min(std.num.min(above, row[j - 1]) + 1, corner + if a[i - 1] == b[j - 1] { 0 } else { 1 })
+            corner = above
+        }
+    }
+    row[b.len()]
+}
+
+// ---- Putting together ------------------------------------------------------------------------------
+
+/// What the rules found and what the model found, in the order of the text and without overlaps.
+pub fn merge(rules: Vec<Mistake>, model: Vec<Mistake>) -> Vec<Mistake> {
+    let all: Vec<Mistake> = []
+    for r in rules { if !all.any({ m => m.start < r.end && r.start < m.end }) { all.push(r.clone()) } }
+    for m in model {
+        // Both agree about the place, and the model has read the whole sentence.
+        if all.find_index({ r => r.start == m.start && r.end == m.end }) is .Some(i) {
+            let choices = m.choices.clone()
+            let meant = m.choices.clone()
+            for c in 0..all[i].choices.len() {
+                if all[i].choices[c] == m.choices[0] { if c < all[i].meant.len() { meant[0] = all[i].meant[c].clone() }; continue }
+                choices.push(all[i].choices[c].clone())
+                meant.push(if c < all[i].meant.len() { all[i].meant[c].clone() } else { all[i].choices[c].clone() })
+            }
+            if all[i].meant.len() > 0 { all[i].meant = move meant }
+            all[i].choices = move choices
+            continue
+        }
+        let outside = all.any({ r => r.start < m.end && m.start < r.end && !(m.start <= r.start && r.end <= m.end) })
+        if outside { continue }
+        all.retain { r => !(m.start <= r.start && r.end <= m.end) }
+        all.push(m.clone())
+    }
+    all.sort_by { (a: Mistake, b: Mistake) -> Ordering => if a.start < b.start { .Less } else { .Greater } }
+    move all
+}
+
+/// Moves what was found in a text to the text it became, leaving out what was changed.
+pub fn carry(found: Vec<Mistake>, old: [u32], new: [u32]) -> Vec<Mistake> {
+    let start: u64 = 0
+    while start < old.len() && start < new.len() && old[start] == new[start] { start += 1 }
+    let end: u64 = 0
+    while end < old.len() - start && end < new.len() - start && old[old.len() - 1 - end] == new[new.len() - 1 - end] { end += 1 }
+    let kept: Vec<Mistake> = []
+    for m in found {
+        if m.end < start || (m.end == start && start == old.len() && (new.len() == start || !is_part(new[start]))) { kept.push(m.clone()) }
+        else if m.start > old.len() - end { let one = m.clone(); one.start = m.start + new.len() - old.len(); one.end = m.end + new.len() - old.len(); kept.push(move one) }
+    }
+    move kept
+}
+
+/// The lines of a text, and the sentences of long lines, each small enough for one question.
+pub fn pieces(cs: [u32]) -> Vec<endless.pairs.Span> {
+    let found: Vec<endless.pairs.Span> = []
+    let from: u64 = 0
+    for i in 0..cs.len() + 1 {
+        let ends = i == cs.len() || cs[i] == 10 || cs[i] == 13
+        let long = !ends && i - from > 300 && cs[i] == ' ' && ends_sentence(cs[i - 1])
+        if !ends && !long { continue }
+        if i > from { found.push(endless.pairs.Span { from, to: i }) }
+        from = i + 1
+    }
+    move found
+}
+
+/// Whether there is enough of a sentence to ask a model about.
+pub fn worth_asking(cs: [u32]) -> bool { cs.len() <= 1500 && split(cs).len() >= 3 }

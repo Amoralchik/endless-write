@@ -1,0 +1,103 @@
+/// What counts as a mistake, and what it is called: `blood test app/grammar_tests.blood`.
+namespace endless.grammar
+
+priv fn show(all: Vec<Mistake>) -> str {
+    let out: Vec<str> = []
+    for m in all { out.push("${m.title}: ${m.old} > ${m.choices[0]}") }
+    std.text.join(out, "; ")
+}
+
+priv fn differ(old: str, new: str) -> str {
+    let cs = endless.text.chars(old)
+    for m in compare(cs, new, Vec.filled<bool>(cs.len() + 1, false)) { assert endless.text.from_chars(cs[m.start..m.end]) == m.old }
+    show(compare(cs, new, Vec.filled<bool>(cs.len() + 1, false)))
+}
+
+test "wrong forms are named" {
+    assert differ("i just text a bunch of messages and wait", "I just texted a bunch of messages and wait.") == "Wrong verb form: text > texted"
+    assert differ("He go to school every day and she don't like it", "He goes to school every day and she doesn't like it") == "Wrong verb form: go > goes; Wrong verb form: don't > doesn't"
+    assert differ("I have seen him yesterday at the office", "I saw him yesterday at the office") == "Wrong verb form: have seen > saw"
+    assert differ("we needs more informations about it", "we need more information about it") == "Wrong verb form: needs > need; Singular or plural: informations > information"
+    assert differ("купил много вкусная еда в магазине", "купил много вкусной еды в магазине") == "Wrong form of the word: вкусная еда > вкусной еды"
+    assert differ("він дуже цікава, цей фільм", "він дуже цікавий, цей фільм") == "Wrong form of the word: цікава > цікавий"
+}
+
+test "missing and extra words come with a neighbour" {
+    assert differ("I went to store with my friend", "I went to the store with my friend") == "Missing article: store > the store"
+    assert differ("she is more taller than her brother", "she is taller than her brother") == "Unneeded word: more taller > taller"
+    assert differ("what are you waiting", "what are you waiting for") == "Missing word: waiting > waiting for"
+}
+
+test "small words" {
+    assert differ("I am good in chess and a apple", "I am good at chess and an apple") == "Wrong preposition: in > at; Wrong article: a > an"
+    assert differ("its broken since monday", "it's broken since Monday") == "Apostrophe: its > it's; Capital letter: monday > Monday"
+    assert differ("I see him alot in town", "I see him a lot in town") == "Written as separate words: alot > a lot"
+}
+
+test "style is left alone" {
+    assert differ("yeah sounds good, see you tomorrow then", "Yeah, sounds good. See you tomorrow then.") == ""
+    assert differ("can you check it pls", "Can you check it, please?") == ""
+    assert differ("this is a big house for us", "this is a spacious house for us") == ""
+    assert differ("he is here and we go home", "Everyone has already arrived so let us leave now") == ""
+    assert differ("я скоро буду дома", "I will be home soon") == ""
+}
+
+test "a not is never added or taken away" {
+    assert differ("she can to help you", "she can't help you") == ""
+    assert differ("I do know the answer here", "I do not know the answer here") == ""
+    assert differ("we never went there before", "we went there before") == ""
+    assert differ("я знаю что делать", "я не знаю что делать") == ""
+    assert differ("я знаю як це зробити", "я не знаю як це зробити") == ""
+    assert differ("I dont know what to do", "I don't know what to do") == "Apostrophe: dont > don't"
+    assert differ("я незнаю что делать", "я не знаю что делать") == "Written as separate words: незнаю > не знаю"
+    assert differ("he don't like it at all", "he doesn't like it at all") == "Wrong verb form: don't > doesn't"
+}
+
+test "links are skipped" {
+    let cs = endless.text.chars("see text here now")
+    let skip = Vec.filled<bool>(cs.len() + 1, false)
+    for i in 4u64..8 { skip[i] = true }
+    assert compare(cs, "see texts here now", skip).len() == 0
+}
+
+test "simple rules" {
+    assert show(simple(endless.text.chars("well i think i'm the the best"))) == "Capital letter: i > I; Capital letter: i'm > I'm; Repeated word: the the > the"
+    assert show(simple(endless.text.chars("i just text"))) == "Capital letter: i > I"
+    for fine in ["він i вона", "file.i x", "I had had it", "that that is", "10 10", "no no", "i.e. this", "i/o"] { assert show(simple(endless.text.chars(fine))) == "" }
+}
+
+test "a comma belongs to the word before it" {
+    let cs = endless.text.chars("я думаю что так")
+    let m = of_flaw(endless.proofreader.Flaw { kind: .Comma, start: 7, end: 7, old: "", choices: [","] }, cs) ?? { assert false; return }
+    assert show([m.clone()]) == "Missing comma: думаю > думаю," && m.start == 2 && m.end == 7
+}
+
+priv fn one(start: u64, end: u64, old: str, choices: Vec<str>) -> Mistake { Mistake { start, end, old: old.clone(), title: "T", choices: choices.clone() } }
+
+test "two opinions about one place" {
+    let rule = one(0, 4, "recv", ["receive", "relieve"])
+    rule.meant = ["receive", "relieve"]
+    let all = merge([move rule, one(10, 12, "is", ["it"])], [one(0, 4, "recv", ["relieve"]), one(8, 12, "a is", ["are"])])
+    assert all.len() == 2
+    assert std.text.join(all[0].choices, ",") == "relieve,receive" && std.text.join(all[0].meant, ",") == "relieve,receive"
+    assert all[1].old == "a is"
+}
+
+test "marks move along while the text changes" {
+    let old = endless.text.chars("he go home now it go")
+    let found: Vec<Mistake> = [one(3, 5, "go", ["goes"]), one(18, 20, "go", ["goes"])]
+    let after = carry(found, old, endless.text.chars("he go home right now it go"))
+    assert after.len() == 2 && after[0].start == 3 && after[1].start == 24
+    assert carry(found, old, endless.text.chars("he goes home now it go")).len() == 1
+    assert carry(found, old, endless.text.chars("he go home now it goe")).len() == 1
+    assert carry(found, old, endless.text.chars("he go home now it go ok")).len() == 2
+}
+
+test "long texts are cut at sentences" {
+    let cs = endless.text.chars("one two\r\n\nthree")
+    let p = pieces(cs)
+    assert p.len() == 2 && p[1].from == 10 && p[1].to == 15
+    let long = ""
+    for _ in 0..40 { long.push("This is a sentence. ") }
+    assert pieces(endless.text.chars(long)).len() == 3
+}

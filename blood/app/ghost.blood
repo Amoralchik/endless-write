@@ -1,0 +1,191 @@
+/// Autocomplete: the rest of the sentence in grey after the caret. A model on this computer writes it, see
+/// `endless.predictor`. This part decides what to ask, how much of the answer to believe, and what is left of it while
+/// the user types on.
+namespace endless.ghost
+
+/// Letters that have to be there before the caret's word. After less, anything could follow.
+priv const ENOUGH: u64 = 3
+/// The least chance for one more word, and for all of them together.
+priv const WORD: f64 = 0.10
+priv const ALL: f64 = 0.02
+/// Fewer letters are quicker typed than read.
+priv const WORTH: u64 = 2
+/// Characters before the caret that have to match.
+priv const MATCH: u64 = 60
+
+/// What is on the screen, for the keys and for drawing.
+@derive(Eq)
+pub struct Ghost {
+    /// Not typed yet.
+    pub text: str
+    /// Typed since `place` was found out: the text starts this much further right.
+    pub typed: str = ""
+    pub place: Place = Place {}
+}
+
+/// Where the caret is, and how the text before it looks.
+@derive(Eq)
+pub struct Place {
+    pub caret: endless.offer.Spot = endless.offer.Spot {}
+    /// The right edge of the text box.
+    pub right: i64 = 0
+    /// Some text before the caret, and how wide the app draws it, or 0.
+    pub sample: str = ""
+    pub wide: i64 = 0
+    pub font: str = ""
+}
+
+/// The question to the model: it goes on after `before`, and has to begin with `start`.
+@derive(Eq)
+pub struct Question { pub before: str, pub start: str }
+
+/// `.None` when there is too little to go on.
+pub fn question(line: str) -> Option<Question> {
+    let cs = endless.text.chars(line)
+    let at = cs.len()
+    while at > 0 && cs[at - 1] != ' ' { at -= 1 }
+    let start = " ${endless.text.from_chars(cs[at..])}"
+    while at > 0 && cs[at - 1] == ' ' { at -= 1 }
+    let letters: u64 = 0
+    for c in cs[0..at] { if endless.text.is_letter(c) { letters += 1 } }
+    if letters < ENOUGH { return .None }
+    // Half a name, a number or an address is nothing a model can finish.
+    for c in endless.text.chars(start[1..]) { if !endless.pairs.is_part(c) { return .None } }
+    .Some(Question { before: endless.text.from_chars(cs[0..at]), start: move start })
+}
+
+/// The same question after more was typed, so that an answer on its way is not lost.
+pub fn Question.after(q: Question, more: str) -> Question { Question { before: q.before.clone(), start: "${q.start}$more" } }
+
+/// What was typed since the line was `line`. `.None` when it does not go on from there.
+pub fn since(line: str, now: str) -> Option<str> {
+    // The front of a long line gets lost while typing.
+    let end = endless.text.tail(line, MATCH)
+    let cs = endless.text.chars(now)
+    for n in 0..std.num.min(cs.len(), MATCH) + 1 {
+        if endless.text.from_chars(cs[0..cs.len() - n]).ends_with(end) { return .Some(endless.text.from_chars(cs[cs.len() - n..])) }
+    }
+    .None
+}
+
+/// A piece of the answer, and the logarithm of its chance.
+pub struct Piece { pub text: str, pub chance: f64 }
+
+pub struct Belief {
+    /// What to show after what was typed, or "".
+    pub text: str
+    /// More of the answer would change nothing.
+    pub done: bool
+}
+
+/// How much of the answer to believe. `over`: nothing more will come, so the last word is whole.
+/// The chance of the word that was begun already says nothing, because the model did not choose its beginning:
+/// `known` tells whether such a word exists.
+pub fn believe(q: Question, pieces: [Piece], over: bool, known: |str| -> bool) -> Belief {
+    let cs: Vec<u32> = []
+    let chances: Vec<f64> = []
+    for p in pieces {
+        // The chance of a piece counts once, at its first character.
+        let first = true
+        for c in endless.text.chars(p.text) { cs.push(c); chances.push(if first { p.chance } else { 0.0 }); first = false }
+    }
+    let typed = endless.text.chars(q.start)
+    if cs.len() < typed.len() { return Belief { text: "", done: over } }
+    for i in 0..typed.len() { if cs[i] != typed[i] { return Belief { text: "", done: true } } }
+    let good = typed.len()
+    let at = typed.len()
+    let all = 0.0
+    let done = false
+    // Whole words may have been typed since it was asked. Only the last one can be unfinished.
+    let last = typed.len() - 1
+    while last > 0 && typed[last] != ' ' { last -= 1 }
+    if at > last + 1 {
+        while at < cs.len() && endless.pairs.is_part(cs[at]) { at += 1 }
+        if at == cs.len() && !over { return Belief { text: "", done: false } }
+        if !known(endless.text.from_chars(cs[last + 1..at])) { return Belief { text: "", done: true } }
+        good = at
+    } else { at = last }
+    while at < cs.len() {
+        let c = cs[at]
+        if endless.text.contains_char(".!?…", c) {
+            // The sentence ends here.
+            if chances[at] + all >= std.f64.ln(ALL) && chances[at] >= std.f64.ln(WORD) {
+                let end = at
+                while end < cs.len() && endless.text.contains_char(".!?…", cs[end]) { end += 1 }
+                if end == cs.len() && !over { break }
+                good = end
+            }
+            done = true
+            break
+        }
+        // One word with what is in front of it.
+        let end = at
+        let word = 0.0
+        if c == ',' { word += chances[end]; end += 1 }
+        if end < cs.len() && cs[end] == ' ' { word += chances[end]; end += 1 }
+        let from = end
+        while end < cs.len() && (endless.pairs.is_part(cs[end]) || (cs[end] == '-' && end > from)) { word += chances[end]; end += 1 }
+        if end == cs.len() && !over { break } // It may go on.
+        all += word
+        // Numbers, code and the like are only made up.
+        if end == from || word < std.f64.ln(WORD) || all < std.f64.ln(ALL) { done = true; break }
+        good = end
+        at = end
+    }
+    let text = endless.text.from_chars(cs[typed.len()..std.num.max(good, typed.len())])
+    let letters: u64 = 0
+    for c in endless.text.chars(text) { if endless.text.is_letter(c) { letters += 1 } }
+    if letters < WORTH { text = "" }
+    Belief { text: move text, done: done || over }
+}
+
+/// What is left of `text`, which was meant to follow `line`, now that the line is `now`. `.None` when something else was
+/// typed, or all of it.
+pub fn rest(line: str, text: str, now: str) -> Option<str> {
+    // The front of a long line gets lost while typing.
+    let end = endless.text.tail(line, MATCH)
+    let cs = endless.text.chars(text)
+    for n in 0..cs.len() {
+        if now.ends_with("$end${endless.text.from_chars(cs[0..n])}") { return .Some(endless.text.from_chars(cs[n..])) }
+    }
+    .None
+}
+
+/// As many whole words as fit before the right edge, judged by how wide the text before them is.
+pub fn fitting(text: str, p: Place) -> str {
+    let n = endless.text.count(p.sample)
+    let each = if p.wide > 0 && n > 0 { p.wide.to_f64() / n.to_f64() } else { p.caret.height.to_f64() * 0.42 }
+    let room = (p.right - p.caret.x).to_f64()
+    let cs = endless.text.chars(text)
+    let fits = cs.len()
+    while fits > 0 && fits.to_f64() * each > room { fits -= 1 }
+    if fits == cs.len() { return text.clone() }
+    while fits > 0 && cs[fits] != ' ' { fits -= 1 }
+    let out = endless.text.from_chars(cs[0..fits])
+    if out.trim() == "" { "" } else { move out }
+}
+
+/// The key that takes it. Settings where words are taken without Tab leave Tab free for this.
+pub fn takes(accept: str, vk: i64, ctrl: bool) -> bool {
+    if accept == "right" || accept == "ctrl-space" { return endless.settings.accepts(accept, vk, ctrl, false) }
+    vk == 0x09 && !ctrl
+}
+
+pub fn label(accept: str) -> str { if accept == "right" || accept == "ctrl-space" { endless.settings.accept_label(accept, false) } else { "Tab" } }
+
+/// The rule llama.cpp has to follow: what was typed, and then anything on the same line.
+pub fn grammar(start: str) -> str { "root ::= \"${start.replace("\\", "\\\\").replace("\"", "\\\"")}\" [^\\n]*" }
+
+/// Reads one line of the stream of llama.cpp.
+pub fn read(line: str) -> Option<Piece> {
+    if !line.starts_with("data:") { return .None }
+    let all: std.json.Value = std.json.Value.parse(line[5..].trim()) catch { _ => return .None }
+    let .Some(content) = all.get_view("content") else { return .None }
+    let chance = 0.0
+    if all.get_view("completion_probabilities") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(one) { if one.get_view("logprob") is .Some(n) { chance += n.as_f64() ?? -100.0 } }
+        }
+    }
+    .Some(Piece { text: content.as_str() ?? "", chance })
+}

@@ -26,7 +26,13 @@ pub struct Settings {
     pub punctuate: bool = true
     pub arrows: bool = false
     pub mixups: bool = true
+    /// Underline mistakes in the text box.
+    pub underline: bool = true
+    /// Also those that only a model on this computer finds.
+    pub grammar: bool = true
     pub next_word: bool = true
+    /// Show how the sentence may go on, in grey after the caret. Needs the local model.
+    pub autocomplete: bool = false
     pub games: bool = true
     /// Tell screen readers about the suggestions.
     pub announce: bool = true
@@ -39,7 +45,7 @@ pub struct Settings {
     pub theme: str = "windows"
     pub colour: str = "violet"
     pub keys: Vec<endless.hotkey.HotKey> = []
-    pub ai_service: str = "anthropic"
+    pub ai_service: str = "local"
     pub ai_address: str = ""
     pub ai_file: str = ""
     pub ai_other: str = ""
@@ -91,7 +97,10 @@ pub fn Settings.take_lines(mut s: Settings, text: str) {
         else if name == "punctuation" { s.punctuate = on }
         else if name == "arrows" { s.arrows = on }
         else if name == "mixed-up-words" { s.mixups = on }
+        else if name == "underline-mistakes" { s.underline = on }
+        else if name == "check-grammar" { s.grammar = on }
         else if name == "next-word" { s.next_word = on }
+        else if name == "autocomplete" { s.autocomplete = on }
         else if name == "pause-in-games" { s.games = on }
         else if name == "announce" { s.announce = on }
         else if name == "local-model" { s.local_model = on }
@@ -158,7 +167,10 @@ pub fn Settings.lines(s: Settings, private: bool) -> Vec<str> {
     out.push("accept=${s.accept}")
     out.push("arrows=${yes_no(s.arrows)}")
     out.push("mixed-up-words=${yes_no(s.mixups)}")
+    out.push("underline-mistakes=${yes_no(s.underline)}")
+    out.push("check-grammar=${yes_no(s.grammar)}")
     out.push("next-word=${yes_no(s.next_word)}")
+    out.push("autocomplete=${yes_no(s.autocomplete)}")
     out.push("pause-in-games=${yes_no(s.games)}")
     out.push("announce=${yes_no(s.announce)}")
     if private {

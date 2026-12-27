@@ -303,7 +303,7 @@ priv fn State.look_at_answer(mut s: State) needs { std.sys.Fs, endless.win.Win }
     if sofar != s.result { s.result = move sofar; endless.win.Win.box_put(s.title, s.result, 0) }
     if !now.done {
         let slow = endless.win.Win.ticks() - s.since > 5000 && (match s.known { .Some(m) => m.always, .None => false })
-        s.note = "${if s.result != "" { "Writing…" } else { s.waiting() }}${s.seconds()}${if slow { ". This model always thinks first. Settings, AI rewriting has quicker ones." } else { "" }}"
+        s.note = "${if s.result != "" { "Writing…" } else { s.waiting() }}${s.seconds()}${if slow { ". This model always thinks first. Settings, AI models has quicker ones." } else { "" }}"
         s.call = .Some(move now)
         return
     }

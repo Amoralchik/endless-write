@@ -7,12 +7,16 @@ priv const LONGEST_SHOWN: u64 = 44
 /// Milliseconds the strip may wait for the local model.
 priv const PATIENCE: i64 = 60
 priv const MS: u64 = 1000000
+/// Milliseconds without a key press before the model goes on with the sentence.
+priv const PAUSE: i64 = 60
 
 /// News for the thread that answers for the keys, see `endless.desk`.
 pub enum Reply {
     Show(Option<endless.offer.Offer>)
     Learn(i64, str, bool)
     Distrust(i64)
+    /// The rest of the sentence for this version, or none.
+    Ghost(i64, Option<endless.ghost.Ghost>)
     /// Fix this without asking.
     Correct(endless.offer.Offer)
     FixAgain(str)
@@ -20,6 +24,8 @@ pub enum Reply {
     App(str)
     /// Programs that do a similar job are running.
     Rivals(Vec<endless.rivals.Rival>)
+    /// News from the marks in the text box, see `endless.marks`.
+    Pass(endless.desk.Ask)
     /// Everything is saved.
     Done
 }
@@ -49,9 +55,22 @@ pub struct Advisor {
     showing: bool = false
     model: endless.predictor.Predictor
     learned_at: u64 = 0
+    // Autocomplete: the text before the caret, what is meant to follow it, and when to do the next thing about it.
+    now: Option<endless.typing.Snapshot> = .None
+    asked: Option<endless.ghost.Question> = .None
+    /// The line when that was asked. The user may have typed on since.
+    asked_line: str = ""
+    ghost: str = ""
+    ghost_line: str = ""
+    ghost_due: i64 = 0
+    /// When to look where the caret is.
+    place_due: i64 = 0
+    misses: u64 = 0
+    /// Apps and reasons that are in the log already.
+    placeless: Vec<str> = []
 }
 
-priv fn Places.languages(p: Places, s: endless.settings.Settings) -> str needs { std.sys.Fs } {
+pub fn Places.languages(p: Places, s: endless.settings.Settings) -> str needs { std.sys.Fs } {
     let out = std.text.join(s.languages_off, " ")
     for l in endless.packs.all() {
         let packs = p.file("languages")
@@ -95,13 +114,14 @@ pub fn Advisor.run(mut a: Advisor, asks: std.sync.Channel<endless.desk.Ask>, rep
         let next: Option<endless.desk.Ask> = .None
         while true {
             // The model may need something sooner.
-            let some = std.num.min(patience, a.model.pace() * MS)
+            let some = std.num.min(patience, std.num.min(a.model.pace(), a.ghost_pace()) * MS)
             match asks.recv_timeout(some) {
                 .Ok(ask) => { next = .Some(ask.clone()); break }
                 .Err(.Timeout) => {}
                 .Err(.Closed) => return
             }
             a.model.step()
+            a.step_ghost(replies)
             patience -= some
             if patience == 0 { break }
         }
@@ -119,12 +139,13 @@ pub fn Advisor.run(mut a: Advisor, asks: std.sync.Channel<endless.desk.Ask>, rep
                 .Undone(word) => { let _ = a.engine.store.typos.forget(word); a.engine.store.kept.add(word) }
                 .Added(word) => a.engine.store.add(word)
                 .Hidden => { a.showing = false }
+                .NoGhost => a.forget_ghost()
                 .Reload => a.reload(replies)
                 .Quit => { a.model.stop(); a.engine.store.phrases.flush(); tell(replies, .Done); return }
             }
             next = match asks.try_recv() { .Ok(more) => .Some(more.clone()), .Err(_) => .None }
         }
-        if latest is .Some(s) { a.look(s, replies) }
+        if latest is .Some(s) { a.follow_ghost(s); a.look(s, replies); a.want_ghost(s) }
         else if quiet && a.showing { a.follow(replies) }
         else if quiet { a.engine.store.phrases.flush() }
     }
@@ -167,6 +188,10 @@ priv fn Advisor.follow(mut a: Advisor, replies: std.sync.Channel<Reply>) needs {
 priv fn Advisor.reload(mut a: Advisor, replies: std.sync.Channel<Reply>) needs { std.sys.Fs, endless.win.Win } {
     let _ = a.settings.reload()
     let _ = a.shortcuts.reload()
+    // The app may be one without suggestions now.
+    a.trusted = -1
+    if a.ghost != "" { a.show_ghost(.None, replies) }
+    a.forget_ghost()
     a.model.apply(a.settings)
     let kept = a.engine.store.kept.words.clone()
     a.engine.store.reload()
@@ -186,6 +211,129 @@ priv fn Advisor.reload(mut a: Advisor, replies: std.sync.Channel<Reply>) needs {
 priv fn Advisor.study(mut a: Advisor, l: endless.typing.Lesson) needs { endless.win.Win } {
     if l.epoch != a.trusted || l.epoch == a.refused { return }
     if l.counting { a.engine.count_unknown(l.text, l.from, l.layout) } else { a.engine.learn_phrases(l.text, l.from, l.layout) }
+}
+
+// ---- Autocomplete ----------------------------------------------------------------------------------
+
+priv fn Advisor.forget_ghost(mut a: Advisor) needs { endless.win.Win } {
+    a.model.stop_writing()
+    a.now = .None
+    a.asked = .None
+    a.ghost = ""
+    a.ghost_due = 0
+    a.misses = 0
+}
+
+/// Milliseconds until `step_ghost` has something to do.
+priv fn Advisor.ghost_pace(a: Advisor) -> u64 needs { endless.win.Win } {
+    if a.ghost_due == 0 { return 5000 }
+    std.num.max(10, std.num.min(400, a.ghost_due - endless.win.Win.ticks())).to_u64()
+}
+
+/// Something was typed: keeps the grey text if it still fits, or the answer that is on its way, and lets go of both if not.
+priv fn Advisor.follow_ghost(mut a: Advisor, s: endless.typing.Snapshot) needs { endless.win.Win } {
+    let same = match a.now { .Some(old) => old.epoch == s.epoch && s.known && !s.inside_word, .None => false }
+    let left: Option<str> = if same && a.ghost != "" { endless.ghost.rest(a.ghost_line, a.ghost, s.line) } else { .None }
+    match left {
+        .Some(text) => { a.ghost = text.clone(); a.ghost_line = s.line.clone(); a.now = .Some(s.clone()) }
+        .None => {
+            // The model may be writing just what is being typed. `step_ghost` finds out.
+            if same && a.model.is_writing() && endless.ghost.since(a.asked_line, s.line) is .Some(_) {
+                if a.ghost != "" { a.ghost = "" }
+                a.now = .Some(s.clone())
+            } else { a.forget_ghost() }
+        }
+    }
+}
+
+/// Plans to ask the model, if this is a text it may see.
+priv fn Advisor.want_ghost(mut a: Advisor, s: endless.typing.Snapshot) needs { endless.win.Win } {
+    if s.version != endless.win.Win.version() { return }
+    let correcting = match a.offer { .Some(o) => a.showing && o.forbids(a.settings.accept), .None => false }
+    if !a.settings.autocomplete || !a.settings.local_model || !s.known || s.inside_word || correcting || a.trusted != s.epoch || a.refused == s.epoch {
+        a.forget_ghost()
+        return
+    }
+    // Still there: the app needs a moment to draw the letter, then the text moves to the new place of the caret.
+    let time = endless.win.Win.ticks()
+    if a.ghost != "" { a.place_due = time + 40; a.ghost_due = if a.model.is_writing() { time } else { a.place_due }; a.misses = 0; return }
+    if a.model.is_writing() { a.ghost_due = time; return }
+    a.plan_ghost(s, PAUSE)
+}
+
+priv fn Advisor.plan_ghost(mut a: Advisor, s: endless.typing.Snapshot, pause: i64) needs { endless.win.Win } {
+    a.asked = endless.ghost.question(s.line)
+    if a.asked is .None { a.forget_ghost(); return }
+    a.asked_line = s.line.clone()
+    a.now = .Some(s.clone())
+    a.misses = 0
+    a.ghost_due = endless.win.Win.ticks() + pause
+}
+
+/// Asks, listens or looks where the caret is, whatever is next.
+priv fn Advisor.step_ghost(mut a: Advisor, replies: std.sync.Channel<Reply>) needs { std.sys.Fs, std.sys.Clock, endless.win.Win } {
+    let .Some(s) = a.now.clone() else { return }
+    let time = endless.win.Win.ticks()
+    if a.ghost_due == 0 || time < a.ghost_due || s.version != endless.win.Win.version() { return }
+    if a.model.written() is .Some(got) {
+        let .Some(asked) = a.asked.clone() else { a.forget_ghost(); return }
+        let typed = endless.ghost.since(a.asked_line, s.line) ?? ""
+        let belief = endless.ghost.believe(asked.after(typed), got.0, got.1) { word => a.engine.knows(word) }
+        // Words show as soon as they are sure, and more may follow.
+        if belief.text != a.ghost && belief.text.starts_with(a.ghost) {
+            a.ghost = belief.text.clone()
+            a.ghost_line = s.line.clone()
+            a.place_due = time
+        }
+        if belief.done {
+            a.model.stop_writing()
+            if a.ghost == "" {
+                // It expected something else than what was typed since.
+                if typed != "" { a.plan_ghost(s, 0) } else { a.forget_ghost() }
+                return
+            }
+        }
+    } else if a.ghost == "" {
+        let .Some(q) = a.asked.clone() else { return }
+        if a.model.free() { a.model.write(q) }
+        a.ghost_due = time + 20
+        return
+    }
+    if a.ghost != "" && time >= a.place_due { a.place_ghost(s, replies) }
+    if a.ghost_due != 0 { a.ghost_due = if a.model.is_writing() { time + 20 } else { a.place_due } }
+}
+
+priv fn Advisor.show_ghost(a: Advisor, ghost: Option<endless.ghost.Ghost>, replies: std.sync.Channel<Reply>) needs { endless.win.Win } {
+    if a.now.clone() is .Some(s) { tell(replies, .Ghost(s.version, ghost.clone())) }
+}
+
+/// Shows the text at the caret, or takes it away when the caret is no longer at the end of the line.
+priv fn Advisor.place_ghost(mut a: Advisor, s: endless.typing.Snapshot, replies: std.sync.Channel<Reply>) needs { endless.win.Win } {
+    a.place_due = endless.win.Win.ticks() + 400
+    let f = endless.field.inspect()
+    let place: Option<endless.ghost.Place> = .None
+    // Less than 1 for each reason to give up; those of the field itself are in native/field.c.
+    let why: i64 = if !f.editable || f.password { -101 } else if f.letter_after { -102 } else if f.before is .None { -103 } else if !f.ends(endless.text.tail(s.line, 30)) { -104 } else { 0 }
+    if why == 0 { place = endless.field.place(mut why) }
+    let text = match place { .Some(p) => endless.ghost.fitting(a.ghost, p), .None => "" }
+    if s.version != endless.win.Win.version() { return }
+    if text == "" {
+        // The app may not have drawn the newest letter yet.
+        a.misses += 1
+        if a.misses < 5 { a.place_due = endless.win.Win.ticks() + 40; return }
+        if a.places.trace { a.places.log("ghost: no place for it ($why)") }
+        // Without this, nobody could tell why an app never shows any. More than 0: there was a place, but too narrow.
+        let reason = "Autocomplete has no place in ${a.app} (${std.num.min(why, 1)})"
+        if a.placeless.len() < 50 && !endless.engine.contains(a.placeless, reason) { a.places.log(reason); a.placeless.push(move reason) }
+        a.show_ghost(.None, replies)
+        a.forget_ghost()
+        return
+    }
+    a.misses = 0
+    // The line is full: more words would not fit either.
+    if text != a.ghost { a.ghost = text.clone(); a.model.stop_writing() }
+    if a.places.trace { a.places.log("ghost: shown, ${endless.text.count(text)} letters") }
+    a.show_ghost(.Some(endless.ghost.Ghost { text: move text, place: place ?? endless.ghost.Place {} }), replies)
 }
 
 priv fn Advisor.consider(mut a: Advisor, s: endless.typing.Snapshot, replies: std.sync.Channel<Reply>) -> Option<endless.offer.Offer>

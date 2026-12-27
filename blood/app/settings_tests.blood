@@ -4,10 +4,10 @@ namespace endless.settings
 priv fn from(text: str) -> Settings { let s = Settings.new(""); s.take_lines(text); move s }
 
 test "settings come back from their own lines" {
-    let s = from("autocorrect=on\naddspace=off\naccept=ctrl-space\ntheme=dark\ncolour=teal\ntoggle-key=Ctrl+Shift+F5\nai-model-openai=x=y\nai-key-openai=abc=\nlanguage-off=uk\ntold=Punto Switcher\nblock=notepad\nallow=code")
+    let s = from("autocorrect=on\nautocomplete=on\naddspace=off\naccept=ctrl-space\ntheme=dark\ncolour=teal\ntoggle-key=Ctrl+Shift+F5\nai-model-openai=x=y\nai-key-openai=abc=\nlanguage-off=uk\ntold=Punto Switcher\nblock=notepad\nallow=code")
     let again = from(std.text.join(s.lines(true), "\r\n"))
     assert std.text.join(again.lines(true), "|") == std.text.join(s.lines(true), "|")
-    assert again.autocorrect && !again.add_space && again.accept == "ctrl-space" && again.colour == "teal"
+    assert again.autocorrect && again.autocomplete && !again.add_space && again.accept == "ctrl-space" && again.colour == "teal"
     assert again.keys[0].text() == "Ctrl+Shift+F5"
     assert (again.ai_models.lookup("openai") ?? "") == "x=y"
     assert again.is_blocked("NOTEPAD") && !again.is_blocked("Code") && again.is_blocked("KeePass")

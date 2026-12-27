@@ -206,6 +206,12 @@ pub fn Engine.has(e: Engine, code: str) -> bool {
 /// Whether a word is in the word list of a language that is on.
 pub fn Engine.exists(e: Engine, word: str, code: str) -> bool { e.tongues.any { t => t.code == code && t.lists(word) } }
 
+/// Whether a word is in any of them, or one of the user's own.
+pub fn Engine.knows(e: Engine, word: str) -> bool {
+    let low = endless.text.plain_lower(word)
+    e.tongues.any({ t => t.lists(low) }) || e.store.words.contains(word)
+}
+
 /// How common a word is, from 0 (no word at all) to about 7, comparable between languages. Words that Windows
 /// learned from typing do not count, because text typed on the wrong layout ends up there too.
 /// `code` is "" for every language with these letters.

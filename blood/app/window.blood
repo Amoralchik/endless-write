@@ -2,12 +2,12 @@
 namespace endless.window
 
 pub const TITLE: str = "Endless Write settings"
-pub const VERSION: str = "1.5.1-blood"
+pub const VERSION: str = "1.6-blood"
 pub const PROJECT: str = "https://github.com/Amoralchik/endless-write"
 /// Its own releases have tags such as v1.5.1-blood. The others are the C# version.
 priv const RELEASES: str = "https://api.github.com/repos/Amoralchik/endless-write/releases?per_page=30"
 
-@derive(Copy, Eq) pub enum Page { Typing, Languages, Model, Words, Typos, Shortcuts, Ai, Styles, Look, About }
+@derive(Copy, Eq) pub enum Page { Typing, Languages, Words, Typos, Shortcuts, Ai, Styles, Look, About }
 
 /// A switch that only changes one setting.
 pub struct Flag { pub id: u64, pub page: Page, pub glyph: str, pub name: str, pub about: str }
@@ -19,6 +19,9 @@ pub const LAYOUT: u64 = 7
 pub const SWITCH_LAYOUT: u64 = 8
 pub const STARTUP: u64 = 11
 pub const APOSTROPHES: u64 = 12
+pub const UNDERLINE: u64 = 13
+pub const GRAMMAR: u64 = 14
+pub const AUTOCOMPLETE: u64 = 15
 
 pub fn flags() -> Vec<Flag> {
     [
@@ -35,6 +38,9 @@ pub fn flags() -> Vec<Flag> {
         Flag { id: 10, page: .Typing, glyph: "\u{E767}", name: "Tell screen readers about suggestions", about: "Reads the highlighted word when you stop typing for a moment, and each word you move to." }
         Flag { id: 11, page: .Typing, glyph: "\u{E7E8}", name: "Start with Windows", about: "" }
         Flag { id: 12, page: .Languages, glyph: "\u{E8D2}", name: "Put in missing apostrophes when I press space", about: "“здоровя” becomes “здоров'я”, even if other mistakes are only suggested. Backspace brings your text back." }
+        Flag { id: 13, page: .Typing, glyph: "\u{E8DC}", name: "Underline mistakes in what I wrote", about: "Spelling, commas and mixed-up words, in the text box you are in. Point at an underlined word to see what is wrong, and click a word to put it in." }
+        Flag { id: 14, page: .Typing, glyph: "\u{E950}", name: "Check grammar too", about: "“I just text” becomes “I just texted”. Uses the model that rewrites, when it is on this computer, and loads it while you write. Your text never leaves this computer." }
+        Flag { id: 15, page: .Typing, glyph: "\u{E70F}", name: "Autocomplete my sentences", about: "Shows how the sentence may go on, in grey after the text cursor, when you pause for a moment. Tab takes it, Esc sends it away, and typing on ignores it. Uses a model on this computer, so your text never leaves this computer. Works best in English." }
     ]
 }
 
@@ -75,14 +81,14 @@ pub enum Msg {
     Options(str)
     Language(str)
     Pairs(str)
-    /// Finding llama.cpp, a file with a model (for suggestions, or else for rewriting), or switching the model on or off.
+    /// Finding llama.cpp, a file with a model (for the next words, or else for rewriting), or switching the one for the next words on or off.
     FindRuntime
     FindModel(bool)
     LocalModel
     TakeModel(str)
     /// For rewriting: a file, or a model of the server at an address.
     TakeChat { file: str, address: str, name: str }
-    /// Shows models side by side: 1 for suggestions, 2 for rewriting, 0 no longer.
+    /// Shows models side by side: 1 for the next words, 2 for rewriting, 0 no longer.
     Compare(u64)
     Roll(endless.look.Pull)
     GetModel(str)
@@ -195,15 +201,14 @@ pub struct State {
     pub runtime: str = ""
     /// Of the model that picks words: off, starting, ready or failed.
     pub model_state: str = "off"
+    /// All models on this computer. Each can do every job.
     pub here: Vec<endless.models.Here> = []
     pub looking: bool = false
-    /// The same for rewriting.
-    pub chats: Vec<endless.models.Here> = []
-    pub looking_chats: bool = false
+    /// The one for the next words while none was chosen.
+    usual: str = ""
     /// Models in programs that run now, such as Ollama, and those programs.
     pub others: Vec<endless.models.Running> = []
     servers: Vec<(str, str)> = []
-    pub chat_note: str = ""
     pub compare: u64 = 0
     pub bar: endless.look.Bar = endless.look.Bar {}
     /// Memory of this computer.
@@ -259,7 +264,7 @@ pub fn run(move places: endless.advisor.Places, name: str, arguments: str, page:
     }
     s.changes = endless.files.text(endless.files.join(s.places.data, "../CHANGELOG.md")).lines()
     s.terms = endless.files.text(endless.files.join(s.places.data, "../LICENSE"))
-    let first: Page = if page == "ai" { .Ai } else if page == "styles" { .Styles } else if page == "languages" { .Languages } else if page == "model" { .Model } else if page == "words" { .Words } else if page == "typos" { .Typos }
+    let first: Page = if page == "ai" || page == "model" { .Ai } else if page == "styles" { .Styles } else if page == "languages" { .Languages } else if page == "words" { .Words } else if page == "typos" { .Typos }
         else if page == "shortcuts" { .Shortcuts } else if page == "look" { .Look } else if page == "about" { .About } else { .Typing }
     let _ = ui.run_from(TITLE, 940.0, 680.0, ui.SurfaceMode.Standard { min_w_pt: 760.0, min_h_pt: 460.0 }, move s, Msg.Go(first), draw, on, put_box, ui.key("root").child("main").child("rest").child("body")
         { mut state: State, move now: ui.Roll => state.bar.follow(now) })
@@ -322,9 +327,9 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             if path != "" { s.take_file(path, small) }
         }
         .LocalModel => s.use_model(!s.settings.local_model)
-        .TakeModel(path) => { s.take_model(path); if s.runtime != "" && !s.settings.local_model { s.change({ mut x => x.local_model = true }); if s.running != 0 { s.model_state = "starting" } } }
+        .TakeModel(path) => { s.take_model(path); s.start_model() }
         .TakeChat { file, address, name } => s.take_chat(file, address, name)
-        .Compare(job) => { s.compare = job; s.model_search = ""; if job != 0 { s.open_models(job == 1) } }
+        .Compare(job) => { s.compare = job; s.model_search = ""; if job != 0 { s.open_models() } }
         .GetModel(file) => s.get_model(file)
         .DeleteModel(path) => s.delete_model(path)
         .AddWord => s.add_word()
@@ -366,7 +371,7 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             let address = endless.ai.full_address(s.address)
             s.change({ mut x => x.ai_other = address.clone() })
             s.open_ai()
-            s.chat_note = "Asking ${endless.models.host(address)}…"
+            s.model_note = "Asking ${endless.models.host(address)}…"
         }
         .Try => s.try_model()
         .Backup => s.back_up()
@@ -397,7 +402,7 @@ pub fn State.flag(s: State, id: u64) -> bool {
     let x: view endless.settings.Settings = s.settings
     if id == 0 { x.autocorrect } else if id == 1 { x.punctuate } else if id == 2 { x.mixups } else if id == 3 { x.add_space } else if id == 4 { x.arrows } else if id == 5 { x.next_word }
     else if id == 6 { x.learn_phrases } else if id == 7 { x.fix_layout } else if id == 8 { x.switch_layout } else if id == 9 { x.games } else if id == 10 { x.announce }
-    else if id == 11 { s.startup } else { x.apostrophes }
+    else if id == 11 { s.startup } else if id == UNDERLINE { x.underline } else if id == GRAMMAR { x.grammar } else if id == AUTOCOMPLETE { x.autocomplete } else { x.apostrophes }
 }
 
 priv fn State.flip(mut s: State, id: u64) needs { std.sys.Fs, endless.win.Win } {
@@ -406,7 +411,7 @@ priv fn State.flip(mut s: State, id: u64) needs { std.sys.Fs, endless.win.Win } 
     s.change({ mut x =>
         if id == 0 { x.autocorrect = on } else if id == 1 { x.punctuate = on } else if id == 2 { x.mixups = on } else if id == 3 { x.add_space = on } else if id == 4 { x.arrows = on }
         else if id == 5 { x.next_word = on } else if id == 6 { x.learn_phrases = on } else if id == 7 { x.fix_layout = on } else if id == 8 { x.switch_layout = on }
-        else if id == 9 { x.games = on } else if id == 10 { x.announce = on } else { x.apostrophes = on }
+        else if id == 9 { x.games = on } else if id == 10 { x.announce = on } else if id == UNDERLINE { x.underline = on } else if id == GRAMMAR { x.grammar = on } else if id == AUTOCOMPLETE { x.autocomplete = on } else { x.apostrophes = on }
     })
     if id == PHRASES { s.count_phrases() }
 }
@@ -446,7 +451,6 @@ priv fn State.go(mut s: State, page: Page) needs { std.sys.Fs, endless.win.Win }
     s.forget = false
     s.word = ""
     s.sure = ""
-    if page == .Model { s.runtime_note = ""; s.model_note = ""; s.open_models(true) }
     if page == .Styles { s.put_style() }
     if page == .Typing { s.count_phrases() }
     if page == .Languages { s.fill_languages() }
@@ -805,20 +809,21 @@ priv fn State.pairs(mut s: State, code: str) needs { std.sys.Fs, endless.win.Win
     s.fill_languages()
 }
 
-// ---- The model that picks words -------------------------------------------------------------------
+// ---- Models ---------------------------------------------------------------------------------------
 
 pub fn State.model_folder(s: State) -> str { endless.predictor.own_folder(s.places.folder) }
 
-/// The model in use, whether it runs or not.
-pub fn State.chosen(s: State) -> str { endless.predictor.model_path(s.places.folder, s.settings.suggest_file) }
+/// The model for the next words, whether it runs or not.
+pub fn State.chosen(s: State) -> str { if s.settings.suggest_file != "" { s.settings.suggest_file.clone() } else { s.usual.clone() } }
 
 /// Looks around for llama.cpp and models. Reading the models takes a moment, so that goes on by itself.
-priv fn State.open_models(mut s: State, small: bool) needs { std.sys.Fs, endless.win.Win } {
+priv fn State.open_models(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     s.runtime = endless.predictor.runtime(s.settings.llama_path)
     s.memory = endless.win.Win.memory()
-    if small { s.looking = true } else { s.looking_chats = true }
-    endless.win.Win.models_look(if small { 0 } else { 1 }, s.model_folder(), if small { s.settings.suggest_file } else { s.settings.ai_file })
-    if !small { s.ask_servers() }
+    s.usual = endless.predictor.model_path(s.places.folder, "")
+    s.looking = true
+    endless.win.Win.models_look(s.model_folder(), s.settings.suggest_file, s.settings.ai_file)
+    s.ask_servers()
     s.fill_offers()
 }
 
@@ -851,7 +856,7 @@ priv fn State.find_runtime(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     if endless.win.Win.is_runtime(path) == 0 { s.runtime_note = "That is not llama.cpp. Choose the file llama-server.exe."; return }
     s.runtime_note = ""
     s.change({ mut x => x.llama_path = path.clone() })
-    s.open_models(true)
+    s.open_models()
 }
 
 priv fn State.use_model(mut s: State, on: bool) needs { std.sys.Fs, endless.win.Win } {
@@ -864,32 +869,39 @@ priv fn State.take_model(mut s: State, path: str) needs { std.sys.Fs, endless.wi
     s.model_note = ""
     s.sure = ""
     s.change({ mut x => x.suggest_file = path.clone() })
-    s.open_models(true)
 }
 
 /// A file that the user looked up.
 priv fn State.take_file(mut s: State, path: str, small: bool) needs { std.sys.Fs, endless.win.Win } {
-    if endless.win.Win.model_can(if small { 0 } else { 1 }, path) == 0 {
-        if small { s.model_note = "That file cannot be used for suggestions. Choose a GGUF model that writes text and has less than 2 GB, so that it keeps up with typing." }
-        else { s.chat_note = "That file cannot rewrite text. Choose a GGUF model made for chatting, often marked “it” or “instruct”." }
-        return
-    }
-    if small { s.take_model(path) } else { s.take_chat(path, "", ""); s.open_models(false) }
+    if endless.win.Win.model_kind(path) == 0 { s.model_note = "That file is not a model that writes text. Choose a GGUF model, but not one for pictures, speech or search."; return }
+    if small { s.take_model(path); s.start_model() } else { s.take_chat(path, "", "") }
+    s.open_models()
+}
+
+/// Somebody who chooses a model for the next words also wants to use it.
+priv fn State.start_model(mut s: State) needs { std.sys.Fs, endless.win.Win } {
+    if s.runtime == "" { return }
+    if !s.settings.local_model { s.change({ mut x => x.local_model = true }) }
+    if s.running != 0 { s.model_state = "starting" }
 }
 
 priv fn State.take_chat(mut s: State, file: str, address: str, name: str) needs { std.sys.Fs, endless.win.Win } {
-    s.chat_note = ""
+    s.model_note = ""
     s.try_note = ""
     s.sure = ""
+    let moved = s.settings.ai_service != "local"
     s.change({ mut x =>
+        x.ai_service = "local"
         x.ai_file = file.clone()
         if file == "" { x.ai_address = address.clone() }
         x.ai_models.insert("local", if file != "" { "" } else { name.clone() })
     })
+    if moved { s.open_ai() }
 }
 
 /// Whether this rewrites now.
 pub fn State.is_chat(s: State, file: str, address: str, name: str) -> bool {
+    if s.settings.ai_service != "local" { return false }
     if file != "" { return endless.models.same(file, s.settings.ai_file) }
     s.settings.ai_file == "" && endless.ai.model_of(s.settings, "local") == name && endless.models.same_server(address, s.settings.ai_address)
 }
@@ -897,35 +909,32 @@ pub fn State.is_chat(s: State, file: str, address: str, name: str) -> bool {
 /// Starts a download, or stops it.
 priv fn State.get_model(mut s: State, file: str) needs { std.sys.Fs, endless.win.Win } {
     let folder = s.model_folder()
-    if is_small(file) { s.model_note = "" } else { s.chat_note = "" }
+    s.model_note = ""
     if endless.fetch.busy(endless.fetch.state(folder, file)) { endless.fetch.clear(folder, file) }
     else { endless.fetch.start(folder, file, "--model", s.arguments) }
     s.fill_offers()
 }
 
-priv fn is_small(file: str) -> bool { match endless.models.known(file) { .Some(one) => one.small, .None => true } }
-
 /// Only models that this app downloaded.
 priv fn State.delete_model(mut s: State, path: str) needs { std.sys.Fs, endless.win.Win } {
-    let small = s.here.any({ one => one.own && one.path == path })
-    if !small && !s.chats.any({ one => one.own && one.path == path }) { return }
+    if !s.here.any({ one => one.own && one.path == path }) { return }
     if s.sure != path { s.sure = path.clone(); return }
     s.sure = ""
-    // The model has to let go of the file first.
-    if !small {
-        endless.host.stop(s.places.folder)
-        s.guest = .None
-        if endless.models.same(path, s.settings.ai_file) { s.change({ mut x => x.ai_file = "" }) }
-        endless.win.Win.pause(600)
-    } else if endless.models.same(path, s.chosen()) {
-        s.change({ mut x => { x.local_model = false; x.suggest_file = "" } })
+    // The model has to let go of the file first, in both jobs.
+    let rewrites = endless.models.same(path, s.settings.ai_file)
+    let suggests = endless.models.same(path, s.chosen())
+    if rewrites { endless.host.stop(s.places.folder); s.guest = .None }
+    if rewrites || suggests {
+        s.change({ mut x =>
+            if rewrites { x.ai_file = "" }
+            if suggests { x.local_model = false; x.suggest_file = "" }
+        })
         endless.win.Win.pause(600)
     }
     let gone = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
     endless.fetch.clear(s.model_folder(), endless.models.file_name(path))
-    let note = if gone { "Deleted ${endless.models.title(path)}." } else { "It could not be deleted, because it is still in use. Try again in a moment." }
-    if small { s.model_note = move note } else { s.chat_note = move note }
-    s.open_models(small)
+    s.model_note = if gone { "Deleted ${endless.models.title(path)}." } else { "It could not be deleted, because it is still in use. Try again in a moment." }
+    s.open_models()
 }
 
 priv fn State.step_models(mut s: State) needs { std.sys.Fs, endless.win.Win } {
@@ -935,28 +944,21 @@ priv fn State.step_models(mut s: State) needs { std.sys.Fs, endless.win.Win } {
             // It is on the disk now, and that says it all.
             let first = !s.has_model()
             let offers = endless.models.all_offers()
-            let small = false
-            let chat = false
             for i in 0..offers.len() {
                 if s.offers[i] != "done" { continue }
                 endless.fetch.clear(s.model_folder(), offers[i].file)
                 let path = "${s.model_folder()}/${offers[i].file}"
                 // It was downloaded to be used, unless another one was chosen before.
-                if offers[i].small { small = true; if first && !s.settings.local_model { s.change({ mut x => x.suggest_file = path.clone() }) } }
-                else { chat = true; if s.settings.ai_file == "" && endless.ai.model_of(s.settings, "local") == "" { s.take_chat(path, "", "") } }
+                if offers[i].small { if first && !s.settings.local_model { s.change({ mut x => x.suggest_file = path.clone() }) } }
+                else { if s.settings.ai_service == "local" && s.settings.ai_file == "" && endless.ai.model_of(s.settings, "local") == "" { s.take_chat(path, "", "") } }
             }
             s.tell()
-            if small { s.open_models(true) }
-            if chat { s.open_models(false) }
+            s.open_models()
         }
     }
-    if s.looking && endless.win.Win.models_looking(0) == 0 {
+    if s.looking && endless.win.Win.models_looking() == 0 {
         s.looking = false
-        s.here = endless.models.found(endless.win.text_of({ mut out => endless.win.Win.models(0, mut out) }), s.model_folder(), true)
-    }
-    if s.looking_chats && endless.win.Win.models_looking(1) == 0 {
-        s.looking_chats = false
-        s.chats = endless.models.found(endless.win.text_of({ mut out => endless.win.Win.models(1, mut out) }), s.model_folder(), false)
+        s.here = endless.models.found(endless.win.text_of({ mut out => endless.win.Win.models(mut out) }), s.model_folder())
     }
 }
 
@@ -974,7 +976,8 @@ priv fn State.open_ai(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     s.address = if s.settings.ai_other == "" && !endless.models.is_usual(s.settings.ai_address) { s.settings.ai_address.clone() } else { s.settings.ai_other.clone() }
     s.key_box(false)
     s.guest = .None
-    s.chat_note = ""
+    s.model_note = ""
+    s.runtime_note = ""
     s.ai_note = ""
     s.try_note = ""
     s.models = []
@@ -983,7 +986,8 @@ priv fn State.open_ai(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     s.drop(.Models)
     s.drop(.Try)
     s.drop(.Key)
-    if ai.service.id == "local" { s.list_note = ""; s.open_models(false); return }
+    s.open_models()
+    if ai.service.id == "local" { s.list_note = ""; return }
     if ai.service.id == "anthropic" && key == "" { s.list_note = "Add a key to see the models."; return }
     s.list_note = "Loading the list…"
     s.ask(.Models, endless.net.Call.start(ai.list()))
@@ -1053,7 +1057,7 @@ priv fn State.drop(mut s: State, job: Job) needs { endless.win.Win } {
     s.waiting.retain { one => one.job != job }
 }
 
-priv fn State.busy(s: State) -> bool { s.recording != 0 || s.waiting.len() > 0 || s.guest is .Some(_) || s.looking || s.looking_chats || s.offers.any({ one => endless.fetch.busy(one) }) || s.languages.any({ one => endless.fetch.busy(one.state) }) }
+priv fn State.busy(s: State) -> bool { s.recording != 0 || s.waiting.len() > 0 || s.guest is .Some(_) || s.looking || s.offers.any({ one => endless.fetch.busy(one) }) || s.languages.any({ one => endless.fetch.busy(one.state) }) }
 
 priv fn State.step(mut s: State, mut _cmds: ui.Cmds<Msg>) needs { std.sys.Fs, endless.win.Win } {
     if s.recording != 0 { s.record() }
@@ -1102,7 +1106,7 @@ priv fn State.arrived(mut s: State, one: Waiting) needs { std.sys.Fs, endless.wi
                     if !endless.text.lower(m.id).contains("embed") { s.others.push(endless.models.Running { name: m.id.clone(), source: s.servers[i].0.clone(), address: s.servers[i].1.clone() }) }
                 }
             }
-            if s.chat_note.starts_with("Asking ") && i >= endless.models.SERVERS.len() { s.chat_note = if status == 200 { "" } else { "Nothing answers at ${s.servers[i].1}. Start that program, then press Connect again." } }
+            if s.model_note.starts_with("Asking ") && i >= endless.models.SERVERS.len() { s.model_note = if status == 200 { "" } else { "Nothing answers at ${s.servers[i].1}. Start that program, then press Connect again." } }
         }
         .Try => {
             // The model may not know the setting for how much it thinks.

@@ -1,0 +1,99 @@
+/// Autocomplete: what is asked, how much is believed, and what stays while typing on. `blood test app/ghost_tests.blood`.
+namespace endless.ghost
+
+/// Pieces with their chances in percent.
+priv fn pieces(list: [(str, f64)]) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for one in list { out.push(Piece { text: one.0.clone(), chance: std.f64.ln(one.1 / 100.0) }) }
+    move out
+}
+
+priv fn shown(line: str, list: [(str, f64)], over: bool) -> str {
+    let .Some(q) = question(line) else { return "nothing asked" }
+    let b = believe(q, pieces(list), over) { w => w != "havnt" }
+    "${b.text}|${b.done}"
+}
+
+test "the question ends before the word that was begun" {
+    let .Some(q) = question("Let me know if you ha") else { assert false; return }
+    assert q.before == "Let me know if you" && q.start == " ha"
+    let .Some(r) = question("Дякую за ") else { assert false; return }
+    assert r.before == "Дякую за" && r.start == " "
+    for few in ["", "ok ", "hello", "see http://x", "it costs 15", "I am a.b"] { assert question(few) is .None }
+}
+
+test "a begun word is finished, and likely words follow" {
+    assert shown("Let me know if you ha", [(" have", 12.0), (" any", 40.0), (" questions", 40.0), (".", 26.0), (" I", 5.0)], false) == "ve any questions.|true"
+    assert shown("Let me know if you ha", [(" ha", 1.0), ("ve", 0.1), (" any", 40.0)], true) == "ve any|true"
+    assert shown("Let me know if you ha", [(" havnt", 12.0), (" any", 90.0)], true) == "|true"
+    assert shown("Let me know if you ha", [(" have", 12.0)], false) == "|false"
+}
+
+test "it stops where the model starts to guess" {
+    assert shown("Thanks for ", [(" the", 60.0), (" great", 50.0), (" job", 5.0)], true) == "the great|true"
+    assert shown("Thanks for ", [(" your", 25.0), (" quick", 25.0), (" reply", 25.0)], true) == "your quick|true"
+    assert shown("I will send you the ", [(" ", 90.0), ("2", 90.0), ("0", 90.0)], true) == "|true"
+    assert shown("I will send you the ", [(" `", 90.0), ("if", 90.0)], true) == "|true"
+    // Too short to be worth it.
+    assert shown("Give me ", [(" a", 90.0), (" 5", 90.0)], true) == "|true"
+    assert shown("Thanks for ", [(" it", 90.0), (" 5", 90.0)], true) == "it|true"
+}
+
+test "a word in pieces counts as one, and an unfinished one waits" {
+    assert shown("Дякую за ", [(" зам", 50.0), ("ов", 94.0), ("лення", 96.0), ("!", 27.0)], true) == "замовлення!|true"
+    assert shown("Дякую за ", [(" зам", 50.0), ("ов", 94.0)], false) == "|false"
+}
+
+test "typing the same letters uses it up" {
+    assert (rest("I ha", "ve any", "I hav") ?? "") == "e any"
+    assert (rest("I ha", "ve any", "I ha") ?? "") == "ve any"
+    assert (rest("I ha", "ve any", "I have ") ?? "") == "any"
+    for other in ["I had", "I h", "I have any", ""] { assert rest("I ha", "ve any", other) is .None }
+}
+
+test "only whole words that fit" {
+    let p = Place { caret: endless.offer.Spot { x: 100, y: 0, height: 20 }, right: 200, sample: "abcdefghij", wide: 100 }
+    assert fitting("ve any", p) == "ve any"
+    assert fitting("ve any questions", p) == "ve any"
+    assert fitting("questionnaires", p) == ""
+}
+
+test "the key that takes it" {
+    for a in ["tab", "enter", "tab-enter", "none"] { assert takes(a, 9, false) && !takes(a, 13, false) && label(a) == "Tab" }
+    assert takes("right", 0x27, false) && !takes("right", 9, false) && takes("ctrl-space", 0x20, true)
+}
+
+test "what llama.cpp sends" {
+    let .Some(p) = read("data: {\"content\":\" any\",\"stop\":false,\"completion_probabilities\":[{\"id\":1,\"token\":\" any\",\"logprob\":-0.5,\"top_logprobs\":[]}]}") else { assert false; return }
+    assert p.text == " any" && p.chance == -0.5
+    for odd in ["", "data: [DONE]", "data: {}", "event: x", "data: {\"error\":1}"] { assert read(odd) is .None }
+    assert grammar(" ha") == "root ::= \" ha\" [^\\n]*"
+}
+
+/// What is left of the answer when `more` was typed before it came.
+priv fn later(line: str, more: str, list: [(str, f64)]) -> str {
+    let .Some(q) = question(line) else { return "nothing asked" }
+    let b = believe(q.after(more), pieces(list), false) { w => w != "coul" }
+    "${b.text}|${b.done}"
+}
+
+test "an answer on its way still counts when just that is typed" {
+    let answer: Vec<(str, f64)> = [(" would", 40.0), (" like", 60.0), (" to", 90.0), (" 5", 5.0)]
+    assert later("I think I ", "", answer) == "would like to|true"
+    assert later("I think I ", "wo", answer) == "uld like to|true"
+    assert later("I think I ", "would ", answer) == "like to|true"
+    assert later("I think I ", "would li", answer) == "ke to|true"
+    assert later("I think I ", "c", answer) == "|true"
+    // It has not come that far.
+    assert later("I think I ", "would like to s", [(" would", 40.0)]) == "|false"
+}
+
+test "words show before the whole answer is there" {
+    assert shown("Let me know if you ", [(" have", 60.0), (" any", 60.0)], false) == "have|false"
+}
+
+test "what was typed since the question" {
+    assert (since("I think ", "I think wo") ?? "none") == "wo"
+    assert (since("I think ", "I think ") ?? "none") == ""
+    for other in ["I thin", "I thank wo", ""] { assert since("I think ", other) is .None }
+}

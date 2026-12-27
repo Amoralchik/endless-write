@@ -17,8 +17,8 @@
 #define MINE 0x454E444C        /* Marks our own key presses. */
 #define PATIENCE 200           /* Milliseconds a key press may wait for an answer. Windows gives up after 300. */
 
-enum { KEY = 1, FOCUS, CLICK_AWAY, CHOICE, HOTKEY, TRAY, MENU, ITEM, RELOAD, OPEN, WAKE, QUIT, TOGGLE, BALLOON, GAME };
-enum { FLUSH = WM_APP + 1, SHOW, HIDE, TRAY_ICON, MENU_OPEN, SET_HOTKEY, NOTIFY, SAY, TRAY_EVENT };
+enum { KEY = 1, FOCUS, CLICK_AWAY, CHOICE, HOTKEY, TRAY, MENU, ITEM, RELOAD, OPEN, WAKE, QUIT, TOGGLE, BALLOON, GAME, MARK };
+enum { FLUSH = WM_APP + 1, SHOW, HIDE, TRAY_ICON, MENU_OPEN, SET_HOTKEY, NOTIFY, SAY, TRAY_EVENT, MARKS, GHOST };
 
 /* ---- Queue ------------------------------------------------------------------------------------- */
 
@@ -67,6 +67,7 @@ static HANDLE paused_mark;
 
 void ew_set_now(int64_t version, int64_t epoch) { InterlockedExchange64(&now_version, version); InterlockedExchange64(&now_epoch, epoch); }
 int64_t ew_version(void) { return InterlockedCompareExchange64(&now_version, 0, 0); }
+int32_t ew_resting(void) { return resting || quitting; }
 int64_t ew_epoch(void) { return InterlockedCompareExchange64(&now_epoch, 0, 0); }
 
 /* ---- Hook thread ---------------------------------------------------------------------------------- */
@@ -547,6 +548,351 @@ void ew_strip(const int64_t *n, size_t count, const uint32_t *colours, size_t co
 
 void ew_strip_hide(void) { PostMessageW(desk, HIDE, 0, 0); }
 
+/* ---- Mistakes ---------------------------------------------------------------------------------------- */
+
+#define MOST_MARKS 40
+#define MOST_ROWS 5
+
+typedef struct { int64_t id; int choices, rows; RECT at[2]; wchar_t title[64], words[MOST_ROWS][160]; } Mark;
+typedef struct { int count; HWND window; uint32_t back, border, text, muted, accent, on_accent, hover, line; Mark m[MOST_MARKS]; } Marks;
+
+static HWND marks_window, card_window;
+static Marks *marks;
+static int64_t card_id;         /* Of the mark whose card is open, or 0. */
+static int pointed = -1;        /* The mark that is lit. */
+static int card_row = -1;
+static RECT card_area, rows[MOST_ROWS];
+static ULONGLONG card_since, card_left;
+
+static void show_marks(void) {
+    RECT all = {0};
+    if (marks) for (int i = 0; i < marks->count; i++) for (int k = 0; k < 2; k++) UnionRect(&all, &all, &marks->m[i].at[k]);
+    if (IsRectEmpty(&all)) { ShowWindow(marks_window, SW_HIDE); return; }
+    all.bottom += 8;
+    Image im = {NULL, all.right - all.left, all.bottom - all.top};
+    if (im.w > 16000 || im.h > 16000 || !(im.px = (uint32_t *)calloc((size_t)im.w * im.h, 4))) return;
+    for (int i = 0; i < marks->count; i++)
+        for (int k = 0; k < 2; k++) {
+            RECT r = marks->m[i].at[k];
+            if (IsRectEmpty(&r)) continue;
+            POINT corner = {r.left, r.top};
+            float scale = scale_at(corner), l = (float)(r.left - all.left), t = (float)(r.top - all.top), right = (float)(r.right - all.left), b = (float)(r.bottom - all.top);
+            float thick = floorf(2 * scale + 0.5f);
+            if (i == pointed) box(&im, l, t, right, b, 2 * scale, (marks->line & 0xFFFFFF) | 0x38000000, 0);
+            box(&im, l, b, right, b + thick, 0, marks->line, 0);
+        }
+    upload(marks_window, &im, all.left, all.top);
+    free(im.px);
+    SetWindowPos(marks_window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+/* Cuts a long text so that it fits. */
+static int fit(HDC dc, HFONT f, wchar_t *s, int most) {
+    int w = text_width(dc, f, s);
+    size_t n = wcslen(s);
+    while (w > most && n > 2) { s[n - 2] = 0x2026; s[n - 1] = 0; n--; w = text_width(dc, f, s); }
+    return w;
+}
+
+static Mark *open_mark(void) {
+    if (marks && card_id) for (int i = 0; i < marks->count; i++) if (marks->m[i].id == card_id) return &marks->m[i];
+    return NULL;
+}
+
+static void close_card(void) {
+    card_id = 0;
+    card_row = -1;
+    ShowWindow(card_window, SW_HIDE);
+    SetRectEmpty(&card_area);
+}
+
+/* What is wrong, the words to choose from, and below a line what else can be done. */
+static void show_card(void) {
+    Mark *m = open_mark();
+    if (!m) { close_card(); return; }
+    RECT word = m->at[0];
+    POINT corner = {word.left, word.top};
+    float s = scale_at(corner);
+    int shadow = (int)(12 * s), pad = (int)(6 * s), side = (int)(10 * s), most = (int)(380 * s), wide = (int)(150 * s), y = shadow + pad;
+    int title_high = (int)(26 * s), big_high = (int)(34 * s), small_high = (int)(28 * s);
+    HFONT tiny = font(13 * s, 400), big = font(17 * s, 600);
+    wchar_t text[MOST_ROWS][160];
+    HDC dc = CreateCompatibleDC(NULL);
+    int w = text_width(dc, tiny, m->title);
+    if (w > wide) wide = w;
+    for (int i = 0; i < m->rows; i++) {
+        wcscpy(text[i], m->words[i]);
+        w = fit(dc, i < m->choices ? big : tiny, text[i], most);
+        if (w > wide) wide = w;
+    }
+    DeleteDC(dc);
+    wide += 2 * side;
+    y += title_high;
+    int line_at = 0;
+    for (int i = 0; i < m->rows; i++) {
+        if (i == m->choices) { line_at = y + (int)(4 * s); y += (int)(9 * s); }
+        int high = i < m->choices ? big_high : small_high;
+        SetRect(&rows[i], shadow + pad, y, shadow + pad + wide, y + high);
+        y += high;
+    }
+    Image im = {NULL, wide + 2 * pad + 2 * shadow, y + pad + shadow};
+    im.px = (uint32_t *)calloc((size_t)im.w * im.h, 4);
+    if (im.px) {
+        float l = (float)shadow, t = (float)shadow, r = (float)(im.w - shadow), b = (float)(im.h - shadow), radius = 10 * s, edge = s > 1 ? s : 1;
+        for (int i = shadow; i > 0; i--) {
+            float grow = i * 0.8f;
+            int alpha = (int)(5 / s);
+            box(&im, l - grow, t + 2 * s - grow, r + grow, b + 2 * s + grow, radius + grow, (uint32_t)(alpha < 1 ? 1 : alpha) << 24, 0);
+        }
+        box(&im, l, t, r, b, radius, marks->back, 0);
+        box(&im, l, t, r, b, radius, marks->border, edge);
+        write_text(&im, tiny, m->title, shadow + pad + side, shadow + pad + title_high / 2, marks->muted);
+        if (line_at) box(&im, l, (float)line_at, r, line_at + floorf(edge), 0, marks->border, 0);
+        for (int i = 0; i < m->rows; i++) {
+            RECT c = rows[i];
+            if (i == card_row) box(&im, (float)c.left, (float)c.top, (float)c.right, (float)c.bottom, 6 * s, marks->hover, 0);
+            write_text(&im, i < m->choices ? big : tiny, text[i], c.left + side, (c.top + c.bottom) / 2, i < m->choices ? marks->accent : marks->text);
+        }
+        MONITORINFO screen = {sizeof screen};
+        GetMonitorInfoW(MonitorFromPoint(corner, MONITOR_DEFAULTTONEAREST), &screen);
+        int across = im.w - 2 * shadow, high = im.h - 2 * shadow, x = word.left - pad - side / 2, gap = (int)(6 * s), top = word.bottom + gap;
+        if (x > screen.rcWork.right - across) x = screen.rcWork.right - across;
+        if (x < screen.rcWork.left) x = screen.rcWork.left;
+        if (top + high > screen.rcWork.bottom) top = word.top - gap - high;
+        SetRect(&card_area, x, top, x + across, top + high);
+        upload(card_window, &im, x - shadow, top - shadow);
+        free(im.px);
+        SetWindowPos(card_window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    DeleteObject(tiny);
+    DeleteObject(big);
+}
+
+/* The underlines let every click through, so the mouse is looked at now and then instead. */
+static void look_at_mouse(void) {
+    if (!marks) return;
+    POINT at;
+    GetCursorPos(&at);
+    ULONGLONG time = GetTickCount64();
+    int over = -1, held = down(VK_LBUTTON) || down(VK_RBUTTON);
+    HWND under = WindowFromPoint(at);
+    if (under && GetAncestor(under, GA_ROOT) == marks->window)
+        for (int i = 0; i < marks->count && over < 0; i++)
+            for (int k = 0; k < 2; k++) {
+                RECT r = marks->m[i].at[k];
+                r.bottom += 4;
+                if (PtInRect(&r, at)) over = i;
+            }
+    Mark *open = open_mark();
+    RECT near_card = card_area;
+    InflateRect(&near_card, 2, 10); /* On the way from the word to its card. */
+    int on_card = open && PtInRect(&near_card, at), lit = on_card ? (int)(open - marks->m) : over;
+    if (lit != pointed) { pointed = lit; card_since = time; show_marks(); }
+    if (on_card || (open && over == (int)(open - marks->m))) { card_left = 0; return; }
+    if (over >= 0 && !held) {
+        /* Passing by is not asking. */
+        if (time - card_since >= 180) { card_id = marks->m[over].id; card_row = -1; card_left = 0; show_card(); }
+    } else if (over >= 0) card_since = time;
+    if (open && over < 0) {
+        if (!card_left) card_left = time;
+        else if (time - card_left > 250) close_card();
+    }
+}
+
+static void take_marks(Marks *fresh) {
+    int64_t lit = marks && pointed >= 0 ? marks->m[pointed].id : 0;
+    Mark *open = open_mark(), before = {0};
+    if (open) before = *open;
+    free(marks);
+    marks = fresh;
+    pointed = -1;
+    if (!fresh->count) { free(fresh); marks = NULL; KillTimer(desk, 2); close_card(); show_marks(); return; }
+    for (int i = 0; i < marks->count; i++) if (marks->m[i].id == lit) pointed = i;
+    show_marks();
+    open = open_mark();
+    if (!open) close_card();
+    else if (memcmp(open, &before, sizeof before)) show_card();
+    SetTimer(desk, 2, 40, NULL);
+}
+
+static LRESULT CALLBACK card_proc(HWND w, UINT m, WPARAM a, LPARAM b) {
+    Mark *open = open_mark();
+    POINT p = {GET_X_LPARAM(b), GET_Y_LPARAM(b)};
+    int over = -1;
+    if (open && (m == WM_MOUSEMOVE || m == WM_LBUTTONUP)) for (int i = 0; i < open->rows; i++) if (PtInRect(&rows[i], p)) over = i;
+    switch (m) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_MOUSEMOVE:
+        if (over != card_row && open) {
+            TRACKMOUSEEVENT track = {sizeof track, TME_LEAVE, w, 0};
+            TrackMouseEvent(&track);
+            card_row = over;
+            show_card();
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        if (card_row >= 0 && open) { card_row = -1; show_card(); }
+        return 0;
+    case WM_SETCURSOR: SetCursor(LoadCursorW(NULL, card_row >= 0 ? (LPCWSTR)IDC_HAND : (LPCWSTR)IDC_ARROW)); return TRUE;
+    case WM_LBUTTONUP:
+        if (over >= 0) { push1(MARK, open->id, over); close_card(); }
+        return 0;
+    }
+    return DefWindowProcW(w, m, a, b);
+}
+
+/* n: the window, then for each mark its id, how many words to choose from, how many rows in all, and two rectangles.
+ * text: for each mark its title and its rows, one on each line. No marks: takes them all away. */
+void ew_marks_show(const int64_t *n, size_t count, const uint32_t *colours, size_t colour_count, const uint8_t *text, size_t length) {
+    Marks *s = (Marks *)calloc(1, sizeof *s);
+    wchar_t *all = ew_wide(text, length), *at = all;
+    if (!s || !all) { free(s); free(all); return; }
+    if (count && colour_count >= 8) {
+        s->window = (HWND)(intptr_t)n[0];
+        memcpy(&s->back, colours, 8 * sizeof(uint32_t));
+        for (size_t i = 1; i + 11 <= count && s->count < MOST_MARKS; i += 11) {
+            Mark *m = &s->m[s->count++];
+            m->id = n[i];
+            m->rows = n[i + 2] < 0 ? 0 : n[i + 2] > MOST_ROWS ? MOST_ROWS : (int)n[i + 2];
+            m->choices = n[i + 1] > m->rows ? m->rows : (int)n[i + 1];
+            for (int k = 0; k < 2; k++) SetRect(&m->at[k], (int)n[i + 3 + k * 4], (int)n[i + 4 + k * 4], (int)n[i + 5 + k * 4], (int)n[i + 6 + k * 4]);
+            for (int line = -1; line < m->rows && at; line++) {
+                wchar_t *end = wcschr(at, L'\n');
+                if (end) *end = 0;
+                if (line < 0) copy(m->title, 64, at); else copy(m->words[line], 160, at);
+                at = end ? end + 1 : NULL;
+            }
+        }
+    }
+    free(all);
+    if (!PostMessageW(desk, MARKS, 0, (LPARAM)s)) free(s);
+}
+
+/* ---- Autocomplete ------------------------------------------------------------------------------------ */
+
+typedef struct {
+    int x, y, high, right, wide; /* The caret, the edge of the text box, and how wide the app draws `sample`. */
+    uint32_t back, border, text, muted;
+    wchar_t rest[240], typed[240], key[16], sample[64], face[LF_FACESIZE], said[280];
+} Ghost;
+
+static HWND ghost_window, ghost_label;
+static Ghost ghost;
+static int ghost_open;
+static uint32_t ghost_ink;      /* Grey that can be read on what is behind it. */
+static wchar_t ghost_told[280];
+
+static HFONT ghost_font(float size) {
+    HFONT f = CreateFontW(-(int)(size + 0.5f), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, ghost.face[0] ? ghost.face : L"Segoe UI");
+    wchar_t got[LF_FACESIZE] = L"";
+    HDC dc = CreateCompatibleDC(NULL);
+    HGDIOBJ old = SelectObject(dc, f);
+    GetTextFaceW(dc, LF_FACESIZE, got);
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    if (!ghost.face[0] || !_wcsicmp(got, ghost.face)) return f;
+    /* Apps bring fonts that Windows does not have. */
+    DeleteObject(f);
+    ghost.face[0] = 0;
+    return ghost_font(size);
+}
+
+/* Apps do not say how large their letters are in pixels, but the width of some of them tells. */
+static float ghost_size(HDC dc) {
+    float most = ghost.high * 0.95f, least = ghost.high * 0.45f, usual = ghost.high * 0.7f;
+    if (ghost.wide < 8 || !ghost.sample[0]) return usual;
+    HFONT f = ghost_font(100);
+    int w = text_width(dc, f, ghost.sample);
+    DeleteObject(f);
+    if (w <= 0) return usual;
+    float size = 100.0f * ghost.wide / w;
+    return size < least ? least : size > most ? most : size;
+}
+
+/* Looks at the screen right of the caret, before anything of ours is there. */
+static void pick_ink(void) {
+    HDC screen = GetDC(NULL);
+    COLORREF c = GetPixel(screen, ghost.x + ghost.high / 2, ghost.y + 1);
+    ReleaseDC(NULL, screen);
+    int light = c != CLR_INVALID ? (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114) / 1000 : 255;
+    ghost_ink = light > 128 ? 0x8C000000 : 0x8CFFFFFF;
+}
+
+static void show_ghost(void) {
+    POINT at = {ghost.x, ghost.y};
+    float s = scale_at(at);
+    HDC dc = CreateCompatibleDC(NULL);
+    HFONT f = ghost_font(ghost_size(dc)), tiny = font(11 * s, 400);
+    int from = ghost.x + (ghost.typed[0] ? text_width(dc, f, ghost.typed) : 0), room = ghost.right - from, gap = (int)(10 * s);
+    int w = fit(dc, f, ghost.rest, room), key = ghost.key[0] ? text_width(dc, tiny, ghost.key) + (int)(12 * s) : 0;
+    int chip = key && w + gap + key <= room, tall = (int)(18 * s), high = ghost.high > tall + 2 ? ghost.high : tall + 2;
+    DeleteDC(dc);
+    Image im = {NULL, w + 2 + (chip ? gap + key + 2 : 0), high};
+    if (room > 0 && w > 0 && (im.px = (uint32_t *)calloc((size_t)im.w * im.h, 4))) {
+        write_text(&im, f, ghost.rest, 0, (high + 1) / 2, ghost_ink);
+        if (chip) {
+            float l = (float)(w + gap), t = (high - tall) / 2.0f;
+            box(&im, l, t, l + key, t + tall, 4 * s, ghost.back, 0);
+            box(&im, l + 0.5f, t + 0.5f, l + key - 0.5f, t + tall - 0.5f, 4 * s, ghost.border, s > 1 ? s : 1);
+            write_text(&im, tiny, ghost.key, (int)(l + 6 * s), high / 2, ghost.text);
+        }
+        upload(ghost_window, &im, from, ghost.y - (high - ghost.high) / 2);
+        free(im.px);
+        SetWindowPos(ghost_window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else ShowWindow(ghost_window, SW_HIDE);
+    DeleteObject(f);
+    DeleteObject(tiny);
+}
+
+static void take_ghost(Ghost *fresh) {
+    ghost = *fresh;
+    free(fresh);
+    if (!ghost_open) pick_ink();
+    ghost_open = 1;
+    show_ghost();
+    SetTimer(desk, 3, 500, NULL);
+}
+
+static void hide_ghost(void) {
+    ghost_open = 0;
+    ghost_told[0] = 0;
+    KillTimer(desk, 3);
+    ShowWindow(ghost_window, SW_HIDE);
+}
+
+static void say_ghost(void) {
+    KillTimer(desk, 3);
+    if (!ghost_open || !ghost.said[0] || !wcscmp(ghost.said, ghost_told)) return;
+    wcscpy(ghost_told, ghost.said);
+    SetWindowTextW(ghost_label, ghost.said);
+    NotifyWinEvent(0x8019, ghost_label, OBJID_CLIENT, 0);
+}
+
+/* n: x, top and height of the caret, right edge of the text box, width of the sample.
+ * text, one line each: what goes there, what was typed since, the key, the sample, its font, what a screen reader says. */
+void ew_ghost(const int64_t *n, size_t count, const uint32_t *colours, size_t colour_count, const uint8_t *text, size_t length) {
+    Ghost *g = (Ghost *)calloc(1, sizeof *g);
+    wchar_t *all = ew_wide(text, length), *at = all;
+    if (!g || !all || count < 5 || colour_count < 4) { free(g); free(all); return; }
+    g->x = (int)n[0];
+    g->y = (int)n[1];
+    g->high = (int)n[2];
+    g->right = (int)n[3];
+    g->wide = (int)n[4];
+    memcpy(&g->back, colours, 4 * sizeof(uint32_t));
+    struct { wchar_t *to; size_t room; } lines[] = {{g->rest, 240}, {g->typed, 240}, {g->key, 16}, {g->sample, 64}, {g->face, LF_FACESIZE}, {g->said, 280}};
+    for (int i = 0; i < 6 && at; i++) {
+        wchar_t *end = wcschr(at, L'\n');
+        if (end) *end = 0;
+        copy(lines[i].to, lines[i].room, at);
+        at = end ? end + 1 : NULL;
+    }
+    free(all);
+    if (!PostMessageW(desk, GHOST, 1, (LPARAM)g)) free(g);
+}
+
+void ew_ghost_hide(void) { PostMessageW(desk, GHOST, 0, 0); }
+
 /* ---- Tray icon ---------------------------------------------------------------------------------------- */
 
 static NOTIFYICONDATAW tray = {sizeof tray};
@@ -670,7 +1016,9 @@ static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         SetRectEmpty(&strip_area);
         ReleaseSRWLockExclusive(&area_lock);
         return 0;
-    case WM_TIMER: say(); return 0;
+    case WM_TIMER: if (a == 2) look_at_mouse(); else if (a == 3) say_ghost(); else say(); return 0;
+    case GHOST: if (a) take_ghost((Ghost *)b); else hide_ghost(); return 0;
+    case MARKS: take_marks((Marks *)b); return 0;
     case WM_HOTKEY: push1(HOTKEY, (int64_t)a, 0); return 0;
     case TRAY_ICON:
         tray_on = a != 0;
@@ -718,6 +1066,16 @@ static DWORD WINAPI desk_main(void *unused) {
                                    WS_POPUP, 0, 0, 1, 1, NULL, NULL, me, NULL);
     label = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_NOPREFIX, 0, 0, 1, 1, strip_window, NULL, me, NULL);
     ew_live_region(label);
+    WNDCLASSW card = {0, card_proc, 0, 0, me, NULL, NULL, NULL, NULL, L"EndlessBloodCard"};
+    RegisterClassW(&card);
+    marks_window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT, L"STATIC", L"Endless Write mistakes",
+                                   WS_POPUP, 0, 0, 1, 1, NULL, NULL, me, NULL);
+    card_window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, card.lpszClassName, L"Endless Write correction",
+                                  WS_POPUP, 0, 0, 1, 1, NULL, NULL, me, NULL);
+    ghost_window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT, L"STATIC", L"Endless Write autocomplete",
+                                   WS_POPUP, 0, 0, 1, 1, NULL, NULL, me, NULL);
+    ghost_label = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_NOPREFIX, 0, 0, 1, 1, ghost_window, NULL, me, NULL);
+    ew_live_region(ghost_label);
     icons[0] = ew_icon(32, 0);
     icons[1] = ew_icon(32, 1);
     show_tray(NIM_ADD);

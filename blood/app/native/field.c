@@ -21,7 +21,7 @@ static const IID VALUE_IID = {0xa94cd8b1, 0x0844, 0x4cd6, {0x9d, 0x2d, 0x64, 0x0
 
 static __declspec(thread) IUIAutomation *automation;
 
-static IUIAutomation *ready(void) {
+IUIAutomation *ew_automation(void) {
     if (automation) return automation;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (FAILED(CoCreateInstance(&AUTOMATION, NULL, CLSCTX_INPROC_SERVER, &AUTOMATION_IID, (void **)&automation))) automation = NULL;
@@ -148,13 +148,17 @@ static int64_t give_line(wchar_t *s, uint8_t *out, size_t room) {
     return ew_give(line, (int)(to - line), out, room);
 }
 
-/* Old-style edit boxes (Notepad, many tools) answer directly, much faster than through accessibility.
- * Returns 0 when this is some other kind of control. */
-static int read_classic(HWND window, int64_t *n, uint8_t *out, size_t room, int64_t *length) {
+static int is_classic(HWND window) {
     wchar_t type[256];
     if (!window || !GetClassNameW(window, type, 256)) return 0;
     CharUpperW(type);
-    if (wcscmp(type, L"EDIT") && wcscmp(type, L"TEDIT") && wcscmp(type, L"TMEMO") && wcsncmp(type, L"WINDOWSFORMS10.EDIT.", 20)) return 0;
+    return !wcscmp(type, L"EDIT") || !wcscmp(type, L"TEDIT") || !wcscmp(type, L"TMEMO") || !wcsncmp(type, L"WINDOWSFORMS10.EDIT.", 20);
+}
+
+/* Old-style edit boxes (Notepad, many tools) answer directly, much faster than through accessibility.
+ * Returns 0 when this is some other kind of control. */
+static int read_classic(HWND window, int64_t *n, uint8_t *out, size_t room, int64_t *length) {
+    if (!is_classic(window)) return 0;
     LONG style = GetWindowLongW(window, GWL_STYLE);
     DWORD_PTR result = 0;
     if (style & ES_PASSWORD) { n[PASSWORD] = 1; return 1; }
@@ -261,7 +265,7 @@ done:
 }
 
 static void read_accessible(int64_t *n, uint8_t *out, size_t room, int64_t *length) {
-    IUIAutomation *a = ready();
+    IUIAutomation *a = ew_automation();
     IUIAutomationElement *box = NULL;
     if (!a || FAILED(IUIAutomation_GetFocusedElement(a, &box)) || !box) return;
     BOOL secret = FALSE, read_only = FALSE;
@@ -309,6 +313,153 @@ int64_t ew_inspect(int64_t *n, size_t count, uint8_t *out, size_t room) {
     if (!read_classic(gui.hwndFocus, n, out, room, &length)) read_accessible(n, out, room, &length);
     if (!n[HEIGHT] && height > 0) { n[X] = corner.x; n[Y] = corner.y; n[HEIGHT] = height; }
     return length;
+}
+
+/* ---- After the caret --------------------------------------------------------------------------------------- */
+
+#define SAMPLE 12
+
+/* Copies text without what rich editors hide in it. Returns its length. */
+static int visible(const wchar_t *from, wchar_t *to, int room) {
+    int n = 0;
+    for (; from && *from && n < room - 1; from++) if (*from != 0xFEFF && *from != 0x200B && *from != 0x2060) to[n++] = *from == 0xA0 ? L' ' : *from;
+    to[n] = 0;
+    return n;
+}
+
+/* The same as below for an old-style edit box. It does not tell its font. */
+static int64_t after_classic(const GUITHREADINFO *gui, int64_t *n, uint8_t *out, size_t room) {
+    HWND box = gui->hwndFocus;
+    DWORD_PTR result = 0;
+    int high = gui->rcCaret.bottom - gui->rcCaret.top;
+    if (gui->hwndCaret != box || high < 6 || !SendMessageTimeoutW(box, EM_GETSEL, 0, 0, SMTO_ABORTIFHUNG, 150, &result)) return -20;
+    int end = HIWORD(result), from = end;
+    if (LOWORD(result) != end || !end || end == 0xFFFF) return -21;
+    wchar_t *text = (wchar_t *)calloc((size_t)end + 3, sizeof(wchar_t)), given[SAMPLE + 4] = L"";
+    if (!text || !SendMessageTimeoutW(box, WM_GETTEXT, (WPARAM)end + 2, (LPARAM)text, SMTO_ABORTIFHUNG, 150, &result) || (int)wcslen(text) < end) { free(text); return -22; }
+    wchar_t next = text[end];
+    text[end] = 0;
+    while (from > 0 && end - from < SAMPLE && text[from - 1] != L'\r' && text[from - 1] != L'\n') from--;
+    wcscpy(given, text + from);
+    free(text);
+    if ((next && next != L'\r' && next != L'\n') || from == end) return -23;
+    RECT area, caret = gui->rcCaret;
+    GetClientRect(box, &area);
+    if (caret.left < 0 || caret.top < 0 || caret.bottom > area.bottom + high / 3) return -24; /* Scrolled away. */
+    if (SendMessageTimeoutW(box, EM_POSFROMCHAR, (WPARAM)from, 0, SMTO_ABORTIFHUNG, 150, &result) && (DWORD)result != 0xFFFFFFFF && abs((short)HIWORD(result) - caret.top) < high / 2)
+        n[4] = caret.left - (short)LOWORD(result);
+    MapWindowPoints(box, NULL, (POINT *)&area, 2);
+    MapWindowPoints(box, NULL, (POINT *)&caret, 2);
+    n[0] = caret.left;
+    n[1] = caret.top;
+    n[2] = high;
+    n[3] = area.right;
+    wcscat(given, L"\n");
+    return ew_give(given, -1, out, room);
+}
+
+/* Where text after the caret would go. n: x, top and height of the caret, the right edge of the text box, and how wide the
+ * app draws the sample, or 0. out: the sample, which is some text before the caret, and the name of its font, one on each
+ * line. Less than 1 when something follows on the line, or when the app does not say exactly where the caret is. */
+int64_t ew_after_caret(int64_t *n, size_t count, uint8_t *out, size_t room) {
+    IUIAutomation *a = ew_automation();
+    IUIAutomationElement *box = NULL;
+    IUIAutomationTextPattern *text = NULL;
+    IUIAutomationTextRangeArray *selection = NULL;
+    IUIAutomationTextRange *caret = NULL, *all = NULL, *after = NULL, *before = NULL;
+    SAFEARRAY *rects = NULL;
+    BSTR raw = NULL, next = NULL;
+    wchar_t seen[SAMPLE * 2 + 4], given[SAMPLE + LF_FACESIZE + 8] = L"";
+    int64_t result = 0; /* Less than 0 for each reason to give up. */
+    int many = 0, order = 0, moved = 0, back = SAMPLE;
+    RECT area, frame;
+    if (count < 5) return 0;
+    memset(n, 0, count * sizeof *n);
+    GUITHREADINFO gui = {sizeof gui};
+    GetGUIThreadInfo(0, &gui);
+    if (is_classic(gui.hwndFocus)) return after_classic(&gui, n, out, room);
+    if (!a || FAILED(IUIAutomation_GetFocusedElement(a, &box)) || !box) return 0;
+    if (FAILED(IUIAutomationElement_GetCurrentPatternAs(box, UIA_TextPatternId, &TEXT_IID, (void **)&text)) || !text) { result = -1; goto done; }
+    if (FAILED(IUIAutomationTextPattern_GetSelection(text, &selection)) || !selection) { result = -2; goto done; }
+    IUIAutomationTextRangeArray_get_Length(selection, &many);
+    if (many != 1 || FAILED(IUIAutomationTextRangeArray_GetElement(selection, 0, &caret)) || !caret) { result = -3; goto done; }
+    IUIAutomationTextRange_CompareEndpoints(caret, TextPatternRangeEndpoint_Start, caret, TextPatternRangeEndpoint_End, &order);
+    if (order || FAILED(IUIAutomationTextPattern_get_DocumentRange(text, &all)) || !all) { result = -4; goto done; }
+
+    /* Nothing but the end of the line may follow. */
+    if (FAILED(IUIAutomationTextRange_Clone(caret, &after)) || !after) { result = -5; goto done; }
+    IUIAutomationTextRange_MoveEndpointByUnit(after, TextPatternRangeEndpoint_End, TextUnit_Character, 2, &moved);
+    IUIAutomationTextRange_CompareEndpoints(after, TextPatternRangeEndpoint_End, all, TextPatternRangeEndpoint_End, &order);
+    if (order > 0) IUIAutomationTextRange_MoveEndpointByRange(after, TextPatternRangeEndpoint_End, all, TextPatternRangeEndpoint_End);
+    if (FAILED(IUIAutomationTextRange_GetText(after, 4, &next))) { result = -6; goto done; }
+    if (visible(next, seen, 8) && seen[0] != L'\r' && seen[0] != L'\n') { result = -7; goto done; }
+
+    /* The last letters of the line, twice: first to see where the line starts. */
+    for (int turn = 0; turn < 2; turn++) {
+        if (before) IUIAutomationTextRange_Release(before);
+        SysFreeString(raw);
+        before = NULL;
+        raw = NULL;
+        if (FAILED(IUIAutomationTextRange_Clone(caret, &before)) || !before) { result = -8; goto done; }
+        IUIAutomationTextRange_MoveEndpointByUnit(before, TextPatternRangeEndpoint_Start, TextUnit_Character, -back, &moved);
+        IUIAutomationTextRange_CompareEndpoints(before, TextPatternRangeEndpoint_Start, all, TextPatternRangeEndpoint_Start, &order);
+        if (order < 0) IUIAutomationTextRange_MoveEndpointByRange(before, TextPatternRangeEndpoint_Start, all, TextPatternRangeEndpoint_Start);
+        if (FAILED(IUIAutomationTextRange_GetText(before, SAMPLE * 2, &raw)) || !raw) { result = -9; goto done; }
+        wchar_t *line = NULL;
+        for (wchar_t *c = raw; *c; c++) if (*c == L'\r' || *c == L'\n') line = c + 1;
+        if (!line) break;
+        back = (int)wcslen(line);
+        if (!back || turn) { result = -10; goto done; }
+    }
+    if (!visible(raw, seen, SAMPLE * 2 + 1)) { result = -11; goto done; }
+    if (FAILED(IUIAutomationTextRange_GetBoundingRectangles(before, &rects)) || !rects) { result = -12; goto done; }
+    double *r = NULL;
+    LONG low = 0, high = -1;
+    SafeArrayGetLBound(rects, 1, &low);
+    SafeArrayGetUBound(rects, 1, &high);
+    LONG found = (high - low + 1) / 4;
+    if (found > 0 && SUCCEEDED(SafeArrayAccessData(rects, (void **)&r))) {
+        double *b = r + (found - 1) * 4;
+        if (b[2] > 0 && b[3] > 0 && b[3] < 400 && isfinite(b[0]) && isfinite(b[1]) && isfinite(b[2])) {
+            n[0] = (int64_t)round(b[0] + b[2]);
+            n[1] = (int64_t)round(b[1]);
+            n[2] = (int64_t)round(b[3]);
+            n[4] = found == 1 ? (int64_t)round(b[2]) : 0;
+        }
+        SafeArrayUnaccessData(rects);
+    }
+    if (n[2] <= 0) { result = -13; goto done; }
+    /* An old-style caret says it best: some apps leave a last space out of the rectangle. */
+    if (gui.hwndCaret && gui.rcCaret.bottom - gui.rcCaret.top > 5) {
+        POINT corner = {gui.rcCaret.left, gui.rcCaret.top};
+        ClientToScreen(gui.hwndCaret, &corner);
+        if (corner.y < n[1] + n[2] && corner.y + gui.rcCaret.bottom - gui.rcCaret.top > n[1] && llabs(corner.x - n[0]) < n[2]) {
+            if (n[4]) n[4] += corner.x - n[0];
+            n[0] = corner.x;
+        }
+    }
+    if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(box, &area)) || !GetWindowRect(GetForegroundWindow(), &frame) || !IntersectRect(&area, &area, &frame)) { result = -14; goto done; }
+    if (n[0] < area.left || n[0] >= area.right || n[1] + n[2] / 2 < area.top || n[1] + n[2] / 2 > area.bottom) { result = -15; goto done; } /* Scrolled away. */
+    n[3] = area.right;
+    wcscpy(given, seen);
+    wcscat(given, L"\n");
+    VARIANT font;
+    VariantInit(&font);
+    if (SUCCEEDED(IUIAutomationTextRange_GetAttributeValue(before, UIA_FontNameAttributeId, &font)) && font.vt == VT_BSTR && font.bstrVal && wcslen(font.bstrVal) < LF_FACESIZE) wcscat(given, font.bstrVal);
+    VariantClear(&font);
+    result = ew_give(given, -1, out, room);
+done:
+    if (rects) SafeArrayDestroy(rects);
+    SysFreeString(raw);
+    SysFreeString(next);
+    if (before) IUIAutomationTextRange_Release(before);
+    if (after) IUIAutomationTextRange_Release(after);
+    if (all) IUIAutomationTextRange_Release(all);
+    if (caret) IUIAutomationTextRange_Release(caret);
+    if (selection) IUIAutomationTextRangeArray_Release(selection);
+    if (text) IUIAutomationTextPattern_Release(text);
+    IUIAutomationElement_Release(box);
+    return result;
 }
 
 /* ---- Screen readers -------------------------------------------------------------------------------------- */

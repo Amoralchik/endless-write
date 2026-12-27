@@ -35,6 +35,27 @@ pub struct Offer {
     pub caret: Spot = Spot {}
 }
 
+/// It puts something right, instead of guessing what comes.
+pub fn Offer.corrects(o: Offer) -> bool { o.misspelled || o.punctuation || o.shortcut }
+
+/// The word is still being typed, so it may only look like a mistake.
+priv fn Offer.halfway(o: Offer) -> bool { o.misspelled && !o.punctuation && !o.shortcut && o.notice == "" && o.old == o.word }
+
+/// Whether it leaves no room for grey text at all. Both can be there when different keys take them, but nothing can follow
+/// a text on the wrong keyboard layout.
+pub fn Offer.forbids(o: Offer, accept: str) -> bool {
+    let same_key = endless.settings.accept_label(accept, true) == endless.ghost.label(accept)
+    o.corrects() && (same_key || o.notice != "") && !o.halfway()
+}
+
+/// Whether it matters more than this grey text. A word that is only half typed is no mistake while the user types just what
+/// the grey text says.
+pub fn Offer.outranks(o: Offer, ghost: str, accept: str) -> bool {
+    if !o.halfway() { return o.forbids(accept) }
+    let same_key = endless.settings.accept_label(accept, true) == endless.ghost.label(accept)
+    same_key && !(ghost != "" && endless.pairs.is_part(endless.text.first(ghost)))
+}
+
 pub fn Offer.count(o: Offer) -> u64 { o.words.len() + if o.can_add { 1 } else { 0 } }
 
 pub fn Offer.label(o: Offer, i: u64) -> str { if i < o.words.len() { o.words[i].clone() } else { "Add “${o.word}”" } }
