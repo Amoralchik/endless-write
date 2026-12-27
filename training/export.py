@@ -1,5 +1,6 @@
 """Puts what was learned into the base model and makes a GGUF file for llama.cpp. Works on the file itself, so little memory is
-needed and nothing else of the model is lost. python export.py LORA_FOLDER NAME LLAMA_QUANTIZE [KIND ...]"""
+needed and nothing else of the model is lost. python export.py LORA_FOLDER NAME LLAMA_QUANTIZE [KIND ...]
+With none for LORA_FOLDER it converts the base model as it is, to compare with."""
 import json, pathlib, shutil, subprocess, sys, torch
 from safetensors import safe_open
 from safetensors.torch import save_file
@@ -7,14 +8,15 @@ from common import WORK
 
 lora, name, quantize, *kinds = sys.argv[1:]
 base = WORK / __import__("os").environ.get("BASE", "base")
-lora, out = WORK / lora, WORK / f"{name}-merged"
+lora, out = None if lora == "none" else WORK / lora, WORK / f"{name}-merged"
 out.mkdir(exist_ok=True)
-settings = json.loads((lora / "adapter_config.json").read_text(encoding="utf-8")); scale = settings["lora_alpha"] / settings["r"]
-assert not settings.get("use_rslora") and not settings.get("use_dora")
 halves = {}
-with safe_open(lora / "adapter_model.safetensors", "pt") as f:
-    for key in f.keys():
-        target, half = key.removeprefix("base_model.model.").rsplit(".lora_", 1); halves.setdefault(target + ".weight", {})[half[0]] = f.get_tensor(key).float()
+if lora:
+    settings = json.loads((lora / "adapter_config.json").read_text(encoding="utf-8")); scale = settings["lora_alpha"] / settings["r"]
+    assert not settings.get("use_rslora") and not settings.get("use_dora")
+    with safe_open(lora / "adapter_model.safetensors", "pt") as f:
+        for key in f.keys():
+            target, half = key.removeprefix("base_model.model.").rsplit(".lora_", 1); halves.setdefault(target + ".weight", {})[half[0]] = f.get_tensor(key).float()
 tensors, used = {}, set()
 source = next(base.glob("*.safetensors"))
 with safe_open(source, "pt") as f:
@@ -23,7 +25,7 @@ with safe_open(source, "pt") as f:
         if key in halves: t = (t.float() + scale * halves[key]["B"] @ halves[key]["A"]).to(t.dtype); used.add(key)
         tensors[key] = t
 assert used == set(halves), sorted(set(halves) - used)[:4]
-print("changed", len(used), "of", len(tensors), "parts:", sorted({k.split(".")[-2] for k in used}), "layers", len({k.split("layers.")[1].split(".")[0] for k in used}), flush=True)
+if halves: print("changed", len(used), "of", len(tensors), "parts:", sorted({k.split(".")[-2] for k in used}), "layers", len({k.split("layers.")[1].split(".")[0] for k in used}), flush=True)
 save_file(tensors, out / source.name, {"format": "pt"}); del tensors
 for f in base.iterdir():
     if f.suffix != ".safetensors" and f.name != "README.md": shutil.copy(f, out / f.name)

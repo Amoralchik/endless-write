@@ -10,14 +10,20 @@ not committed.
 
 ## Results
 
-On test messages that no model ever saw while training.
+On test messages that no model ever saw while training, asked exactly as the app asks. "Fixed" counts messages that came
+back completely right.
 
-| Endless 2B, corrections | Qwen3.5 4B | Endless 2B |
-|---|---|---|
-| Handwritten messages fixed completely (`test.tsv`) | 64 of 75 | 69 of 75 |
-| Grammar fixed completely (`test2.tsv`) | 46 of 59 | 46 of 59 |
-| Larger test fixed completely (`work/big.tsv`) | 175 of 352 | 205 of 352 |
-| Correct text left alone (larger test) | 76 of 100 | 96 of 100 |
+| Corrections | Qwen3.5 2B (untuned) | Endless 2B | Qwen3.5 4B | Gemma 3 4B |
+|---|---|---|---|---|
+| Handwritten chat messages, fixed (`test.tsv`) | 49 of 75 | 69 of 75 | 64 of 75 | 69 of 75 |
+| Grammar, fixed (`test2.tsv`) | 29 of 59 | 46 of 59 | 46 of 59 | 41 of 59 |
+| Larger test, fixed (`work/big.tsv`) | 162 of 400 | 244 of 400 | 199 of 400 | 188 of 400 |
+| Correct text changed anyway, of 139 | 17 | 7 | 26 | 34 |
+| Time per message, RTX 3060 | 0.10 s | 0.11 s | 0.20 s | 0.19 s |
+
+The larger test favours Endless 2B: 300 of its 500 messages have typos made the same way as those of the training. On its
+200 texts corrected by people (CoEdIT and the UA-GEC test set), Endless 2B fixed 72 of 175 and the untuned 2B 49.
+`BASE=base export.py none qwen3.5-2b-untuned ...` makes the untuned file.
 
 In rewriting, judged blind on 35 messages, it was about as good as Qwen3.5 4B: better with the built-in styles, worse
 with styles of one's own.

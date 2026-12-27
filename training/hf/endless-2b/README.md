@@ -32,23 +32,31 @@ For rewriting, with the instructions of the styles in
 
 ## Results
 
-On test messages that it never saw while training, with llama.cpp b10964:
+All four models on the same three tests, asked exactly as the app asks: the system message above, thinking off,
+temperature 0, llama.cpp b10964, files in Q4_K_M. "Fixed" counts messages that came back completely right.
 
-| | Qwen3.5 4B | Endless 2B |
-|---|---|---|
-| Handwritten chat messages fixed completely | 64 of 75 | 69 of 75 |
-| Grammar fixed completely | 46 of 59 | 46 of 59 |
-| Larger test fixed completely | 175 of 352 | 205 of 352 |
-| Correct text left alone (larger test) | 76 of 100 | 96 of 100 |
+| | Qwen3.5 2B (untuned) | Endless 2B | Qwen3.5 4B | Gemma 3 4B |
+|---|---|---|---|---|
+| File size | 1.3 GB | 1.3 GB | 3.0 GB | 2.5 GB |
+| Handwritten chat messages, fixed | 49 of 75 | 69 of 75 | 64 of 75 | 69 of 75 |
+| Grammar, fixed | 29 of 59 | 46 of 59 | 46 of 59 | 41 of 59 |
+| Larger test, fixed | 162 of 400 | 244 of 400 | 199 of 400 | 188 of 400 |
+| Correct text changed anyway, of 139 | 17 | 7 | 26 | 34 |
+| Time per message, RTX 3060 | 0.10 s | 0.11 s | 0.20 s | 0.19 s |
 
-The typos of the larger test were made the same way as those of the training, which favours this model. In rewriting,
-judged blind on 35 messages, it was about as good as Qwen3.5 4B: better with the usual styles, worse with unusual
-instructions of one's own.
+The larger test has 200 texts corrected by people, from CoEdIT and the UA-GEC test set, and 300 messages with typos made
+the same way as those of the training, which favours this model. On the texts corrected by people alone it fixed 72 of
+175, against 49 for the untuned 2B. No test message was trained on. The tests, the scripts and how they score are in
+[endless-write/training](https://github.com/Amoralchik/endless-write/tree/main/training).
+
+In rewriting, judged blind on 35 messages, it was about as good as Qwen3.5 4B: better with the usual styles, worse with
+unusual instructions of one's own.
 
 ## Limits
 
 It still misses some grammar mistakes (13 of the 59 in the grammar test). Now and then it changes the meaning, such as "she
-can to help you" into "she can't help you". Read what it wrote before you send it.
+can to help you" into "she can't help you"; Endless Write leaves out any correction that adds or takes away a "not".
+Read what it wrote before you send it.
 
 ## Training data
 
