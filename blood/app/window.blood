@@ -64,6 +64,8 @@ pub const EXAMPLES: [(str, str); 3] = [
 
 pub enum Msg {
     Slow
+    /// Looks whether the app was quit.
+    Watch
     Fast
     Go(Page)
     Find
@@ -160,6 +162,8 @@ pub struct State {
     pub theme: endless.theme.Theme
     pub look: endless.look.Look
     light: i32 = -1
+    /// When the app was quit last, before this window opened.
+    quit_at: i64 = 0
     /// 0 not running, 1 on, 2 off.
     pub running: i32 = 0
     pub taken: Vec<bool> = [false, false, false]
@@ -260,7 +264,7 @@ pub fn run(move places: endless.advisor.Places, name: str, arguments: str, page:
     let theme = endless.theme.current(settings)
     let s = State {
         store: endless.store.Store.new(places.folder), shortcuts: endless.shortcuts.Shortcuts.new(places.file("my-shortcuts.txt")), styles: endless.styles.Styles.new(places.file("my-styles.json"))
-        places: move places, name: name.clone(), arguments: arguments.clone(), look: endless.look.Look.of(theme), theme, settings: move settings
+        quit_at: places.quit_at(), places: move places, name: name.clone(), arguments: arguments.clone(), look: endless.look.Look.of(theme), theme, settings: move settings
     }
     s.changes = endless.files.text(endless.files.join(s.places.data, "../CHANGELOG.md")).lines()
     s.terms = endless.files.text(endless.files.join(s.places.data, "../LICENSE"))
@@ -276,6 +280,7 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     match move msg {
         .Roll(p) => s.bar.pull(p)
         .Slow => { s.refresh(); cmds.after(std.time.millis(1500), .Slow) }
+        .Watch => if s.places.quit_at() > s.quit_at { cmds.quit() } else { cmds.after(std.time.millis(300), .Watch) }
         .Fast => { s.fast = false; s.step(mut cmds) }
         .Go(page) => s.go(page)
         .Find => cmds.focus(ui.key("root").child("side").child("find").child("box"))
@@ -383,7 +388,7 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
         .Licence => s.licence = !s.licence
         .Open(what) => { let _ = endless.win.Win.open(what) }
     }
-    if starting { s.refresh(); s.fill_languages(); cmds.after(std.time.millis(1500), .Slow) }
+    if starting { s.refresh(); s.fill_languages(); cmds.after(std.time.millis(1500), .Slow); cmds.after(std.time.millis(300), .Watch) }
     if !s.fast && s.busy() { s.fast = true; cmds.after(std.time.millis(if s.recording != 0 { 25 } else { 120 }), .Fast) }
     move cmds
 }

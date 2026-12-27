@@ -33,6 +33,9 @@ pub enum Reply {
 pub struct Places { pub folder: str, pub data: str, pub trace: bool = false }
 
 pub fn Places.file(p: Places, name: str) -> str { endless.files.join(p.folder, name) }
+/// When the user quit the app last, or 0. Its other windows are programs of their own, and close when this changes.
+pub fn Places.quit_at(p: Places) -> i64 needs { std.sys.Fs } { endless.files.written(p.file("quit.state")) }
+pub fn Places.say_quit(p: Places) needs { std.sys.Fs, endless.win.Win } { let _ = endless.files.save(p.file("quit.state"), "${endless.win.Win.ticks()}") }
 pub fn Places.log(p: Places, line: str) needs { endless.win.Win } { endless.win.Win.log(p.file("endless.log"), line) }
 
 pub struct Advisor {

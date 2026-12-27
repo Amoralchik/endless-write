@@ -63,6 +63,7 @@ pub fn run(move places: endless.advisor.Places, name: str, arguments: str)
         }
         b.start()
         while b.step(asks, jobs, replies) {}
+        endless.host.stop(b.places.folder) // It would keep its memory for another minute.
         b.places.log("Stopped")
         endless.win.Win.stop() // Ends the program: the other threads may sleep for long.
         std.tasks.Task.cancel(move finder)
@@ -159,7 +160,8 @@ priv fn Background.step(mut b: Background, asks: std.sync.Channel<endless.desk.A
     true
 }
 
-priv fn Background.quit(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<endless.advisor.Reply>) needs { endless.win.Win } {
+priv fn Background.quit(mut b: Background, asks: std.sync.Channel<endless.desk.Ask>, replies: std.sync.Channel<endless.advisor.Reply>) needs { std.sys.Fs, endless.win.Win } {
+    b.places.say_quit()
     endless.win.Win.rest(1, 1)
     let _ = asks.send(.Quit)
     for _ in 0..200 { // Until everything is saved, but not for ever.

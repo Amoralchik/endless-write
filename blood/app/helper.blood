@@ -18,6 +18,8 @@ enum Msg {
     Learn(u64)
     Settings(str)
     Roll(endless.look.Pull)
+    /// Looks whether the app was quit.
+    Watch
     Nothing
 }
 
@@ -25,6 +27,8 @@ enum Msg {
 
 struct State {
     places: endless.advisor.Places
+    /// When the app was quit last, before this window opened.
+    quit_at: i64
     arguments: str
     title: str
     look: endless.look.Look
@@ -67,6 +71,7 @@ struct Found { ok: bool, flaws: Vec<endless.proofreader.Flaw> }
 pub fn run(move places: endless.advisor.Places, arguments: str, check: bool) needs { std.sys.Fs, std.sys.Clock, endless.win.Win, std.tasks.Tasks, ui.WindowHost } {
     let title = if check { CHECK.clone() } else { REWRITE.clone() }
     if endless.win.Win.front(title) != 0 { return }
+    let quit_at = places.quit_at()
     let layout = endless.win.Win.current_layout()
     let settings = endless.settings.Settings.new(places.file("settings.txt"))
     let _ = settings.reload()
@@ -83,6 +88,7 @@ pub fn run(move places: endless.advisor.Places, arguments: str, check: bool) nee
     scope {
         let finder = fork { if working { search(places.clone(), text, layout, found) } }
         let s = State {
+            quit_at
             look: endless.look.Look.of(endless.theme.current(settings)), places: places.clone(), arguments: arguments.clone(), title: title.clone(), settings: move settings, styles: move styles, ai: move ai
             passage: move passage
         }
@@ -131,6 +137,7 @@ priv fn look_for(places: endless.advisor.Places, text: str, layout: i64) -> Foun
 priv fn on(mut s: State, found: std.sync.Channel<Found>, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, endless.win.Win } {
     match move msg {
         .Start => {
+            cmds.after(std.time.millis(300), .Watch)
             let _ = endless.win.Win.title_bar(s.title, if s.look.light { 1 } else { 0 })
             endless.win.Win.place(s.title, s.passage.near)
             if s.title == REWRITE && s.step == .Ready {
@@ -141,6 +148,7 @@ priv fn on(mut s: State, found: std.sync.Channel<Found>, move msg: Msg, move cmd
             }
             if s.step == .Busy || s.looking.len() > 0 { s.ticking = true; cmds.after(std.time.millis(60), .Tick) }
         }
+        .Watch => if s.places.quit_at() > s.quit_at { s.close(mut cmds) } else { cmds.after(std.time.millis(300), .Watch) }
         .Tick => {
             if s.looking.len() > 0 && s.looking[0].step() {
                 for m in endless.ai.models("openrouter", s.looking[0].text) { if m.id == s.ai.model { s.known = .Some(m.clone()) } }
