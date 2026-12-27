@@ -10,7 +10,7 @@ not committed.
 
 ## Results
 
-On test messages that no model ever saw while training. Times with llama.cpp b10964.
+On test messages that no model ever saw while training.
 
 | Endless 2B, corrections | Qwen3.5 4B | Endless 2B |
 |---|---|---|
@@ -18,7 +18,6 @@ On test messages that no model ever saw while training. Times with llama.cpp b10
 | Grammar fixed completely (`test2.tsv`) | 46 of 59 | 46 of 59 |
 | Larger test fixed completely (`work/big.tsv`) | 175 of 352 | 205 of 352 |
 | Correct text left alone (larger test) | 76 of 100 | 96 of 100 |
-| Time per message, graphics card | 0.20 s | 0.11 s |
 
 In rewriting, judged blind on 35 messages, it was about as good as Qwen3.5 4B: better with the built-in styles, worse
 with styles of one's own.
