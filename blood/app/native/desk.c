@@ -901,20 +901,17 @@ static UINT taskbar_created;
 static wchar_t tray_tip[128] = L"Endless Write";
 static int tray_on = 1;
 
-/* The tile of the app: lines of text and a caret. */
+/* The tile of the app: lines of text, the second one grey like autocomplete, and a caret. Grey all over while suggestions
+ * are off. The same picture is in docs/logo.svg, endless.ico and App.DrawIcon of the C# version. */
 HICON ew_icon(int size, int on) {
     Image im = {(uint32_t *)calloc((size_t)size * size, 4), size, size};
     if (!im.px) return NULL;
-    float s = (float)size, w = s * 0.05f;
-    for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++) {
-            float d = box_distance(x + 0.5f, y + 0.5f, 0, 0, s, s, s * 0.24f), at = (x + y) / (2 * s);
-            int r = on ? 74 + (int)(30 * at) : 120 - (int)(22 * at), g = on ? 124 - (int)(50 * at) : 122 - (int)(22 * at), b = on ? 255 - (int)(23 * at) : 134 - (int)(22 * at);
-            blend(&im.px[y * size + x], 0xFF000000u | r << 16 | g << 8 | b, clamp01(0.5f - d));
-        }
-    box(&im, s * 0.72f - w, s * 0.24f - w, s * 0.72f + w, s * 0.76f + w, w, 0xFFFFFFFF, 0);
-    box(&im, s * 0.24f - w, s * 0.42f - w, s * 0.52f + w, s * 0.42f + w, w, 0xFFFFFFFF, 0);
-    box(&im, s * 0.24f - w, s * 0.62f - w, s * 0.44f + w, s * 0.62f + w, w, 0xFFFFFFFF, 0);
+    float s = (float)size, w = s * 0.055f, edge = s * 0.03f > 1 ? s * 0.03f : 1;
+    box(&im, 0, 0, s, s, s * 0.2f, 0xFF3E3E44, 0);
+    box(&im, edge, edge, s - edge, s - edge, s * 0.2f - edge, 0xFF161617, 0);
+    box(&im, s * 0.71f - w, s * 0.25f - w, s * 0.71f + w, s * 0.75f + w, w, on ? 0xFF7D7FFF : 0xFF6A6A72, 0);
+    box(&im, s * 0.26f - w, s * 0.40f - w, s * 0.50f + w, s * 0.40f + w, w, on ? 0xFFEDEDEE : 0xFF98989F, 0);
+    box(&im, s * 0.26f - w, s * 0.61f - w, s * 0.43f + w, s * 0.61f + w, w, on ? 0xFF98989F : 0xFF6A6A72, 0);
     BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB}};
     uint32_t *px = NULL;
     ICONINFO icon = {TRUE};

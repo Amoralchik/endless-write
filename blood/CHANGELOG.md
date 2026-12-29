@@ -8,6 +8,7 @@
 - Both have a switch in Settings, Typing.
 - Quitting Endless Write from the tray icon also closes its settings and rewriting windows, and the model that rewrites.
 - Autocomplete: while you type, the rest of the sentence can appear in grey after the text cursor. Tab takes it, Esc sends it away, and typing on ignores it. Switch it on in Settings, Typing, Next words. It needs a model for next words, and works best in English.
+- New icon: near-black with a violet caret, like the rest of the app. It is grey while suggestions are off.
 
 ## 1.5.1-blood
 

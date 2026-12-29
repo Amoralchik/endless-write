@@ -270,19 +270,34 @@ namespace Endless
         internal static Bitmap DrawIcon(int size, bool on)
         {
             Bitmap image = new Bitmap(size, size);
+            float edge = Math.Max(1, size * 0.03f);
             using (Graphics g = Graphics.FromImage(image))
-            using (GraphicsPath tile = Popup.Round(new RectangleF(0, 0, size, size), size * 0.24f))
-            using (LinearGradientBrush back = new LinearGradientBrush(new RectangleF(-1, -1, size + 2, size + 2), on ? Color.FromArgb(74, 124, 255) : Color.FromArgb(120, 122, 134), on ? Color.FromArgb(104, 74, 232) : Color.FromArgb(98, 100, 112), 45f))
-            using (Pen pen = new Pen(Color.White, size * 0.1f))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.FillPath(back, tile);
-                pen.StartCap = pen.EndCap = LineCap.Round;
-                g.DrawLine(pen, size * 0.72f, size * 0.24f, size * 0.72f, size * 0.76f);
-                g.DrawLine(pen, size * 0.24f, size * 0.42f, size * 0.52f, size * 0.42f);
-                g.DrawLine(pen, size * 0.24f, size * 0.62f, size * 0.44f, size * 0.62f);
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                Tile(g, new RectangleF(0, 0, size, size), size * 0.2f, Color.FromArgb(62, 62, 68));
+                Tile(g, new RectangleF(edge, edge, size - 2 * edge, size - 2 * edge), size * 0.2f - edge, Color.FromArgb(22, 22, 23));
+                Color faint = Color.FromArgb(106, 106, 114), grey = Color.FromArgb(152, 152, 159);
+                Stroke(g, size, 0.71f, 0.25f, 0.71f, 0.75f, on ? Color.FromArgb(125, 127, 255) : faint);
+                Stroke(g, size, 0.26f, 0.40f, 0.50f, 0.40f, on ? Color.FromArgb(237, 237, 238) : grey);
+                Stroke(g, size, 0.26f, 0.61f, 0.43f, 0.61f, on ? grey : faint);
             }
             return image;
+        }
+
+        private static void Tile(Graphics g, RectangleF area, float radius, Color color)
+        {
+            using (GraphicsPath tile = Popup.Round(area, radius))
+            using (SolidBrush brush = new SolidBrush(color)) g.FillPath(brush, tile);
+        }
+
+        private static void Stroke(Graphics g, int size, float x1, float y1, float x2, float y2, Color color)
+        {
+            using (Pen pen = new Pen(color, size * 0.11f))
+            {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                g.DrawLine(pen, size * x1, size * y1, size * x2, size * y2);
+            }
         }
 
         protected override void ExitThreadCore()
