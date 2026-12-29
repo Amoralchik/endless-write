@@ -78,7 +78,7 @@ pub fn run(move places: endless.advisor.Places, arguments: str, check: bool) nee
     let styles = endless.styles.Styles.new(places.file("my-styles.json"))
     let _ = styles.reload()
     let ai = endless.ai.Ai.new(settings, styles)
-    let missing = if check { "" } else { ai.missing() }
+    let missing = if check || settings.unread { "" } else { ai.missing() }
     // Leave the text alone when there is nowhere to send it yet.
     let taken = if missing != "" { Option.Some(endless.passage.nothing()) } else { endless.passage.take(settings, settings.keys[if check { 2 } else { 1 }]) }
     let .Some(passage) = move taken else { return }

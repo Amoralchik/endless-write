@@ -36,6 +36,7 @@ pub fn take(settings: endless.settings.Settings, keys: endless.hotkey.HotKey) ->
 }
 
 priv fn Passage.read(mut p: Passage, settings: endless.settings.Settings, keys: endless.hotkey.HotKey, app: str) -> str needs { endless.win.Win } {
+    if settings.unread { return "Your settings could not be read, so this text was left alone. Try again in a moment." }
     // Also protects terminals, where the copy keys would stop the running program.
     if settings.is_blocked(app) { return "Endless Write is switched off in $app. Right-click its icon near the clock to change that." }
     let field = endless.field.inspect()

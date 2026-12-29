@@ -66,3 +66,45 @@ test "similar programs are found by the name of their process" {
     assert endless.rivals.title(endless.rivals.among("PUNTO\npunto\n")) == "Punto Switcher is running too"
     assert endless.rivals.title(endless.rivals.among("espansod\nLightkey\npunto")) == "Lightkey, Punto Switcher and Espanso are running too"
 }
+
+test "settings that could not be read block every app and are never replaced" {
+    provide { std.sys.MemFs } {
+        // A folder in its place is there, but cannot be read.
+        std.sys.Fs.make_dir_all("/settings.txt")?
+        let s = Settings.new("/settings.txt")
+        assert !s.reload() && s.unread && !s.first_run && s.problem != ""
+        assert s.is_blocked("notepad") && s.is_blocked("Code")
+        // It can be read again, but nobody has yet.
+        std.sys.Fs.remove_tree("/settings.txt")?
+        std.sys.Fs.write("/settings.txt", std.bytes.of_str("block=notepad\r\ntheme=dark\r\n"))?
+        s.save()
+        assert std.sys.Fs.read_text("/settings.txt")? == "block=notepad\r\ntheme=dark\r\n"
+        assert s.reload() && !s.unread && s.problem == "" && s.theme == "dark"
+        assert s.is_blocked("notepad") && !s.is_blocked("explorer")
+    }
+}
+
+test "a change is not half made when the settings cannot be read" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/settings.txt", std.bytes.of_str("block=notepad\r\n"))?
+        let s = Settings.new("/settings.txt")
+        assert s.reload() && !s.unread
+        std.sys.Fs.remove("/settings.txt")?
+        std.sys.Fs.make_dir_all("/settings.txt")?
+        s.change { mut x => x.autocorrect = true }
+        assert s.unread && !s.autocorrect && s.problem != ""
+        s.apply(["autocorrect=on"])
+        assert !s.autocorrect && s.problem != ""
+        // What was read before still counts.
+        assert s.is_blocked("notepad") && !s.is_blocked("explorer")
+    }
+}
+
+test "without a file the settings start fresh" {
+    provide { std.sys.MemFs } {
+        let s = Settings.new("/settings.txt")
+        assert !s.reload() && s.first_run && !s.unread && !s.is_blocked("notepad")
+        s.save()
+        assert s.problem == "" && std.sys.Fs.exists("/settings.txt")?
+    }
+}

@@ -37,6 +37,7 @@ pub fn take(mut settings: endless.settings.Settings, mut store: endless.store.St
 {
     // A copy without them would look complete.
     let _ = settings.reload()
+    if settings.unread { fail Refused { why: "your settings could not be read" } }
     if !store.words.reload() { fail Refused { why: "your words could not be read" } }
     if !store.typos.reload() { fail Refused { why: "your typos could not be read" } }
     if !store.kept.reload() { fail Refused { why: "the words you brought back could not be read" } }

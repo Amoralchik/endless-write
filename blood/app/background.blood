@@ -50,6 +50,14 @@ pub fn run(move places: endless.advisor.Places, name: str, arguments: str)
     std.sys.Fs.make_dir_all(places.folder) catch { _ => {} }
     let settings = endless.settings.Settings.new(places.file("settings.txt"))
     let _ = settings.reload()
+    if settings.unread {
+        // The usual settings would not know which apps the user blocked.
+        endless.win.Win.rest(1, 1)
+        places.log("Not started: the settings could not be read")
+        endless.win.Win.message("Endless Write did not start, because it could not read your settings. Nothing in them was changed.\n\nAnother program may be using this file. Try again in a moment:\n${settings.path}")
+        endless.win.Win.stop() // Ends the program.
+        return
+    }
     let asks: std.sync.Channel<endless.desk.Ask> = std.sync.Channel.unbounded()
     let replies: std.sync.Channel<endless.advisor.Reply> = std.sync.Channel.unbounded()
     let jobs: std.sync.Channel<endless.marks.Job> = std.sync.Channel.unbounded()
@@ -305,6 +313,7 @@ priv fn Background.chosen(mut b: Background, i: u64) -> bool needs { std.sys.Fs,
         .Here => {
             let app = b.app.clone()
             b.desk.settings.change { mut s => { let yes = !s.is_blocked(app); s.set_blocked(app, yes) } }
+            if b.desk.settings.unread { endless.win.Win.notify("That could not be saved\nYour settings could not be read just now, so nothing was changed. Try again in a moment.") }
             b.desk.asks.push(.Reload)
         }
         .Settings => b.settings_window("")

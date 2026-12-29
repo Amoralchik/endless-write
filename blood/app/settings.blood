@@ -17,6 +17,10 @@ pub struct Settings {
     /// There were no settings yet.
     pub first_run: bool = false
     pub problem: str = ""
+    /// The file is there but could not be read the last time. What is here may be out of date, or only the usual values.
+    pub unread: bool = false
+    /// The file was read or saved once, or there was none.
+    priv known: bool = false
 
     pub autocorrect: bool = false
     /// Put missing Ukrainian apostrophes in without asking, also without `autocorrect`.
@@ -71,16 +75,20 @@ priv fn Settings.reset(mut s: Settings) {
     for app in BLOCKED { s.blocked.push(app.clone()) }
 }
 
-/// Reads the file again when it has changed. Answers whether it had.
+/// Reads the file again when it has changed. Answers whether it had. When it cannot be read, everything stays as it
+/// was and `unread` is set.
 pub fn Settings.reload(mut s: Settings) -> bool needs { std.sys.Fs } {
+    // Not being allowed to look is not the same as having no file.
+    let there = std.sys.Fs.exists(s.path) catch { _ => true }
+    if !there { s.first_run = !s.known; s.known = true; s.unread = false; return false }
     let written = endless.files.written(s.path)
-    if written == 0 { s.first_run = s.seen == 0; return false }
-    if written == s.seen { return false }
-    let text = endless.files.read(s.path) catch { _ => { s.problem = endless.files.UNREADABLE; return false } }
+    if written != 0 && written == s.seen && !s.unread { return false }
+    let text = endless.files.read(s.path) catch { _ => { s.problem = endless.files.UNREADABLE; s.unread = true; return false } }
     let path = s.path.clone()
     s = Settings.new(path)
     s.take_lines(text ?? "")
     s.seen = written
+    s.known = true
     true
 }
 
@@ -147,7 +155,9 @@ pub fn Settings.set_blocked(mut s: Settings, app: str, yes: bool) { put(mut s.bl
 pub fn Settings.set_language_off(mut s: Settings, code: str, off: bool) { put(mut s.languages_off, code, off) }
 pub fn Settings.set_told(mut s: Settings, program: str) { put(mut s.told, program, true) }
 
+/// Every app is, as long as nobody knows which ones the user chose.
 pub fn Settings.is_blocked(s: Settings, app: str) -> bool {
+    if s.unread && !s.known { return true }
     let wanted = endless.text.lower(app)
     s.blocked.any { x => endless.text.lower(x) == wanted }
 }
@@ -205,14 +215,18 @@ pub fn Settings.lines(s: Settings, private: bool) -> Vec<str> {
     move out
 }
 
-/// Changes something in what the file says now, because another window may have saved since.
+/// Changes something in what the file says now, because another window may have saved since. Changes nothing when
+/// that cannot be read, see `unread`.
 pub fn Settings.change(mut s: Settings, edit: |mut Settings| -> ()) needs { std.sys.Fs } {
     let _ = s.reload()
+    if s.unread { return }
     edit(mut s)
     s.save()
 }
 
+/// Never replaces a file that could not be read.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
+    if s.unread { s.problem = endless.files.UNREADABLE; return }
     let all = std.text.join(s.lines(true), "\r\n")
     s.problem = endless.files.save(s.path, "$all\r\n")
     s.seen = endless.files.written(s.path)
@@ -233,6 +247,7 @@ pub fn Settings.apply(mut s: Settings, lines: Vec<str>) needs { std.sys.Fs } {
     }
     if safe == "" { return }
     let _ = s.reload()
+    if s.unread { return }
     s.languages_off = []
     s.blocked = []
     for app in BLOCKED { s.blocked.push(app.clone()) }

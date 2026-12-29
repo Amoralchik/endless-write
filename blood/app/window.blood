@@ -261,6 +261,10 @@ pub fn run(move places: endless.advisor.Places, name: str, arguments: str, page:
     std.sys.Fs.make_dir_all(places.folder) catch { _ => {} }
     let settings = endless.settings.Settings.new(places.file("settings.txt"))
     let _ = settings.reload()
+    if settings.unread {
+        endless.win.Win.message("Your settings could not be read, so they cannot be shown or changed now. Nothing in them was changed.\n\nAnother program may be using this file. Try again in a moment:\n${settings.path}")
+        return
+    }
     let theme = endless.theme.current(settings)
     let s = State {
         store: endless.store.Store.new(places.folder), shortcuts: endless.shortcuts.Shortcuts.new(places.file("my-shortcuts.txt")), styles: endless.styles.Styles.new(places.file("my-styles.json"))
@@ -400,6 +404,7 @@ priv fn State.tell(s: State) needs { endless.win.Win } { let _ = endless.win.Win
 
 priv fn State.change(mut s: State, edit: |mut endless.settings.Settings| -> ()) needs { std.sys.Fs, endless.win.Win } {
     s.settings.change(edit)
+    if s.settings.unread { endless.win.Win.message("That was not saved, because your settings could not be read just now. Try again in a moment."); return }
     s.tell()
 }
 
