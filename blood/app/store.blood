@@ -1,0 +1,327 @@
+/// What the user taught the app: added words, own typos, words to leave alone. Plain text files, which the user
+/// may edit too, so each change starts from what is in the file now. Without a folder everything stays in memory.
+namespace endless.store
+
+pub struct Store {
+    pub words: Words
+    pub typos: Typos
+    pub kept: Kept
+    pub repeated: Repeated
+    pub phrases: endless.phrases.Phrases
+}
+
+pub fn Store.new(folder: str) -> Store {
+    Store {
+        words: Words { path: place(folder, "my-words.txt"), counts: Map.new() }
+        typos: Typos { path: place(folder, "my-typos.txt"), choices: Map.new() }
+        kept: Kept { path: place(folder, "my-kept.txt"), words: Set.new() }
+        repeated: Repeated { counts: Map.new() }
+        phrases: endless.phrases.Phrases.new(place(folder, "my-phrases.dat"))
+    }
+}
+
+priv fn place(folder: str, name: str) -> str { if folder == "" { "" } else { endless.files.join(folder, name) } }
+
+/// Picks up what is in the files, also when another program changed them.
+pub fn Store.reload(mut s: Store) needs { std.sys.Fs } {
+    let _ = s.words.reload()
+    let _ = s.typos.reload()
+    let _ = s.kept.reload()
+}
+
+/// Adds the word, or counts one more use of it.
+pub fn Store.add(mut s: Store, word: str) needs { std.sys.Fs } {
+    s.words.change(word, "", 1)
+    let _ = s.typos.forget(word) // It is a word now.
+}
+
+// ---- Added words ----------------------------------------------------------------------------------
+
+pub struct Words {
+    priv path: str
+    pub counts: Map<str, i64>
+    priv seen: i64 = 0
+    /// Set when the words could not be read or saved.
+    pub problem: str = ""
+}
+
+pub fn Words.contains(w: Words, word: str) -> bool {
+    w.counts.contains(word) || w.counts.contains(endless.text.lower(word))
+}
+
+/// Answers false when the file could not be read. Then it must not be replaced either.
+pub fn Words.reload(mut w: Words) -> bool needs { std.sys.Fs } {
+    if w.path == "" { return true }
+    let written = endless.files.written(w.path)
+    if written == w.seen { return true }
+    let text = endless.files.read(w.path) catch { _ => { w.problem = endless.files.UNREADABLE; return false } }
+    w.counts = parse_words(text ?? "")
+    w.seen = written
+    true
+}
+
+pub fn parse_words(text: str) -> Map<str, i64> {
+    let found: Map<str, i64> = Map.new()
+    for line in text.lines() {
+        let parts = line.split_whitespace()
+        if parts.len() == 0 || parts[0].starts_with("#") { continue }
+        let count = if parts.len() > 1 { std.num.parse_i64(parts[1]) ?? 1 } else { 1 }
+        found.insert(parts[0].clone(), count)
+    }
+    move found
+}
+
+/// Puts `word` in, or takes `gone` out, or both, which keeps the count.
+pub fn Words.change(mut w: Words, word: str, gone: str, more: i64) needs { std.sys.Fs } {
+    if !w.reload() { return }
+    let before: i64 = if gone == "" { 0 } else { w.counts.shift_remove(gone) ?? 0 }
+    if word != "" {
+        let plain = endless.text.plain(word)
+        let count = (w.counts.lookup(plain) ?? 0) + before + more
+        w.counts.insert(move plain, std.num.max(1, count))
+    }
+    w.save()
+}
+
+pub fn Words.remove(mut w: Words, word: str) needs { std.sys.Fs } { w.change("", word, 0) }
+
+/// Adds many words at once. A word that is there already keeps its higher count.
+pub fn Words.merge(mut w: Words, more: Map<str, i64>) needs { std.sys.Fs } {
+    if !w.reload() { return }
+    let words = more.keys()
+    for word in words {
+        let count = std.num.max(w.counts.lookup(word) ?? 0, more.lookup(word) ?? 0)
+        w.counts.insert(word.clone(), count)
+    }
+    w.save()
+}
+
+pub fn Words.text(w: Words) -> str {
+    let out = "# Your words: one per line, then how often you used it.\r\n"
+    w.counts.for_each { word, count => out.push("$word $count\r\n") }
+    move out
+}
+
+priv fn Words.save(mut w: Words) needs { std.sys.Fs } {
+    if w.path == "" { return }
+    w.problem = endless.files.save(w.path, w.text())
+    w.seen = endless.files.written(w.path)
+}
+
+// ---- Own typos ------------------------------------------------------------------------------------
+
+@derive(Eq, Show)
+pub struct Choice { pub meant: str, pub count: i64 }
+
+/// What the user meant by a typo.
+@derive(Eq, Show)
+pub struct Typo {
+    pub typed: str
+    /// The word chosen most often; of equals, the latest.
+    pub meant: str = ""
+    pub count: i64 = 0
+    /// How often the next best word was chosen.
+    pub rival: i64 = 0
+}
+
+/// Chosen often enough to be applied without asking, if the user wants automatic fixes.
+pub fn Typo.sure(t: Typo) -> bool { t.count >= 3 && t.count >= 4 * t.rival }
+
+pub struct Typos {
+    priv path: str
+    /// Latest choice first.
+    pub choices: Map<str, Vec<Choice>>
+    priv seen: i64 = 0
+    pub problem: str = ""
+}
+
+pub fn Typos.reload(mut t: Typos) -> bool needs { std.sys.Fs } {
+    if t.path == "" { return true }
+    let written = endless.files.written(t.path)
+    if written == t.seen { return true }
+    let text = endless.files.read(t.path) catch { _ => { t.problem = endless.files.UNREADABLE; return false } }
+    t.choices = parse_typos(text ?? "")
+    t.seen = written
+    true
+}
+
+pub fn parse_typos(text: str) -> Map<str, Vec<Choice>> {
+    let found: Map<str, Vec<Choice>> = Map.new()
+    for line in text.lines() {
+        let parts = line.splitn(" ", 3)
+        if parts.len() < 3 || parts[0].starts_with("#") || parts[0] == "" { continue }
+        let count = std.num.parse_i64(parts[1]) ?? 0
+        let meant = parts[2].trim()
+        if count < 1 || meant == "" { continue }
+        found.push_entry(parts[0].clone(), Choice { meant, count })
+    }
+    move found
+}
+
+priv fn best(typed: str, choices: Vec<Choice>) -> Typo {
+    let t = Typo { typed: typed.clone() }
+    for c in choices {
+        if c.count > t.count {
+            t.rival = t.count
+            t.count = c.count
+            t.meant = c.meant.clone()
+        } else if c.count > t.rival { t.rival = c.count }
+    }
+    move t
+}
+
+pub fn Typos.find(t: Typos, typed: str) -> Option<Typo> {
+    let key = endless.text.plain_lower(typed)
+    match t.choices.get_view(key) {
+        .Some(choices) => .Some(best(key, choices))
+        .None => .None
+    }
+}
+
+pub fn Typos.has(t: Typos, typed: str) -> bool { t.choices.contains(endless.text.plain_lower(typed)) }
+
+pub fn Typos.all(t: Typos) -> Vec<Typo> {
+    let out: Vec<Typo> = []
+    t.choices.for_each { typed, choices => out.push(best(typed, choices)) }
+    move out
+}
+
+/// Adds many at once. What is there already keeps its higher count.
+pub fn Typos.merge(mut t: Typos, more: Map<str, Vec<Choice>>) needs { std.sys.Fs } {
+    if !t.reload() { return }
+    for (typed, choices) in more.entries() {
+        let key = endless.text.plain_lower(typed)
+        let mine = t.choices.lookup(key) ?? Vec.new<Choice>()
+        for c in choices {
+            match mine.find_index({ m => m.meant == c.meant }) {
+                .Some(i) => { mine[i].count = std.num.max(mine[i].count, c.count) }
+                .None => mine.push(c.clone())
+            }
+        }
+        t.choices.insert(move key, move mine)
+    }
+    t.save()
+}
+
+/// `finished` is false when the word was still being typed.
+pub fn Typos.learn(mut t: Typos, typed: str, meant: str, finished: bool) needs { std.sys.Fs } {
+    let key = endless.text.plain_lower(typed)
+    let length = endless.text.count(key)
+    if !endless.text.is_word(key) || length < 2 || key == meant { return }
+    // A beginning that was only completed is no typo, and a short one could become many words.
+    if !finished && (length < 4 || endless.text.lower(meant).starts_with(key)) { return }
+    if !t.reload() { return }
+    let fresh: Vec<Choice> = [Choice { meant: meant.clone(), count: 1 }]
+    for c in t.choices.lookup(key) ?? Vec.new<Choice>() {
+        if c.meant == meant { fresh[0].count += c.count } else { fresh.push(c.clone()) }
+    }
+    t.choices.insert(move key, move fresh)
+    t.save()
+}
+
+/// What `restore` needs to bring it back, or nothing when there was nothing to forget.
+pub fn Typos.forget(mut t: Typos, typed: str) -> Vec<Choice> needs { std.sys.Fs } {
+    if !t.reload() { return [] }
+    match t.choices.shift_remove(endless.text.plain_lower(typed)) {
+        .Some(old) => { t.save(); old }
+        .None => []
+    }
+}
+
+pub fn Typos.restore(mut t: Typos, typed: str, move choices: Vec<Choice>) needs { std.sys.Fs } {
+    if !t.reload() { return }
+    t.choices.insert(endless.text.plain_lower(typed), move choices)
+    t.save()
+}
+
+pub fn Typos.text(t: Typos) -> str {
+    let out = "# Your typos: what you typed, how often you corrected it, and the word you meant.\r\n"
+    t.choices.for_each { typed, choices => for c in choices { out.push("$typed ${c.count} ${c.meant}\r\n") } }
+    move out
+}
+
+priv fn Typos.save(mut t: Typos) needs { std.sys.Fs } {
+    if t.path == "" { return }
+    t.problem = endless.files.save(t.path, t.text())
+    t.seen = endless.files.written(t.path)
+}
+
+// ---- Words brought back after an automatic fix ------------------------------------------------------
+
+/// Still offered a fix, but never changed without asking.
+pub struct Kept {
+    priv path: str
+    pub words: Set<str>
+    priv seen: i64 = 0
+    pub problem: str = ""
+}
+
+pub fn Kept.contains(k: Kept, word: str) -> bool { k.words.contains(endless.text.plain_lower(word)) }
+
+pub fn Kept.reload(mut k: Kept) -> bool needs { std.sys.Fs } {
+    if k.path == "" { return true }
+    let written = endless.files.written(k.path)
+    if written == k.seen { return true }
+    let text = endless.files.read(k.path) catch { _ => { k.problem = endless.files.UNREADABLE; return false } }
+    k.words = parse_kept(text ?? "")
+    k.seen = written
+    true
+}
+
+pub fn parse_kept(text: str) -> Set<str> {
+    let found: Set<str> = Set.new()
+    for line in text.lines() {
+        let word = line.trim()
+        if endless.text.is_word(word) { let _ = found.insert(endless.text.plain_lower(word)) }
+    }
+    move found
+}
+
+pub fn Kept.add(mut k: Kept, word: str) needs { std.sys.Fs } {
+    let key = endless.text.plain_lower(word)
+    if endless.text.is_word(key) && k.reload() && k.words.insert(key) { k.save() }
+}
+
+/// This word may be fixed again.
+pub fn Kept.remove(mut k: Kept, word: str) needs { std.sys.Fs } {
+    if k.reload() && k.words.shift_remove(endless.text.plain_lower(word)) { k.save() }
+}
+
+pub fn Kept.merge(mut k: Kept, more: Set<str>) needs { std.sys.Fs } {
+    if !k.reload() { return }
+    for word in more.items_view() { let _ = k.words.insert(word.clone()) }
+    k.save()
+}
+
+pub fn Kept.text(k: Kept) -> str {
+    let out = "# Words you brought back after an automatic fix: one per line. They are never changed without asking.\r\n"
+    for word in k.words.items_view() { out.push("$word\r\n") }
+    move out
+}
+
+priv fn Kept.save(mut k: Kept) needs { std.sys.Fs } {
+    if k.path == "" { return }
+    k.problem = endless.files.save(k.path, k.text())
+    k.seen = endless.files.written(k.path)
+}
+
+// ---- Unknown words typed again and again --------------------------------------------------------------
+
+/// After a few times they are no longer taken for mistakes. In memory only: typed text is never saved unless the
+/// user picks, adds or corrects it.
+pub struct Repeated { priv counts: Map<str, u32> }
+
+priv const ENOUGH: u32 = 3
+priv const MOST: u64 = 5000
+
+pub fn Repeated.contains(r: Repeated, word: str) -> bool {
+    (r.counts.lookup(endless.text.plain_lower(word)) ?? 0) >= ENOUGH
+}
+
+pub fn Repeated.add(mut r: Repeated, word: str) {
+    let key = endless.text.plain_lower(word)
+    let count = r.counts.lookup(key) ?? 0
+    // Weeks of typing. The words in use are soon back.
+    if count == 0 && r.counts.len() >= MOST { r.counts.clear() }
+    r.counts.insert(move key, count + 1)
+}

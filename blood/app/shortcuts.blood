@@ -1,0 +1,104 @@
+/// Short words that stand for a longer text, such as "addr" for an address. A plain text file.
+namespace endless.shortcuts
+
+pub const MAX_TEXT: u64 = 300
+
+pub struct Shortcuts {
+    priv path: str
+    pub texts: Map<str, str>
+    priv seen: i64 = 0
+    /// Set when the shortcuts could not be read or saved.
+    pub problem: str = ""
+}
+
+pub fn Shortcuts.new(path: str) -> Shortcuts { Shortcuts { path: path.clone(), texts: Map.new() } }
+
+pub fn key(typed: str) -> str { endless.text.plain_lower(typed.trim()) }
+
+/// One line: a line break would be typed as Enter, which sends the message in a chat.
+pub fn one_line(text: str) -> str {
+    let out = ""
+    for part in text.replace("\r", "\n").split("\n") {
+        let piece = part.trim()
+        if piece == "" { continue }
+        if out != "" {
+            let last = endless.text.last(out)
+            out.push(if endless.text.is_letter(last) || std.text.is_alphanumeric(endless.text.scalar(last)) { ", " } else { " " })
+        }
+        out.push(piece)
+    }
+    let clean: Vec<u32> = []
+    for c in endless.text.chars(out) { clean.push(if c < 0x20 || (c >= 0x7F && c < 0xA0) { ' ' } else { c }) }
+    endless.text.from_chars(clean).trim().clone()
+}
+
+/// The text for a word as it was typed, or "".
+pub fn Shortcuts.find(s: Shortcuts, typed: str) -> str {
+    let text = s.texts.lookup(key(typed)) ?? ""
+    if text == "" || !endless.text.is_upper(endless.text.first(typed)) { return move text }
+    // "Omw" gives "On my way", but an address such as "me@example.com" stays as it is.
+    for c in endless.text.chars(text) {
+        if c == ' ' { break }
+        if !endless.text.is_lower(c) && c != 0x27 { return move text }
+    }
+    endless.text.capital(text)
+}
+
+/// Whether one Backspace removes one character in every app. Not so for emoji and combined letters, so those are
+/// never put in without asking: taking them back could remove too much.
+pub fn can_undo(text: str) -> bool {
+    for c in endless.text.chars(text) {
+        if c > 0xFFFF || (c >= 0x300 && c <= 0x36F) || (c >= 0x483 && c <= 0x489) || (c >= 0x200B && c <= 0x200F) { return false }
+        if (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE00 && c <= 0xFE2F) || c == 0xFEFF || c == 0xAD { return false }
+        // Vowel signs and the like of the scripts from Hebrew to Thai.
+        if c >= 0x591 && c <= 0xEFF && !endless.text.is_letter(c) && !std.text.is_alphanumeric(endless.text.scalar(c)) && !std.text.is_whitespace(endless.text.scalar(c)) { return false }
+    }
+    true
+}
+
+/// Answers false when there are shortcuts that cannot be read. Then they must not be replaced either.
+pub fn Shortcuts.reload(mut s: Shortcuts) -> bool needs { std.sys.Fs } {
+    let written = endless.files.written(s.path)
+    if written == s.seen { return true }
+    let text = endless.files.read(s.path) catch { _ => { s.problem = endless.files.UNREADABLE; return false } }
+    s.texts = parse(text ?? "")
+    s.seen = written
+    true
+}
+
+pub fn parse(text: str) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    for line in text.lines() {
+        let cut = line.split_once(" ") catch { std.NotFound => continue }
+        if cut.before == "" || cut.before.starts_with("#") { continue }
+        let long = one_line(cut.after)
+        if long != "" { found.insert(key(cut.before), move long) }
+    }
+    move found
+}
+
+/// Puts `name` in, or takes `gone` out, or both.
+pub fn Shortcuts.change(mut s: Shortcuts, gone: str, name: str, text: str) needs { std.sys.Fs } {
+    if !s.reload() { return }
+    if gone != "" { let _ = s.texts.shift_remove(key(gone)) }
+    if name != "" { s.texts.insert(key(name), one_line(text)) }
+    s.save()
+}
+
+/// Adds many at once. They replace the ones with the same name.
+pub fn Shortcuts.merge(mut s: Shortcuts, more: Map<str, str>) needs { std.sys.Fs } {
+    if !s.reload() { return }
+    more.for_each { name, text => s.texts.insert(name.clone(), text.clone()) }
+    s.save()
+}
+
+pub fn Shortcuts.text(s: Shortcuts) -> str {
+    let out = "# Your shortcuts: a short word, then the text it stands for.\r\n"
+    s.texts.for_each { name, text => out.push("$name $text\r\n") }
+    move out
+}
+
+priv fn Shortcuts.save(mut s: Shortcuts) needs { std.sys.Fs } {
+    s.problem = endless.files.save(s.path, s.text())
+    s.seen = endless.files.written(s.path)
+}

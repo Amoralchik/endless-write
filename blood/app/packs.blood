@@ -1,0 +1,25 @@
+/// The languages the app knows, and the files of the ones that were downloaded.
+namespace endless.packs
+
+@derive(Eq, Show)
+pub struct Language { pub code: str, pub name: str, pub tag: str }
+
+/// "code name, tag" for each language, in the order the settings show them.
+priv const ALL: str = "en|English|en-US\nru|Russian|ru-RU\nuk|Ukrainian|uk-UA\nbg|Bulgarian|bg-BG\nca|Catalan|ca-ES\nhr|Croatian|hr-HR\ncs|Czech|cs-CZ\nda|Danish|da-DK\nnl|Dutch|nl-NL\net|Estonian|et-EE\nfi|Finnish|fi-FI\nfr|French|fr-FR\nde|German|de-DE\nel|Greek|el-GR\nhu|Hungarian|hu-HU\nid|Indonesian|id-ID\nit|Italian|it-IT\nlv|Latvian|lv-LV\nlt|Lithuanian|lt-LT\nmk|Macedonian|mk-MK\nno|Norwegian|nb-NO\npl|Polish|pl-PL\npt|Portuguese|pt-PT\npt_br|Portuguese (Brazil)|pt-BR\nro|Romanian|ro-RO\nsr|Serbian (Latin)|sr-Latn-RS\nsk|Slovak|sk-SK\nsl|Slovenian|sl-SI\nes|Spanish|es-ES\nsv|Swedish|sv-SE\ntr|Turkish|tr-TR"
+
+pub fn all() -> Vec<Language> {
+    let out: Vec<Language> = []
+    for line in ALL.lines_views() {
+        let parts = line.split("|")
+        out.push(Language { code: parts[0].clone(), name: parts[1].clone(), tag: parts[2].clone() })
+    }
+    move out
+}
+
+pub fn Language.built_in(l: Language) -> bool { l.code == "en" || l.code == "ru" || l.code == "uk" }
+
+/// Where a language comes in the list, used to choose between languages with the same letters.
+pub fn place(code: str) -> u64 { all().find_index { l => l.code == code } ?? 99 }
+
+pub fn list_path(folder: str, code: str) -> str { endless.files.join(folder, "$code.txt") }
+pub fn pairs_path(folder: str, code: str) -> str { endless.files.join(folder, "$code.pairs.txt") }

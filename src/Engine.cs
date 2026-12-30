@@ -353,11 +353,11 @@ namespace Endless
                 if (advice.Words.Count == MaxWords) break;
             }
 
-            // Two independent judges must agree, and nothing else may come close. A word with two mistakes often looks
-            // like a rare word with one, or like a common one with an unlikely mistake, so both need to be ruled out.
+            // Nothing else may come close. A word with two mistakes often looks like a rare word with one, or like a common
+            // one with an unlikely mistake, so both need to be ruled out.
             advice.Certain = advice.Misspelled && !suspicious && first != null &&
-                (lone || (length >= 3 && first == firstChoice && costs[first] <= 0.95f && (known != null || Usual(language, first)) &&
-                          (second == null || scores[first] - scores[second] >= (costs[first] <= LikelySlip ? 1.6 : 3.2))));
+                (lone || (length >= 3 && costs[first] <= 0.95f && (known != null || Usual(language, first)) &&
+                          (second == null ? 1000 : scores[first] - scores[second]) >= LeadNeeded(first, firstChoice, costs[first])));
             // In a short word a letter may be missing just as well: "бюсь" can be "б'юсь" or "боюсь". The common ones are in the list of fixes.
             if (word.Length < 5 && first == known && !language.Fixes.ContainsKey(word.ToLowerInvariant())) advice.Certain = false;
             // The model may put another word first, but it never makes a fix certain.
@@ -558,6 +558,17 @@ namespace Endless
 
         /// <summary>Cost of the usual slips: a letter doubled, left out, swapped or hit next to the right one.</summary>
         private const float LikelySlip = 0.8f;
+
+        /// <summary>
+        /// How far the first word must be ahead of the second to be put in without asking. The spell checker is a second,
+        /// independent judge. It does not know which words are common or which keys are neighbours (for "wprld" it says "worlds"),
+        /// so a usual slip can do without its vote when the lead is larger. With 2.0, words with two mistakes went wrong more often.
+        /// </summary>
+        private static double LeadNeeded(string first, string firstChoice, float cost)
+        {
+            if (first == firstChoice) return cost <= LikelySlip ? 1.6 : 3.2;
+            return firstChoice != null && cost <= LikelySlip ? 2.4 : Double.PositiveInfinity;
+        }
 
         /// <summary>Common enough to be put in without asking.</summary>
         private bool Usual(Language language, string word)

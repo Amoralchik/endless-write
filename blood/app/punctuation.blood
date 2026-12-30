@@ -1,0 +1,118 @@
+/// Commas before joining words, and a double space that ends the sentence. Only rules that hold without
+/// understanding the sentence: a missing comma is better than a wrong one.
+namespace endless.punctuation
+
+/// A punctuation fix for the text right before the caret.
+@derive(Eq, Show)
+pub struct Mark {
+    pub old: str
+    pub fresh: str
+    /// What the user sees.
+    pub shown: str
+    /// What is remembered when they refuse it.
+    pub key: str
+    pub certain: bool = false
+    /// Asked for with a double space, so it is applied at once.
+    pub ends_sentence: bool = false
+}
+
+priv struct Rule { certain: bool, not_after: Set<str> }
+
+pub struct Punctuation {
+    priv rules: Vec<Rule>
+    priv words: Map<str, u64>
+    priv question: regex.PcreMatcher
+}
+
+priv const JOINERS: str = " и а но или да не ни ну как что чтобы если і й та але або чи ні як що щоб якщо бо and or but not if "
+priv const SMALL: str = " в во на за по с со о об про до от из у к для при без через над под із з зі від під біля перед между між "
+priv const PEOPLE: str = " я ты вы он она оно они мы это ти ви він вона воно вони ми це вот ось уже вже "
+priv const NOT_BUT: str = "and or nothing anything everything everyone everybody anyone nobody one none all who last else yes"
+priv const QUESTION: str = "(?i)^\\W*(?:(?:and|but|so|ok|а|и|і|й|ну|но|але) )?(?:(?:how|what|where|when|why|who) (?:is|are|am|was|were|do|does|did|can|could|will|would|should|have|has)|(?:how|what|where|who)'?s|why|(?:do|does|did|are|is|am|can|could|would|will|have|has|should) (?:i|you|he|she|it|we|they|this|that|there)|почему|зачем|сколько|куда|откуда|где|разве|неужели|как дела|как ты|чому|навіщо|скільки|куди|звідки|де|чи|хіба|невже|як справи|як ти)(?!\\w)"
+
+/// Every form of "который" and "який" follows the rule of the first one.
+priv const WHICH: str = " который которая которое которые которого которой которому которую которым котором которых которыми який яка яке які якого якої якому яку яким якою яких якими "
+
+pub fn Punctuation.new() -> Punctuation fails { regex.Refused } {
+    let p = Punctuation { rules: [], words: Map.new(), question: regex.compile_pcre(QUESTION)? }
+    p.add("но але зато проте бо", true, JOINERS)
+    p.add("чтобы щоб", true, "$JOINERS того тем лишь только вместо так лише тільки замість")
+    p.add("что що", false, "$JOINERS$SMALL$PEOPLE потому тому так кто хто бы би почти мало хоть только лишь майже")
+    p.add("а", false, "$JOINERS$SMALL буква класс группа витамин вариант план літера клас група вітамін варіант")
+    p.add("если якщо хотя хоча", false, "$JOINERS даже только лишь вот то навіть тільки лише ось")
+    p.add(WHICH, false, "$JOINERS$SMALL$PEOPLE")
+    p.add("потому_что тому_що", true, "$JOINERS только лишь именно просто может наверное тільки лише саме просто може мабуть")
+    p.add("так_как", false, "$JOINERS$PEOPLE именно")
+    p.add("but_i but_i'm but_he but_he's but_she but_she's but_we but_we're but_they but_they're but_it's but_that's but_i'll but_i've but_i'd", true, NOT_BUT)
+    p.add("but_you but_it but_there but_there's but_you're", false, NOT_BUT)
+    p.add("so_i so_i'm so_i'll so_he so_she so_we so_they so_you so_it's", false, "and or not just if but even why do think hope say said ever or is was")
+    move p
+}
+
+priv fn Punctuation.add(mut p: Punctuation, words: str, certain: bool, not_after: str) {
+    let set: Set<str> = Set.new()
+    for w in not_after.split_whitespace() { let _ = set.insert(w.clone()) }
+    for w in words.split_whitespace() { p.words.insert(w.replace("_", " "), p.rules.len()) }
+    p.rules.push(Rule { certain, not_after: move set })
+}
+
+/// `.None` when there is nothing to fix.
+pub fn Punctuation.advise(p: Punctuation, line: str) -> Option<Mark> {
+    match p.end_sentence(line) { .Some(m) => .Some(m), .None => p.missing_comma(line) }
+}
+
+priv fn is_word_part(c: u32) -> bool { endless.text.is_letter(c) || std.text.is_alphanumeric(endless.text.scalar(c)) }
+
+priv fn Punctuation.end_sentence(p: Punctuation, line: str) -> Option<Mark> {
+    let cs = endless.text.chars(line)
+    let n = cs.len()
+    if n < 3 || cs[n - 1] != ' ' || cs[n - 2] != ' ' { return .None }
+    let to = n - 2
+    if endless.text.contains_char(")\"»”", cs[to - 1]) { to -= 1 }
+    let from = to
+    while from > 0 && is_word_part(cs[from - 1]) { from -= 1 }
+    if from == to { return .None }
+    let start = n
+    while start > 0 && !endless.text.contains_char(".!?…\n", cs[start - 1]) { start -= 1 }
+    let asked = p.question.is_match(endless.text.plain(endless.text.from_chars(cs[start..])))
+    let old = endless.text.from_chars(cs[from..])
+    let shown = "${endless.text.from_chars(cs[from..n - 2])}${if asked { "?" } else { "." }}"
+    .Some(Mark { fresh: "$shown ", shown, key: old.clone(), old, certain: true, ends_sentence: true })
+}
+
+priv fn Punctuation.missing_comma(p: Punctuation, line: str) -> Option<Mark> {
+    let .Some(split) = endless.punctuation.split_end(line) else { return .None }
+    let text = split.0.clone()
+    let trailing = split.1.clone()
+    if !(is_word_part(endless.text.last(text)) || text.ends_with(")")) { return .None }
+    let words = text.split(" ")
+    let n = words.len()
+    if n < 2 { return .None }
+    let size: u64 = 0
+    let rule: u64 = 0
+    if n >= 3 {
+        if p.words.lookup(low("${words[n - 2]} ${words[n - 1]}")) is .Some(i) { rule = i; size = 2 }
+    }
+    if size == 0 { if p.words.lookup(low(words[n - 1])) is .Some(i) { rule = i; size = 1 } }
+    if size == 0 { return .None }
+    let joiner = if size == 1 { words[n - 1].clone() } else { "${words[n - 2]} ${words[n - 1]}" }
+    let previous = words[n - 1 - size].clone()
+    if previous == "" || !(is_word_part(endless.text.last(previous)) || previous.ends_with(")")) { return .None }
+    if p.rules[rule].not_after.contains(low(previous)) { return .None }
+    // A capital starts a sentence or a name, unless everything is in capitals.
+    if endless.text.is_upper(endless.text.first(joiner)) && previous != endless.text.upper(previous) { return .None }
+    let key = "$previous $joiner"
+    let shown = "$previous, $joiner"
+    .Some(Mark { old: "$key$trailing", fresh: "$shown$trailing", shown, key, certain: p.rules[rule].certain })
+}
+
+priv fn low(word: str) -> str { endless.text.lower(word.replace("’", "'")) }
+
+/// The text up to its last space, and what is after it: that space and perhaps one letter.
+pub fn split_end(line: str) -> Option<(str, str)> {
+    let cs = endless.text.chars(line)
+    let n = cs.len()
+    let space = if n > 0 && cs[n - 1] == ' ' { n - 1 } else if n > 1 && endless.text.is_letter(cs[n - 1]) && cs[n - 2] == ' ' { n - 2 } else { return .None }
+    if space == 0 { return .None }
+    .Some((endless.text.from_chars(cs[0..space]), endless.text.from_chars(cs[space..])))
+}

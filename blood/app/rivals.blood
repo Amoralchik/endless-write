@@ -1,0 +1,52 @@
+/// Notices programs that also suggest, fix or replace words in every app, because two of them can change the same word.
+namespace endless.rivals
+
+pub struct Rival { pub name: str, process: str, pub advice: str }
+
+priv const CHECKS: str = "It also marks and fixes mistakes, so you may be offered two fixes for the same word."
+priv const EXPANDS: str = "It also replaces short words with longer texts, so do not give both the same short word."
+
+/// Leave out programs that only work inside one app or browser.
+priv fn known() -> Vec<Rival> {
+    [
+        Rival { name: "The other Endless Write", process: "EndlessWrite", advice: "It is the same app in C#, and both take the same keys. Use only one of them at a time." }
+        Rival { name: "Lightkey", process: "Lightkey", advice: "It also suggests words, and both may use the same key to take one. Use only one of them at a time." }
+        Rival { name: "Punto Switcher", process: "punto", advice: "It also changes words typed on the wrong keyboard layout. Switch that off there, or switch off “Notice when I type on the wrong keyboard layout” below." }
+        Rival { name: "Grammarly", process: "Grammarly.Desktop", advice: CHECKS }
+        Rival { name: "LanguageTool", process: "LanguageTool", advice: CHECKS }
+        Rival { name: "PhraseExpress", process: "phraseexpress", advice: EXPANDS }
+        Rival { name: "Espanso", process: "espansod", advice: EXPANDS }
+        Rival { name: "Beeftext", process: "Beeftext", advice: EXPANDS }
+    ]
+}
+
+/// Those among the names of running programs, one name on each line.
+pub fn among(programs: str) -> Vec<Rival> {
+    let names: Set<str> = Set.new()
+    for line in programs.lines() { let _ = names.insert(endless.text.lower(line)) }
+    let found: Vec<Rival> = []
+    for one in known() { if names.contains(endless.text.lower(one.process)) { found.push(one.clone()) } }
+    move found
+}
+
+pub fn running() -> Vec<Rival> needs { endless.win.Win } { among(endless.win.text_of { mut out => endless.win.Win.programs(mut out) }) }
+
+/// "Punto Switcher and Grammarly are running too"
+pub fn title(rivals: Vec<Rival>) -> str {
+    let out = ""
+    for i in 0..rivals.len() {
+        out.push(if i == 0 { "" } else if i + 1 == rivals.len() { " and " } else { ", " })
+        out.push(rivals[i].name)
+    }
+    "$out ${if rivals.len() == 1 { "is" } else { "are" }} running too"
+}
+
+/// Looks once a minute.
+pub fn watch(replies: std.sync.Channel<endless.advisor.Reply>) needs { std.sys.Clock, endless.win.Win } {
+    std.sys.Clock.sleep(std.time.seconds(15)) // Other programs that start with Windows may still be on their way.
+    while true {
+        let now = running()
+        if now.len() > 0 { endless.advisor.tell(replies, .Rivals(move now)) }
+        std.sys.Clock.sleep(std.time.seconds(60))
+    }
+}

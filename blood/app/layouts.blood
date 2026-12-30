@@ -1,0 +1,256 @@
+/// Text typed on the wrong keyboard layout: "ghbdtn" is "привет". It must be a common word on the other layout and
+/// no word as it stands: a missed slip is better than a wrong one.
+namespace endless.layouts
+
+/// Which character every key gives on one keyboard layout.
+pub struct Layout {
+    pub handle: i64
+    /// Language, as in `endless.packs`.
+    pub code: str
+    priv keys: Map<u32, u32>
+    priv characters: Map<u32, u32>
+}
+
+/// `key` is any number, as long as the same key has the same number on every layout.
+pub fn Layout.add(mut l: Layout, key: u32, character: u32) {
+    l.characters.insert(key, character)
+    if !l.keys.contains(character) { l.keys.insert(character, key) }
+}
+
+pub fn Layout.new(handle: i64, code: str) -> Layout {
+    Layout { handle, code: code.clone(), keys: Map.new(), characters: Map.new() }
+}
+
+/// What the same key presses give on another layout, or "" when this layout cannot have typed the text.
+priv fn Layout.retype(l: Layout, text: str, other: Layout) -> str {
+    let made: Vec<u32> = []
+    for c in endless.text.chars(text) {
+        let .Some(key) = l.keys.lookup(c) else { return "" }
+        let .Some(fresh) = other.characters.lookup(key) else { return "" }
+        made.push(if fresh == 0x2019 { 0x27 } else { fresh })
+    }
+    if made.len() == 0 { return "" }
+    // The key of ё has a quote or an accent on other layouts, which no word starts or ends with. Nor with a comma.
+    if endless.text.is_letter(endless.text.first(text)) && !endless.text.is_letter(made[0]) { return "" }
+    if made[0] == 0x27 || made[made.len() - 1] == 0x27 { return "" }
+    for c in made { if c == '`' { return "" } }
+    endless.text.from_chars(made)
+}
+
+pub fn language_of(handle: i64) -> str needs { endless.win.Win } {
+    endless.win.text_of { mut out => endless.win.Win.layout_language(handle, mut out) }
+}
+
+/// The layouts the user has in Windows. Those in `known` are not read again.
+pub fn installed(mut known: Vec<Layout>) needs { endless.win.Win } {
+    let handles: Vec<i64> = Vec.filled<i64>(32, 0)
+    let n = endless.win.Win.layouts(mut handles).to_u64()
+    handles.truncate(n)
+    known.retain { l => handles.any { h => h == l.handle } }
+    for h in handles {
+        if known.any({ l => l.handle == h }) { continue }
+        let l = Layout.new(h, language_of(h))
+        // By position on the keyboard, because layouts also disagree about which key is called "Z".
+        for scan in 2u32..0x57u32 {
+            if scan > 0x35 && scan < 0x56 { continue }
+            for shift in 0u32..2u32 {
+                let c = endless.win.Win.layout_character(h, scan, shift)
+                if c != 0 && c != ' ' { l.add(scan * 2 + shift, c) }
+            }
+        }
+        known.push(move l)
+    }
+}
+
+pub struct Slip {
+    /// Without the space after it.
+    pub old: str
+    pub trailing: str
+    pub fresh: Vec<str>
+    /// The last word goes on, so do not put a space after it.
+    pub unfinished: bool = false
+    /// The layout it was meant for.
+    pub meant: i64
+    pub code: str
+    /// The user has already switched to it.
+    pub active: bool = false
+    priv score: f64 = 0.0
+}
+
+/// The app is only asked for the last 64 characters.
+priv const MAX_LENGTH: u64 = 40
+
+pub struct Slips {
+    /// Languages typed in, latest last.
+    priv recent: Vec<str>
+}
+
+pub fn Slips.new() -> Slips { Slips { recent: [] } }
+
+/// `.None` when the text looks right.
+pub fn Slips.find(mut s: Slips, e: endless.engine.Engine, line: str, layouts: Vec<Layout>, active: i64) -> Option<Slip>
+    needs { endless.win.Win }
+{
+    if layouts.len() < 2 { return .None }
+    let .Some(now) = layouts.find_index({ l => l.handle == active }) else { return .None }
+    let code = layouts[now].code.clone()
+    s.recent.retain { c => c != code }
+    s.recent.push(code.clone())
+
+    let finished = line.ends_with(" ")
+    let text = if finished { line[0..line.len() - 1].clone() } else { line.clone() }
+    let words = text.split(" ")
+    if words[words.len() - 1] == "" { return .None }
+
+    let best: Option<Slip> = .None
+    let best_score: f64 = 0.0
+    for i in 0..layouts.len() {
+        if layouts[i].code == code { continue }
+        if s.attempt(e, words, finished, layouts[now], layouts[i]) is .Some(slip) {
+            if slip.score > best_score { best_score = slip.score; best = .Some(slip.clone()) }
+        }
+        // The layout may have been switched after noticing the mistake.
+        if s.attempt(e, words, finished, layouts[i], layouts[now]) is .Some(slip) {
+            if slip.score > best_score { best_score = slip.score; best = .Some(Slip { active: true, ..slip.clone() }) }
+        }
+    }
+    move best
+}
+
+priv fn Slips.attempt(s: Slips, e: endless.engine.Engine, words: Vec<str>, finished: bool, typed: Layout, meant: Layout) -> Option<Slip>
+    needs { endless.win.Win }
+{
+    if !e.has(meant.code) { return .None }
+    // Many words look the same in Russian and Ukrainian: then the layout used last decides.
+    let score: f64 = match s.recent.find_index({ c => c == meant.code }) { .Some(i) => 0.1 * i.to_f64(), .None => -0.1 }
+    let from = words.len()
+    let length: u64 = 0
+    let strong = false
+    let unfinished = false
+    let last: view str = words[words.len() - 1]
+    let last_fresh = typed.retype(last, meant)
+    if last_fresh == "" || last_fresh == last { return .None }
+    let found: Vec<str> = []
+    if !finished {
+        let weight: f64 = 0.0
+        found = endings(e, last, last_fresh, meant.code, mut weight)
+        if found.len() > 0 {
+            strong = true
+            score += weight
+        } else {
+            // Too early to tell, but the words before it may be clear.
+            if words.len() < 2 || core(last_fresh) == "" { return .None }
+            found.push(last_fresh.clone())
+            unfinished = true
+        }
+        from -= 1
+        length = endless.text.count(last)
+    }
+
+    let before = ""
+    while from > 0 {
+        let word: view str = words[from - 1]
+        let size = endless.text.count(word)
+        if size == 0 || length + size + 1 > MAX_LENGTH { break }
+        let fresh = typed.retype(word, meant)
+        if fresh == "" || fresh == word { break }
+        let weight: f64 = 0.0
+        let kind = judge(e, word, fresh, meant.code, mut weight)
+        if kind == 0 { break }
+        if kind == 2 { strong = true; score += weight }
+        before = if from == words.len() { move fresh } else { "$fresh $before" }
+        length += size + 1
+        from -= 1
+    }
+    if !strong || from == words.len() { return .None }
+
+    let old: Vec<str> = []
+    for i in from..words.len() { old.push(words[i].clone()) }
+    let fresh: Vec<str> = []
+    if finished { fresh.push(before.clone()) } else { for f in found { fresh.push("$before$f") } }
+    .Some(Slip {
+        old: std.text.join(old, " "), trailing: if finished { " " } else { "" }, fresh: move fresh, unfinished
+        meant: meant.handle, code: meant.code.clone(), score
+    })
+}
+
+/// 0 when it is no slip, 1 when only the words around it can tell, 2 when it is one.
+priv fn judge(e: endless.engine.Engine, typed: str, fresh: str, code: str, mut weight: f64) -> u8 needs { endless.win.Win } {
+    let inner = core(fresh)
+    let n = endless.text.count(inner)
+    if n == 0 { return 0 }
+    if n == 1 {
+        let alone = if code == "ru" { "авикосуя" } else if code == "uk" { "авезийіоуяє" } else if code == "en" { "ai" } else { "" }
+        let fits = endless.text.count(typed) == 1 && endless.text.contains_char(alone, endless.text.first(endless.text.lower(inner)))
+        return if fits && !"aiAI".contains(typed) { 1 } else { 0 }
+    }
+    let meant = e.commonness(inner, code)
+    let mine = own(e, typed)
+    if meant < if n == 2 { 5.3 } else if n == 3 { 4.5 } else { 3.0 } { return 0 }
+    // A real word is not a shorter one with a full stop: "шею" is not "it.".
+    if mine > 0.0 && endless.text.is_letter(endless.text.last(typed)) && !endless.text.is_letter(endless.text.last(fresh)) { return 0 }
+    // "vs" could be itself or "мы", and only the words around it can tell.
+    if mine > 0.0 && meant - mine < 2.5 { return if meant >= 5.3 && meant - mine >= 1.0 { 1 } else { 0 } }
+    weight = meant
+    2
+}
+
+/// Likely words for a last word that is still being typed; empty when it may be fine as it is.
+priv fn endings(e: endless.engine.Engine, typed: str, fresh: str, code: str, mut weight: f64) -> Vec<str> needs { endless.win.Win } {
+    let found: Vec<str> = []
+    let inner = core(fresh)
+    let whole = judge(e, typed, fresh, code, mut weight) == 2
+    // Punctuation at the end finishes the word.
+    let open = inner != "" && fresh.ends_with(inner)
+    let opening = if open { fresh[0..fresh.len() - inner.len()].clone() } else { "" }
+    // The first letters of a good word can look like a slip.
+    if whole && weight - e.best_start(trimmed(typed), "") < 2.0 { return move found }
+    if whole { found.push(fresh.clone()) }
+    if !open || endless.text.count(inner) < 3 { return move found }
+    if !whole {
+        let meant = e.best_start(inner, code)
+        if meant < 4.5 || meant - e.best_start(trimmed(typed), "") < 2.0 || own(e, typed) > 0.0 { return move found }
+        weight = meant - 1.0
+    }
+    let low = endless.text.lower(inner)
+    let advice = e.advise(endless.engine.Question { word: inner.clone(), finished: false, layout: code.clone() })
+    for word in advice.words {
+        if found.len() < 2 && endless.text.lower(word).starts_with(low) { found.push("$opening$word") }
+    }
+    move found
+}
+
+/// How common the text is as it stands, in any language with these letters. 0 when it is no word.
+priv fn own(e: endless.engine.Engine, typed: str) -> f64 needs { endless.win.Win } {
+    let inner = trimmed(typed)
+    if core(inner) != "" { return e.commonness(inner, "") }
+    // "well,then" is two words without a space.
+    let lowest: f64 = 10.0
+    let longest: u64 = 0
+    let part = ""
+    for c in inner.chars() {
+        if endless.text.contains_char(",.;:[]{}<>\"/`~-", c) {
+            if part != "" { lowest = std.f64.min(lowest, e.commonness(part, "")); longest = std.num.max(longest, endless.text.count(part)) }
+            part = ""
+        } else { part.push_scalar(c) }
+    }
+    if part != "" { lowest = std.f64.min(lowest, e.commonness(part, "")); longest = std.num.max(longest, endless.text.count(part)) }
+    if longest >= 3 { lowest } else { 0.0 }
+}
+
+/// From the first letter to the last.
+priv fn trimmed(text: str) -> str {
+    let cs = endless.text.chars(text)
+    let from: u64 = 0
+    let to = cs.len()
+    while from < to && !endless.text.is_letter(cs[from]) { from += 1 }
+    while to > from && !endless.text.is_letter(cs[to - 1]) { to -= 1 }
+    endless.text.from_chars(cs[from..to])
+}
+
+/// The word without punctuation around it, or "" when it is not a single word.
+priv fn core(text: str) -> str {
+    let inner = trimmed(text)
+    for c in inner.chars() { if !endless.text.is_letter(c) && c != 0x27 { return "" } }
+    move inner
+}

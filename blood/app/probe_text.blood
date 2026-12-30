@@ -1,0 +1,34 @@
+/// The same for whole texts and downloaded languages: `blood build endless.probe_text.main`.
+namespace endless.probe_text
+
+/// data, folder with downloaded languages, folder with the texts and for the answers
+pub fn main() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, regex.Refused } {
+    let a = std.os.args()
+    let at = a[2].clone()
+    provide { endless.win.Win } {
+        let raw = endless.files.text("$at/raw.txt")
+        for (tag, name) in [("en-US", "clean"), ("bg-BG", "clean2")] { std.sys.Fs.write_atomic("$at/${name}_b.txt", "${std.text.join(endless.fetch.clean(raw, tag), "\n")}\n")? }
+        let b = endless.fetch.Builder.new(endless.files.text("${a[0]}/en.txt"))
+        let corpus: Vec<u8> = std.bytes.of_str(endless.files.text("$at/corpus.txt"))
+        b.feed(mut corpus)
+        std.sys.Fs.write_atomic("$at/pairs_b.txt", "${std.text.join(b.finish(), "\n")}\n")?
+        let e = endless.engine.Engine.load(a[0], a[1], [], endless.store.Store.new(""))
+        let p = endless.proofreader.Proofreader.new(move e, endless.shortcuts.Shortcuts.new(""))?
+        let out = ""
+        for line in endless.files.text("$at/proof.txt").lines() {
+            for i in 0..p.layouts.len() {
+                let text = line.replace("\\n", "\n")
+                out.push("# ${p.layouts[i].code} $line\n")
+                let handle = p.layouts[i].handle
+                let flaws = p.check(text, endless.proofreader.Rules { layout: true, mixups: true, commas: true }, handle)
+                for f in flaws {
+                    let kind: u64 = match f.kind { .Spelling => 0, .Layout => 1, .MixedUp => 2, .Comma => 3 }
+                    let chosen = match f.chosen { .Some(c) => "$c", .None => "-1" }
+                    out.push("$kind ${f.start} ${f.old} > ${std.text.join(f.choices, "/")} = ${std.text.join(f.meant, "/")} @$chosen\n")
+                }
+                out.push("${endless.proofreader.apply(text, flaws).replace("\n", "\\n")}\n")
+            }
+        }
+        std.sys.Fs.write_atomic("$at/proof_b.txt", out)?
+    }
+}

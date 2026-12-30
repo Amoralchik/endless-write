@@ -1,2 +1,5 @@
 # Built by Build.bat
 *.exe
+
+# Training of our own models. Stays on the computer it runs on.
+training/

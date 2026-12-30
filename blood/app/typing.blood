@@ -1,0 +1,243 @@
+/// Follows the text in front of the caret from key presses alone, so it works in every app. When the caret jumps
+/// (click, arrows, paste) it admits it does not know, until told.
+namespace endless.typing
+
+priv const MAX_LINE: u64 = 200
+
+/// What can be replaced right now: the text just before the caret, and what it consists of.
+pub struct Snapshot {
+    pub version: i64
+    pub epoch: i64
+    pub known: bool
+    pub after_focus: bool
+    /// The word was just put there by us: only its punctuation is left to look at.
+    pub spelling_done: bool = false
+    pub line: str
+    /// There are letters right after the caret.
+    pub inside_word: bool
+    /// Word under the caret, or the previous word when it was just finished. "" when there is nothing to do.
+    pub word: str = ""
+    /// Text between the end of `word` and the caret.
+    pub trailing: str = ""
+    /// The finished word before the one being started ("becuse o|").
+    pub earlier_word: str = ""
+    pub earlier_trailing: str = ""
+    /// This many letters at the start of `line` are the user's own saved text, or before it. Nothing in there needs fixing.
+    pub settled: u64
+}
+
+/// Whether this text before the caret was all typed by hand.
+pub fn Snapshot.typed(s: Snapshot, text: str) -> bool {
+    endless.text.count(text) + s.settled <= endless.text.count(s.line)
+}
+
+/// Text the user typed, for learning phrases or for counting unknown words.
+pub struct Lesson {
+    pub text: str
+    /// Where the new part starts, in bytes. What is before it was handed over already.
+    pub from: u64
+    pub epoch: i64
+    pub layout: str = ""
+    /// Only for counting words that no list knows, not for phrases.
+    pub counting: bool = false
+}
+
+pub struct Typing {
+    priv line: Vec<u32>
+    priv known: bool = false
+    priv after_focus: bool = true
+    priv inside_word: bool = false
+    pub epoch: i64 = 0
+    pub version: i64 = 0
+    priv settled: u64 = 0
+    /// Where the text typed by hand starts, and how much of it `teach` and `count` have handed over.
+    priv own: u64 = 0
+    priv taught: u64 = 0
+    priv counted: u64 = 0
+}
+
+pub fn Typing.new() -> Typing { Typing { line: [] } }
+
+pub fn Typing.idle(t: Typing) -> bool { t.line.len() == 0 }
+
+pub fn Typing.reset(mut t: Typing, known: bool, from_focus: bool) {
+    t.line.clear()
+    t.known = known
+    t.after_focus = from_focus
+    t.inside_word = false
+    t.settled = 0
+    t.own = 0
+    t.taught = 0
+    t.counted = 0
+    t.epoch += 1
+    t.version += 1
+}
+
+pub fn Typing.type_char(mut t: Typing, typed: u32) {
+    let c = typed
+    t.version += 1
+    if std.text.is_whitespace(endless.text.scalar(c)) {
+        // Whatever came before, a new word starts here.
+        if !t.known { t.line.clear() }
+        t.known = true
+        t.inside_word = false
+        c = ' '
+    }
+    t.line.push(c)
+    if t.line.len() > MAX_LINE { t.drop_front(t.line.len() - MAX_LINE) }
+}
+
+priv fn Typing.drop_front(mut t: Typing, n: u64) {
+    t.settled = less(t.settled, n)
+    t.own = less(t.own, n)
+    t.taught = less(t.taught, n)
+    t.counted = less(t.counted, n)
+    let rest: Vec<u32> = []
+    for c in t.line[n..] { rest.push(c) }
+    t.line = move rest
+}
+
+priv fn less(x: u64, n: u64) -> u64 { if x > n { x - n } else { 0 } }
+
+pub fn Typing.backspace(mut t: Typing) {
+    if t.line.len() == 0 { t.reset(false, false); return }
+    t.version += 1
+    t.line.truncate(t.line.len() - 1)
+    t.shorten()
+}
+
+/// Everything up to here stays as it is.
+pub fn Typing.settle(mut t: Typing) {
+    t.settled = t.line.len()
+    t.own = t.settled
+    t.taught = t.settled
+    t.counted = t.settled
+}
+
+priv fn Typing.shorten(mut t: Typing) {
+    let n = t.line.len()
+    t.settled = std.num.min(t.settled, n)
+    t.own = std.num.min(t.own, n)
+    t.taught = std.num.min(t.taught, n)
+    t.counted = std.num.min(t.counted, n)
+}
+
+/// So much is waiting that the start would soon be lost, and a word was just finished.
+pub fn Typing.full(t: Typing) -> bool { t.line.len() >= t.taught + MAX_LINE / 2 && t.line[t.line.len() - 1] == ' ' }
+
+/// What was typed by hand since the last time. `done`: the text ends here, so its last word is whole.
+/// `going`: the user is still typing, and may yet correct the last word.
+pub fn Typing.teach(mut t: Typing, done: bool, going: bool) -> Option<Lesson> {
+    let given = t.taught
+    let lesson = t.hand_over(mut given, done, going)
+    t.taught = given
+    move lesson
+}
+
+/// The same for counting words. Kept apart, because that is asked for after every word.
+pub fn Typing.count(mut t: Typing, done: bool, going: bool) -> Option<Lesson> {
+    let given = t.counted
+    let lesson = t.hand_over(mut given, done, going)
+    t.counted = given
+    match lesson { .Some(l) => .Some(Lesson { counting: true, ..l }), .None => .None }
+}
+
+priv fn Typing.hand_over(mut t: Typing, mut given: u64, done: bool, going: bool) -> Option<Lesson> {
+    if !t.known { return .None }
+    let end = t.line.len()
+    if going { while end > 0 && t.line[end - 1] == ' ' { end -= 1 } }
+    if !done { while end > 0 && t.line[end - 1] != ' ' { end -= 1 } }
+    // Typed right after a word that was there before: the rest of that word is no word.
+    while t.own > 0 && t.own < end && t.line[t.own - 1] != ' ' { t.own += 1 }
+    let from = std.num.max(t.own, given)
+    if from >= end { return .None }
+    given = end
+    let text = endless.text.from_chars(t.line[t.own..end])
+    .Some(Lesson { text: move text, from: endless.text.from_chars(t.line[t.own..from]).len(), epoch: t.epoch })
+}
+
+pub fn Typing.replace(mut t: Typing, old: str, fresh: str) {
+    t.version += 1
+    t.line.truncate(less(t.line.len(), endless.text.count(old)))
+    t.shorten()
+    for c in endless.text.chars(fresh) { t.line.push(c) }
+}
+
+pub fn Typing.ends_with(t: Typing, text: str) -> bool {
+    let cs = endless.text.chars(text)
+    if t.line.len() < cs.len() { return false }
+    let from = t.line.len() - cs.len()
+    for i in 0..cs.len() { if t.line[from + i] != cs[i] { return false } }
+    true
+}
+
+/// The app told us what is before the caret. Ignored if the caret has jumped again since.
+pub fn Typing.learn(mut t: Typing, epoch: i64, before: str, letter_after: bool) {
+    if epoch != t.epoch || t.known { return }
+    let line = endless.text.chars(before)
+    let n = line.len()
+    for c in t.line { line.push(c) }
+    t.line = move line
+    t.own = n
+    t.taught = n
+    t.counted = n
+    t.known = true
+    t.inside_word = letter_after
+    t.version += 1
+}
+
+pub fn Typing.take(t: Typing) -> Snapshot {
+    let s = Snapshot {
+        version: t.version, epoch: t.epoch, known: t.known, after_focus: t.after_focus
+        line: endless.text.from_chars(t.line), inside_word: t.inside_word, settled: t.settled
+    }
+    let n = t.line.len()
+    if t.inside_word || n == 0 { return move s }
+
+    if t.word_ending(n) is .Some(from) {
+        s.word = endless.text.from_chars(t.line[from..n])
+        if from + 1 == n && from > 0 && t.line[from - 1] == ' ' {
+            let to = before_space(t.line, from - 1)
+            if t.word_ending(to) is .Some(at) {
+                s.earlier_word = endless.text.from_chars(t.line[at..to])
+                s.earlier_trailing = endless.text.from_chars(t.line[to..n])
+            }
+        }
+        return move s
+    }
+    if t.line[n - 1] == ' ' {
+        let to = before_space(t.line, n - 1)
+        if t.word_ending(to) is .Some(at) {
+            s.word = endless.text.from_chars(t.line[at..to])
+            s.trailing = endless.text.from_chars(t.line[to..n])
+        }
+    }
+    move s
+}
+
+/// Where a word ends whose space is at `space`: before one closing mark, if there is one.
+priv fn before_space(line: [u32], space: u64) -> u64 {
+    if space > 0 && endless.text.contains_char(".,!?;:)", line[space - 1]) { space - 1 } else { space }
+}
+
+/// Where the word starts that ends right before `to`. `.None` without one, or for one to leave alone.
+priv fn Typing.word_ending(t: Typing, to: u64) -> Option<u64> {
+    let run = to
+    while run > 0 && (endless.text.is_letter(t.line[run - 1]) || t.line[run - 1] == 0x27 || t.line[run - 1] == 0x2019) { run -= 1 }
+    for from in run..to {
+        if !endless.text.is_letter(t.line[from]) || !starts(t.line, from) { continue }
+        if from < t.settled { return .None }
+        // camelCase and the like are names, not words.
+        for i in from + 1..to { if endless.text.is_upper(t.line[i]) && endless.text.is_lower(t.line[i - 1]) { return .None } }
+        return .Some(from)
+    }
+    .None
+}
+
+/// Whether a word can start here: after a space, a bracket, a quote or a dash.
+priv fn starts(line: [u32], at: u64) -> bool {
+    if at == 0 { return true }
+    let c = line[at - 1]
+    if endless.text.contains_char(" ([{\"“«„*~>'–—", c) || std.text.is_whitespace(endless.text.scalar(c)) { return true }
+    c == '-' && at > 1 && endless.text.is_letter(line[at - 2])
+}

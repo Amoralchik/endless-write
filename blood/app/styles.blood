@@ -1,0 +1,122 @@
+/// The user's own instructions for the AI, in a JSON file because they can have many lines.
+namespace endless.styles
+
+pub const MAX_NAME: u64 = 24
+pub const MAX_TEXT: u64 = 4000
+/// What `ai_style` holds before the name while one of these is chosen. The built-in ones have no colon.
+pub const PREFIX: str = "own:"
+
+@derive(Eq, Show)
+pub struct Style { pub name: str, pub text: str }
+
+pub struct Styles {
+    priv path: str
+    pub all: Vec<Style> = []
+    priv seen: i64 = 0
+    /// Set when they could not be read or saved.
+    pub problem: str = ""
+}
+
+pub fn Styles.new(path: str) -> Styles { Styles { path: path.clone() } }
+
+/// One line without spaces around it.
+pub fn tidy(name: str) -> str { std.text.join(name.split_whitespace(), " ") }
+
+pub fn same(a: str, b: str) -> bool { endless.text.lower(a) == endless.text.lower(b) }
+
+pub fn Styles.has(s: Styles, name: str) -> bool { s.all.any { one => same(one.name, name) } }
+
+/// The one that `ai_style` names. `.None` for a built-in style too.
+pub fn Styles.find(s: Styles, id: str) -> Option<Style> {
+    for one in s.all { if id == "$PREFIX${one.name}" { return .Some(one.clone()) } }
+    .None
+}
+
+/// Answers false when there are styles that cannot be read. Then they must not be replaced either.
+pub fn Styles.reload(mut s: Styles) -> bool needs { std.sys.Fs } {
+    let written = endless.files.written(s.path)
+    if written == s.seen { return true }
+    let text = endless.files.read(s.path) catch { _ => { s.problem = endless.files.UNREADABLE; return false } }
+    match parse(text ?? "") {
+        .Some(all) => { s.all = all.clone() }
+        .None => { s.problem = "the file is damaged"; return false }
+    }
+    s.seen = written
+    true
+}
+
+/// `.None` when the text is damaged.
+pub fn parse(text: str) -> Option<Vec<Style>> {
+    let found: Vec<Style> = []
+    if text.trim() == "" { return .Some(move found) }
+    let all = std.json.Value.parse(text) catch { _ => return .None }
+    if !all.is_array() { return .None }
+    for i in 0..all.len() {
+        let item = (all.at_view(i) ?? continue).clone()
+        let name = field(item, "name")
+        let what = field(item, "instruction")
+        if name.trim() != "" && what.trim() != "" { found.push(Style { name: move name, text: move what }) }
+    }
+    .Some(move found)
+}
+
+/// A text of a JSON object, or "".
+pub fn field(item: std.json.Value, name: str) -> str {
+    match item.get_view(name) {
+        .Some(value) => value.as_str() ?? ""
+        .None => ""
+    }
+}
+
+/// `old`: the name it had until now, or "" for a new one, which goes to `at`.
+pub fn Styles.save(mut s: Styles, name: str, text: str, old: str, at: u64) needs { std.sys.Fs } {
+    if !s.reload() { return }
+    let fresh = Style { name: tidy(name), text: text.trim().clone() }
+    match s.all.find_index({ one => old != "" && one.name == old }) {
+        .Some(i) => { s.all[i] = move fresh }
+        .None => {
+            let place = std.num.min(at, s.all.len())
+            let after: Vec<Style> = s.all[place..].to_vec()
+            s.all.truncate(place)
+            s.all.push(move fresh)
+            for one in after { s.all.push(one.clone()) }
+        }
+    }
+    s.write()
+}
+
+pub fn Styles.remove(mut s: Styles, name: str) needs { std.sys.Fs } {
+    if !s.reload() { return }
+    s.all.retain { one => one.name != name }
+    s.write()
+}
+
+/// Adds many at once. They replace the ones with the same name.
+pub fn Styles.merge(mut s: Styles, more: Vec<Style>) needs { std.sys.Fs } {
+    if !s.reload() { return }
+    for one in more {
+        match s.all.find_index({ mine => same(mine.name, one.name) }) {
+            .Some(i) => { s.all[i] = one.clone() }
+            .None => s.all.push(one.clone())
+        }
+    }
+    s.write()
+}
+
+pub fn Styles.text(s: Styles) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for one in s.all {
+        w.begin_object()
+        w.field_str("name", one.name)
+        w.field_str("instruction", one.text)
+        w.end_object()
+    }
+    w.end_array()
+    (move w).finish()
+}
+
+priv fn Styles.write(mut s: Styles) needs { std.sys.Fs } {
+    s.problem = endless.files.save(s.path, s.text())
+    s.seen = endless.files.written(s.path)
+}

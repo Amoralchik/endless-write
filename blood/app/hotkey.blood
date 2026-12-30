@@ -1,0 +1,51 @@
+/// Keys that work in every app, such as Ctrl+Alt+O.
+namespace endless.hotkey
+
+pub const ALT: u32 = 1
+pub const CTRL: u32 = 2
+pub const SHIFT: u32 = 4
+pub const RULE: str = "Hold at least two of Ctrl, Alt and Shift, and press a letter, a digit, or F1 to F11."
+
+/// 1 turns suggestions on or off, 2 rewrites, 3 checks a message.
+pub const JOBS: u64 = 3
+
+@derive(Copy, Eq)
+pub struct HotKey { pub modifiers: u32, pub vk: u32 }
+
+pub fn usual(job: u64) -> HotKey {
+    HotKey { modifiers: CTRL + ALT, vk: if job == 1 { 'O' } else if job == 2 { 'I' } else { 'F' } }
+}
+
+/// `.None` for keys that people need for something else, such as Ctrl+C.
+pub fn make(modifiers: u32, vk: u32) -> Option<HotKey> {
+    let two = modifiers == 3 || modifiers == 5 || modifiers == 6 || modifiers == 7
+    // Windows keeps F12 for debuggers.
+    let usable = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || (vk >= 0x70 && vk <= 0x7A)
+    if two && usable { .Some(HotKey { modifiers, vk }) } else { .None }
+}
+
+pub fn parse(text: str) -> Option<HotKey> {
+    let modifiers: u32 = 0
+    let vk: u32 = 0
+    for one in text.split("+") {
+        let part = endless.text.upper(one.trim())
+        let bit = if part == "CTRL" { CTRL } else if part == "ALT" { ALT } else if part == "SHIFT" { SHIFT } else { 0 }
+        if bit != 0 { if modifiers & bit == 0 { modifiers += bit }; continue }
+        if vk != 0 { return .None }
+        if endless.text.count(part) == 1 { vk = endless.text.first(part); continue }
+        if !part.starts_with("F") { return .None }
+        let number = std.num.parse_i64(part[1..]) ?? 0
+        if number < 1 || number > 11 { return .None }
+        vk = 0x6F + number.to_u32()
+    }
+    make(modifiers, vk)
+}
+
+pub fn HotKey.text(k: HotKey) -> str {
+    let out = ""
+    if k.modifiers & CTRL != 0 { out.push("Ctrl+") }
+    if k.modifiers & ALT != 0 { out.push("Alt+") }
+    if k.modifiers & SHIFT != 0 { out.push("Shift+") }
+    if k.vk >= 0x70 { out.push("F${k.vk - 0x6F}") } else { out.push_scalar(endless.text.scalar(k.vk)) }
+    move out
+}

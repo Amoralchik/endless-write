@@ -1,0 +1,40 @@
+/// Answers a file full of questions, to compare the engine with the C# version. Not part of the app:
+/// `blood build endless.probe.main`.
+namespace endless.probe
+
+priv fn three(x: f64) -> str {
+    let n = (x * 1000.0 + 0.5).to_u64()
+    let rest = "${n % 1000}"
+    while rest.len() < 3 { rest = "0$rest" }
+    "${n / 1000}.$rest"
+}
+
+/// data, folder with downloaded languages, folder with the user's words, questions, texts, answers
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let a: Vec<str> = [""]
+    for x in std.os.args() { a.push(x.clone()) }
+    provide { endless.win.Win } {
+        let store = endless.store.Store.new(a[3])
+        store.reload()
+        let e = endless.engine.Engine.load(a[1], a[2], [], move store)
+        let out = "${e.describe()}\n"
+        let started = std.sys.Clock.now()
+        for line in (endless.files.read(a[4])? ?? "").lines() {
+            let q = line.split("\t")
+            let previous: Option<str> = if q[3] == "-" { .None } else { .Some(q[3].clone()) }
+            let v = e.advise(endless.engine.Question { word: q[0].clone(), finished: q[1] == "1", layout: q[2].clone(), previous })
+            let state = if v.misspelled { "bad" } else { "ok" }
+            if v.certain { state.push("!") }
+            if v.apostrophe { state.push("'") }
+            let next = e.next(q[0], q[2], "", .None)
+            out.push("$line => $state ${std.text.join(v.words, "|")} / ${std.text.join(v.originals, "|")} ${three(e.commonness(q[0], q[2]))} ${three(e.commonness(q[0], ""))} ${three(e.best_start(q[0], q[2]))} next ${std.text.join(next, "|")}\n")
+        }
+        std.sys.Stdio.write_out("Blood ${(std.sys.Clock.now() - started) / 1000000} ms\n")?
+        for t in (endless.files.read(a[5])? ?? "").lines() {
+            let words: Vec<str> = []
+            for s in endless.pairs.words_in(t) { words.push(t[s.from..s.to].clone()) }
+            out.push("$t => ${endless.pairs.previous(t) ?? "none"} / ${endless.pairs.context(t)} / ${std.text.join(words, "|")}\n")
+        }
+        std.sys.Fs.write_atomic(a[6], out)?
+    }
+}
