@@ -3,6 +3,8 @@
 - Our own models: Endless 2B for rewriting and grammar, and Endless 0.8B for next words and autocomplete. Both know English, Ukrainian and Russian, and are the first ones to download.
 - Local model and AI rewriting are now one page, AI models. Any model on this computer can do either job, or both: press Next words or Rewriting next to it.
 - New installations rewrite on this computer unless you choose Anthropic or OpenRouter.
+- Delete any model on this computer from the list on the AI models page. Those that this app did not download go to the Recycle Bin.
+- When a model file was deleted or moved outside the app, the list says so.
 - Mistakes in what you wrote are underlined, right in the text box. Point at one to see what is wrong, such as “Wrong verb form”, and click the right word to put it in.
 - Grammar is checked too when a model on this computer does the rewriting. The text never leaves your computer.
 - Both have a switch in Settings, Typing.

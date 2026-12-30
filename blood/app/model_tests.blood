@@ -38,6 +38,24 @@ test "models on the disk" {
     assert endless.models.same("C:\\Data/a.gguf", "c:/data/A.gguf")
 }
 
+test "models whose file was deleted" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:/x")?
+        let _ = endless.files.save("C:/x/Kept.gguf", "x")
+        let all = endless.models.found("LM Studio\tC:/x/Kept.gguf\tKept.gguf\t5\t2\nLM Studio\tC:/x/Endless-0.8b-Q8_0.gguf\tendless-0.8b-Q8_0.gguf\t5\t2\n", "c:/m")
+        endless.models.check(mut all, ["", "c:/x/kept.gguf", "C:/x/Chosen.gguf"])
+        assert all.len() == 3
+        assert all[0].gone && !all[1].gone && all[2].gone
+        assert endless.models.title(all[2].path) == "Chosen"
+        assert !endless.models.have_ours(all, true)
+        // Checked again and again: nothing is added twice, and a file that comes back is there again.
+        let _ = endless.files.save("C:/x/Endless-0.8b-Q8_0.gguf", "x")
+        endless.models.check(mut all, ["", "C:/x/Chosen.gguf"])
+        assert all.len() == 3 && !all[0].gone && all[2].gone
+        assert endless.models.have_ours(all, true)
+    }
+}
+
 test "every model can do every job, and ours come first" {
     let lines = "Downloaded here\tC:\\m\\gemma-3-270m-Q8_0.gguf\tgemma-3-270m-Q8_0.gguf\t291543744\t1\nDownloaded here\tC:\\m\\Qwen3.5-4B-Q4_K_M.gguf\tQwen3.5-4B-Q4_K_M.gguf\t3032091584\t2\nChosen file\tD:\\x\\endless-2b-v2-Q8_0.gguf\tendless-2b-v2-Q8_0.gguf\t2012012256\t2\nLM Studio\tD:\\x\\Mine.gguf\tMine.gguf\t0\t2\n"
     let all = endless.models.found(lines, "c:/m")

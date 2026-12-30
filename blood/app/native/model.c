@@ -3,6 +3,7 @@
 #include <bcrypt.h>
 #include <io.h>
 #include <share.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -388,6 +389,57 @@ int64_t ew_models(uint8_t *out, size_t room) {
     int64_t n = list ? ew_give(list, -1, out, room) : 0;
     ReleaseSRWLockShared(&list_lock);
     return n;
+}
+
+/* ---- Deleting a model ---- */
+
+static int recycle(const wchar_t *path) {
+    size_t n = wcslen(path);
+    wchar_t *twice = (wchar_t *)calloc(n + 2, sizeof(wchar_t)); /* It is a list, and ends with an empty name. */
+    if (!twice) return 0;
+    wcscpy(twice, path);
+    /* Windows asks when a file is too large for the Recycle Bin, and would be gone for good. */
+    SHFILEOPSTRUCTW op = {GetActiveWindow(), FO_DELETE, twice, NULL, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING};
+    SHFileOperationW(&op);
+    free(twice);
+    return !there(path);
+}
+
+/* Hugging Face may keep a link here, and the file itself in a folder "blobs". Other links lead to files that are none of our business. */
+static int recycle_model(const wchar_t *path) {
+    wchar_t real[1024];
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW(path, &f);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    FindClose(h);
+    if (!(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || f.dwReserved0 != IO_REPARSE_TAG_SYMLINK) return recycle(path);
+    h = CreateFileW(path, 0, 7, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD n = GetFinalPathNameByHandleW(h, real, 1024, 0);
+        CloseHandle(h);
+        if (n > 0 && n < 1024 && wcsstr(real, L"\\blobs\\") && !recycle(!wcsncmp(real, L"\\\\?\\", 4) && real[5] == L':' ? real + 4 : real)) return 0;
+    }
+    return DeleteFileW(path);
+}
+
+/* Moves a model to the Recycle Bin, with all its parts. 0 when it is still there. */
+int32_t ew_model_delete(const uint8_t *path, size_t n) {
+    wchar_t *w = ew_wide(path, n);
+    int32_t ok = 0;
+    if (w) {
+        for (wchar_t *p = w; *p; p++) if (*p == L'/') *p = L'\\';
+        ok = there(w) && recycle_model(w);
+        wchar_t *part = wcsstr(name_of(w), L"-00001-of-");
+        int parts = part ? _wtoi(part + 10) : 1;
+        for (int i = 2; ok && i <= parts && i < 100000; i++) {
+            wchar_t digits[6];
+            _snwprintf(digits, 6, L"%05d", i);
+            memcpy(part + 1, digits, 5 * sizeof(wchar_t));
+            if (there(w)) ok = recycle_model(w);
+        }
+    }
+    free(w);
+    return ok;
 }
 
 /* ---- Saving a download, which is too large to keep in memory ---- */

@@ -311,6 +311,7 @@ priv fn model_about(s: State) -> str {
     let late = if s.has_model() && endless.models.is_slow(size_of(s, path)) { " It is a large model, so its words may come too late." } else { "" }
     let memory = "about ${endless.models.memory(size_of(s, path), true)} of memory"
     let there = s.runtime != "" && s.has_model()
+    if s.lost() { return "The model file was deleted or moved. Choose another model. Until then, suggestions work as before." }
     if !s.settings.local_model { return if there { "Off. Uses $memory while it is on, and only the processor.$late" } else if s.looking { "Looking for models on this computer…" } else if s.runtime != "" { "Press Next words next to a model below, or download one first." } else { "Needs llama.cpp and a model, see below." } }
     if s.running == 0 { return "It starts together with Endless Write." }
     if s.model_state == "ready" { return "It is running. Uses $memory.$late" }
@@ -323,7 +324,7 @@ priv fn model_about(s: State) -> str {
 priv fn next_words(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
     let on = s.settings.local_model
     let can = on || (s.runtime != "" && s.has_model())
-    let name = if s.has_model() { endless.models.title(s.chosen()) } else { "No model yet" }
+    let name = if s.has_model() || s.lost() { endless.models.title(s.chosen()) } else { "No model yet" }
     endless.look.section(mut v, "use", "Next words and autocomplete", k) { mut v =>
         endless.look.entry(mut v, "switch", "\u{E950}", name, model_about(s), true, k) { mut v =>
             let fade = v.style(ui.Style { opacity: if can { 1.0 } else { 0.4 } })
@@ -521,13 +522,13 @@ priv fn cloud_ai(s: State, mut v: ui.View<Msg>, service: endless.ai.Service, k: 
 priv fn local_ai(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
     let file = s.settings.ai_file.clone()
     let name = if file != "" { endless.models.title(file) } else { endless.ai.model_of(s.settings, "local") }
-    let there = s.here.find_index({ one => endless.models.same(one.path, file) })
+    let there = s.here.find_index({ one => !one.gone && endless.models.same(one.path, file) })
     let plain = if file != "" && !chats(s, file) { "It only goes on with a text and does not follow instructions, so expect odd results. " } else { "" }
     let about = if s.try_note != "" { s.try_note.clone() } else if name == "" { "Press Rewriting next to a model below, or download one first." }
         else if file == "" { "Runs in ${source_of(s)}." }
         else if s.runtime == "" { "It also needs llama.cpp, the free program that runs models." }
         else if there is .Some(_) { "${plain}It is loaded when you need it, and closed after five minutes without work." }
-        else if s.looking { "" } else { "The model file is no longer there. Choose another model." }
+        else if s.looking { "" } else { "The model file was deleted or moved. Choose another model." }
     let ready = name != "" && (file == "" || (s.runtime != "" && there is .Some(_)))
     endless.look.section(mut v, "model", "", k) { mut v =>
         endless.look.entry(mut v, "chosen", "\u{E950}", if name == "" { "No model yet" } else { name }, about, true, k) { mut v =>
@@ -597,16 +598,20 @@ priv fn lists(s: State, mut v: ui.View<Msg>, service: endless.ai.Service, k: end
             let one: endless.models.Here = s.here[i].clone()
             let facts = endless.models.known(one.path)
             let praise = match facts { .Some(f) => endless.models.praise(f), .None => "" }
-            let about = "$praise${endless.models.facts(one.path, one.size, one.source)}"
+            let sure = s.sure == one.path && !one.gone
+            let about = if one.gone { "Deleted from this computer, or moved to another folder." }
+                else if sure { "${if s.for_good(one) { "This deletes the file for good. You can download it again." } else { "This moves the file to the Recycle Bin:" }} ${one.path}" }
+                else { "$praise${endless.models.facts(one.path, one.size, one.source)}" }
             if !endless.models.matches(typed, "${endless.models.title(one.path)} ${one.path} $about") { continue }
             shown += 1
             // Without llama.cpp it cannot be on yet, but it is the chosen one.
             let words = endless.models.same(one.path, s.chosen()) && (s.settings.local_model || s.runtime == "")
             let chat = s.is_chat(one.path, "", "")
-            endless.look.entry(mut v, "here$i", if words || chat { "\u{E73E}" } else { "\u{E950}" }, endless.models.title(one.path), about, first, k) { mut v =>
+            endless.look.entry(mut v, "here$i", if one.gone { "\u{E783}" } else if words || chat { "\u{E73E}" } else { "\u{E950}" }, endless.models.title(one.path), about, first, k) { mut v =>
+                if one.gone { endless.look.button(mut v, "forget", "Remove from list", .Plain, k, .DeleteModel(one.path.clone())); return }
                 if facts is .Some(f) { endless.look.icon_button(mut v, "page", "\u{E946}", "Details of ${f.name}", k, .Open(endless.models.page(f))) }
-                if one.own && s.sure == one.path { endless.look.button(mut v, "sure", "Click again to delete", .Danger, k, .DeleteModel(one.path.clone())) }
-                else if one.own { endless.look.icon_button(mut v, "delete", "\u{E74D}", "Delete ${endless.models.title(one.path)}", k, .DeleteModel(one.path.clone())) }
+                if sure { endless.look.button(mut v, "sure", "Click again to delete", .Danger, k, .DeleteModel(one.path.clone())) }
+                else { endless.look.icon_button(mut v, "delete", "\u{E74D}", "Delete ${endless.models.title(one.path)}", k, .DeleteModel(one.path.clone())) }
                 endless.look.choice(mut v, "words", "Next words", words, k, if words { .Nothing } else { .TakeModel(one.path.clone()) })
                 endless.look.choice(mut v, "chat", "Rewriting", chat, k, if chat { .Nothing } else { .TakeChat { file: one.path.clone(), address: "", name: "" } })
             }
@@ -626,7 +631,7 @@ priv fn lists(s: State, mut v: ui.View<Msg>, service: endless.ai.Service, k: end
 
 priv fn on_disk(disk: Vec<endless.models.Here>, file: str) -> Option<u64> {
     let name = endless.text.lower(file)
-    match disk.find_index({ one => endless.text.lower(endless.models.file_name(one.path)) == name }) { .Some(i) => .Some(i), .None => .None }
+    match disk.find_index({ one => !one.gone && endless.text.lower(endless.models.file_name(one.path)) == name }) { .Some(i) => .Some(i), .None => .None }
 }
 
 // ---- Models side by side ---------------------------------------------------------------------------
@@ -647,7 +652,7 @@ priv fn columns(s: State, small: bool) -> Vec<Column> {
         for one in disk { if endless.models.same(one.path, chosen) { size = one.size; source = one.source.clone() } }
         let facts = endless.models.known(chosen)
         out.push(Column {
-            title: endless.models.title(chosen), about: match facts { .Some(f) => f.about.clone(), .None => endless.models.file_name(chosen) }, source: move source, size, facts: move facts
+            title: endless.models.title(chosen), about: if disk.any({ one => one.gone && endless.models.same(one.path, chosen) }) { "The model file was deleted or moved." } else { match facts { .Some(f) => f.about.clone(), .None => endless.models.file_name(chosen) } }, source: move source, size, facts: move facts
             used: !small || s.settings.local_model, path: chosen.clone()
         })
     } else if name != "" {
@@ -683,7 +688,9 @@ priv fn compared(s: State, mut v: ui.View<Msg>, k: endless.look.Look) {
         if one.facts is .Some(f) { most = std.num.max(most, f.languages) }
     }
     // Everything the full list has, and this table has not.
-    let count = s.here.len() + if small { 0 } else { s.others.len() }
+    let count: u64 = 0
+    for one in s.here { if !one.gone { count += 1 } }
+    count += if small { 0 } else { s.others.len() }
     for one in endless.models.all_offers() { if on_disk(s.here, one.file) is .None { count += 1 } }
     let more: u64 = if count > all.len() { count - all.len() } else { 0 }
     endless.look.section(mut v, "table", "", k) { mut v =>

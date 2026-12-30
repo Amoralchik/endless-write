@@ -434,6 +434,7 @@ priv fn State.refresh(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     s.running = endless.win.Win.running(s.name)
     s.startup = endless.win.Win.starts_with_windows(s.name) != 0
     s.rivals = endless.rivals.running()
+    if s.page == .Ai && !s.looking { s.check_models() }
     s.model_state = if s.running == 0 { "off" } else { endless.files.text(endless.predictor.state_path(s.places.folder)) }
     let taken = endless.files.text(s.places.file("keys-taken.txt"))
     for job in 1u64..endless.hotkey.JOBS + 1 { s.taken[job - 1] = s.running != 0 && endless.engine.contains(taken.lines(), "$job") }
@@ -858,7 +859,16 @@ priv fn State.ask_servers(mut s: State) needs { endless.win.Win } {
 
 pub fn State.waiting_servers(s: State) -> bool { s.waiting.any({ one => one.job is .Server(_) }) }
 
-pub fn State.has_model(s: State) -> bool { let path = s.chosen(); s.here.any({ one => endless.models.same(one.path, path) }) }
+pub fn State.has_model(s: State) -> bool { let path = s.chosen(); s.here.any({ one => !one.gone && endless.models.same(one.path, path) }) }
+
+/// Whether the chosen model for the next words was deleted or moved.
+pub fn State.lost(s: State) -> bool { let path = s.chosen(); s.here.any({ one => one.gone && endless.models.same(one.path, path) }) }
+
+/// Models can be deleted outside this app at any time.
+priv fn State.check_models(mut s: State) needs { std.sys.Fs } {
+    let chosen: Vec<str> = [s.settings.suggest_file.clone(), s.settings.ai_file.clone()]
+    endless.models.check(mut s.here, chosen)
+}
 
 priv fn State.find_runtime(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     let path = endless.win.text_of { mut out => endless.win.Win.ask_file(0, "", "llama.cpp|llama-server.exe;llama.exe", mut out) }
@@ -925,25 +935,41 @@ priv fn State.get_model(mut s: State, file: str) needs { std.sys.Fs, endless.win
     s.fill_offers()
 }
 
-/// Only models that this app downloaded.
+/// Whether deleting it needs no way back, because this app downloaded it and can do so again.
+pub fn State.for_good(s: State, one: endless.models.Here) -> bool { one.own && endless.models.known(one.path) is .Some(_) }
+
+/// Those that this app downloaded can be downloaded again. Others go to the Recycle Bin, and so do their other parts.
 priv fn State.delete_model(mut s: State, path: str) needs { std.sys.Fs, endless.win.Win } {
-    if !s.here.any({ one => one.own && one.path == path }) { return }
-    if s.sure != path { s.sure = path.clone(); return }
+    let at = s.here.find_index({ one => one.path == path }) ?? return
+    let own = s.for_good(s.here[at])
+    // Nothing to delete any more: only takes it off the list.
+    let lost = s.here[at].gone
+    if !lost && s.sure != path { s.sure = path.clone(); return }
     s.sure = ""
     // The model has to let go of the file first, in both jobs.
     let rewrites = endless.models.same(path, s.settings.ai_file)
     let suggests = endless.models.same(path, s.chosen())
+    let was_file = s.settings.suggest_file.clone()
+    let was_on = s.settings.local_model
     if rewrites { endless.host.stop(s.places.folder); s.guest = .None }
     if rewrites || suggests {
         s.change({ mut x =>
             if rewrites { x.ai_file = "" }
             if suggests { x.local_model = false; x.suggest_file = "" }
         })
-        endless.win.Win.pause(600)
+        if !lost { endless.win.Win.pause(600) }
     }
-    let gone = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+    if lost { s.here.retain { one => one.path != path }; s.model_note = ""; return }
+    let gone = if own { try { std.sys.Fs.remove(path)?; true } catch { _ => false } } else { endless.win.Win.model_delete(path) != 0 }
+    // Still there, so it is still the chosen one.
+    if !gone && (rewrites || suggests) {
+        s.change({ mut x =>
+            if rewrites { x.ai_file = path.clone() }
+            if suggests { x.local_model = was_on; x.suggest_file = was_file.clone() }
+        })
+    }
     endless.fetch.clear(s.model_folder(), endless.models.file_name(path))
-    s.model_note = if gone { "Deleted ${endless.models.title(path)}." } else { "It could not be deleted, because it is still in use. Try again in a moment." }
+    s.model_note = if !gone { "${endless.models.title(path)} was not deleted. Another program may be using it. Close that, and try again." } else if own { "Deleted ${endless.models.title(path)}." } else { "Deleted ${endless.models.title(path)}. Empty the Recycle Bin to get the space back." }
     s.open_models()
 }
 
@@ -969,6 +995,7 @@ priv fn State.step_models(mut s: State) needs { std.sys.Fs, endless.win.Win } {
     if s.looking && endless.win.Win.models_looking() == 0 {
         s.looking = false
         s.here = endless.models.found(endless.win.text_of({ mut out => endless.win.Win.models(mut out) }), s.model_folder())
+        s.check_models()
     }
 }
 
