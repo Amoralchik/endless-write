@@ -285,21 +285,39 @@ priv fn Marker.choose(mut m: Marker, id: i64, row: u64, replies: std.sync.Channe
         let _ = m.ignored.insert(name_of(one)) // The other thread needs a moment to save it.
         m.ruled = Map.new()
     }
-    else if m.replace(one, one.choices[row]) {
-        if row < one.meant.len() { endless.advisor.tell(replies, .Pass(.Corrected(one.old.clone(), one.meant[row].clone(), true))) }
-    } else { m.places.log("A marked word could not be replaced") }
+    else {
+        let why = m.replace(one, one.choices[row])
+        if why != "" { m.places.log("A marked word could not be replaced in ${endless.field.app()}: $why") }
+        else if row < one.meant.len() { endless.advisor.tell(replies, .Pass(.Corrected(one.old.clone(), one.meant[row].clone(), true))) }
+    }
     m.touched = endless.win.Win.ticks() - WRITING // Nobody is typing: the click may have been counted.
     m.look()
 }
 
-/// Types the new word over the old one, and goes back to where the caret was. False when the text is not what it was.
-priv fn Marker.replace(mut m: Marker, one: endless.grammar.Mistake, fresh: str) -> bool needs { endless.win.Win } {
+/// A click needs no keys, but Alt, Ctrl and Windows would turn the new word into shortcuts. Windows can take one for held
+/// long after it was let go. Waiting for that made clicks do nothing, so after half a second they are let go here.
+priv fn Marker.free_keys(m: Marker) needs { std.sys.Fs, endless.win.Win } {
+    let held = endless.win.Win.held_keys()
+    if held == 0 { return }
+    let start = endless.win.Win.ticks()
+    while endless.win.Win.held_keys() % 4 != 0 || endless.win.Win.held_keys() / 8 % 2 != 0 {
+        if endless.win.Win.ticks() - start > 500 { endless.win.Win.let_go(); break }
+        endless.win.Win.pause(20)
+    }
+    m.places.log("A key seemed to be held while a marked word was replaced ($held)")
+}
+
+/// Types the new word over the old one, and goes back to where the caret was. Answers why it could not, or "".
+priv fn Marker.replace(mut m: Marker, one: endless.grammar.Mistake, fresh: str) -> str needs { std.sys.Fs, endless.win.Win } {
     let window = m.window
     let box = m.box
     let old = m.text.clone()
-    if endless.win.Win.released(0) == 0 || !m.read() || m.window != window || m.box != box || m.text != old { return false }
-    if endless.text.from_chars(old[one.start..one.end]) != one.old { return false }
-    if endless.win.Win.marks_select(one.start.to_i64(), one.end.to_i64()) == 0 || endless.win.Win.foreground() != window { return false }
+    m.free_keys()
+    if !m.read() { return "the text could not be read" }
+    if m.window != window || m.box != box { return "another text box has the keyboard" }
+    if m.text != old || endless.text.from_chars(old[one.start..one.end]) != one.old { return "the text has changed" }
+    if endless.win.Win.marks_select(one.start.to_i64(), one.end.to_i64()) == 0 { return "the app did not select it" }
+    if endless.win.Win.foreground() != window { return "another window came forward" }
     let caret = m.caret
     endless.win.Win.send(endless.desk.typed(fresh))
     let new = endless.text.chars(fresh)
@@ -309,12 +327,12 @@ priv fn Marker.replace(mut m: Marker, one: endless.grammar.Mistake, fresh: str) 
     let place = if caret >= one.end.to_i64() { caret + new.len().to_i64() - (one.end - one.start).to_i64() } else if caret > one.start.to_i64() { (one.start + new.len()).to_i64() } else { caret }
     for _ in 0..15 {
         endless.win.Win.pause(40)
-        if !m.read() || m.box != box { return true }
+        if !m.read() || m.box != box { return "" }
         if m.text != wanted { continue }
         if caret >= 0 && place != m.caret { endless.win.Win.marks_caret(place) }
-        return true
+        return ""
     }
-    true
+    ""
 }
 
 // ---- The model -------------------------------------------------------------------------------------

@@ -19,5 +19,7 @@ HWND ew_focus(void);
 struct IUIAutomation *ew_automation(void);
 /* Waits, but answers other programs that ask for something. */
 void ew_pause(int32_t milliseconds);
+/* Sends key presses, each as vk | scan << 16 | flags << 32. */
+void ew_send(const uint64_t *keys, size_t n);
 /* Whether a full-screen game is in front. */
 int32_t ew_game(void);

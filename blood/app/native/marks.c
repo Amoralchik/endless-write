@@ -323,15 +323,34 @@ int32_t ew_marks_select(int64_t from, int64_t to) {
     }
     IUIAutomationTextRange *r = find(a, b);
     if (!r) return 0;
-    if (SUCCEEDED(IUIAutomationTextRange_Select(r))) {
-        for (int i = 0; i < 10 && !done; i++) {
-            ew_pause(30);
-            IUIAutomationTextRange *now = selection();
-            if (now) { done = says(now, a, b); IUIAutomationTextRange_Release(now); }
-        }
+    /* An app that has just begun to answer accessibility can lose the first request, so it is asked again. */
+    for (int i = 0; i < 50 && !done; i++) {
+        if (i % 10 == 0 && FAILED(IUIAutomationTextRange_Select(r))) break;
+        ew_pause(30);
+        IUIAutomationTextRange *now = selection();
+        if (now) { done = says(now, a, b); IUIAutomationTextRange_Release(now); }
     }
     IUIAutomationTextRange_Release(r);
     return done;
+}
+
+/* The keys Windows takes for held: 1 Alt, 2 Ctrl, 4 Shift, 8 Windows, 16 Enter. It can miss that one was let go. */
+int32_t ew_held_keys(void) {
+    const int keys[] = {VK_MENU, VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RETURN};
+    int held = 0;
+    for (int i = 0; i < 5; i++) if (GetAsyncKeyState(keys[i]) < 0) held |= 1 << i;
+    if (GetAsyncKeyState(VK_RWIN) < 0) held |= 8;
+    return held;
+}
+
+/* Lets go of Alt, Ctrl and Windows. The key that does nothing goes first, or Alt would open a menu and Windows the Start menu. */
+void ew_let_go(void) {
+    const uint64_t keys[] = {VK_LMENU | 0x38 << 16, VK_RMENU | 0x38 << 16, VK_LCONTROL | 0x1D << 16, VK_RCONTROL | 0x1D << 16, VK_LWIN | 0x5B << 16, VK_RWIN | 0x5C << 16};
+    uint64_t send[8] = {0xE8, 0xE8 | (uint64_t)KEYEVENTF_KEYUP << 32};
+    size_t n = 2;
+    for (int i = 0; i < 6; i++)
+        if (GetAsyncKeyState((int)(keys[i] & 0xFFFF)) < 0) send[n++] = keys[i] | (uint64_t)(KEYEVENTF_KEYUP | (i & 1 || i == 4 ? KEYEVENTF_EXTENDEDKEY : 0)) << 32;
+    if (n > 2) ew_send(send, n);
 }
 
 /* Puts the caret at this place of the text that was read last. */

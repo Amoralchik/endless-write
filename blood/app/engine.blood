@@ -403,6 +403,15 @@ pub fn Engine.to_judge(e: Engine, d: Draft) -> Vec<str> {
     move out
 }
 
+/// How far the first word must be ahead of the second to be put in without asking. The spell checker is a second,
+/// independent judge. It does not know which words are common or which keys are neighbours (for "wprld" it says "worlds"),
+/// so a usual slip can do without its vote when the lead is larger. With 2.0, words with two mistakes went wrong more often.
+priv fn lead_needed(first: view str, first_choice: view str, cost: f32) -> f64 {
+    let slip = cost <= LIKELY_SLIP
+    if first == first_choice { return if slip { 1.6 } else { 3.2 } }
+    if first_choice != "" && slip { 2.4 } else { 1000000.0 }
+}
+
 /// Chooses the words to show. `chances` is what the model makes of `to_judge`: the logarithm of the chance of each.
 pub fn Engine.finish(e: Engine, move d: Draft, chances: Option<Vec<f64>>) -> Advice {
     if d.done { return d.advice.clone() }
@@ -426,14 +435,14 @@ pub fn Engine.finish(e: Engine, move d: Draft, chances: Option<Vec<f64>>) -> Adv
         if advice.words.len() == MAX_WORDS { break }
     }
 
-    // Two independent judges must agree, and nothing else may come close. A word with two mistakes often looks
-    // like a rare word with one, or like a common one with an unlikely mistake, so both need to be ruled out.
+    // Nothing else may come close. A word with two mistakes often looks like a rare word with one, or like a common
+    // one with an unlikely mistake, so both need to be ruled out.
     let first: view str = d.first
     if advice.misspelled && !d.suspicious && first != "" {
         let best = value_of(d.scores, first)
         let gap = if d.second == "" { 1000.0 } else { best.score - value(d.scores, d.second) }
-        advice.certain = d.lone || (d.length >= 3 && first == d.first_choice && best.cost <= 0.95 &&
-            (d.known != "" || e.usual(t, first)) && gap >= if best.cost <= LIKELY_SLIP { 1.6 } else { 3.2 })
+        advice.certain = d.lone || (d.length >= 3 && best.cost <= 0.95 &&
+            (d.known != "" || e.usual(t, first)) && gap >= lead_needed(first, d.first_choice, best.cost))
     }
     // In a short word a letter may be missing just as well: "бюсь" can be "б'юсь" or "боюсь". The common ones are in the list of fixes.
     if endless.text.count(word) < 5 && d.known != "" && first == d.known && !t.fixes.contains(endless.text.lower(word)) { advice.certain = false }

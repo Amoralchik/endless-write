@@ -79,6 +79,10 @@ pub shareable extern service Win {
     fn marks_where(at: [i64], mut out: [i64]) = "ew_marks_where"
     fn marks_select(from: i64, to: i64) -> i32 = "ew_marks_select"
     fn marks_caret(at: i64) = "ew_marks_caret"
+    /// Keys that Windows takes for held: 1 Alt, 2 Ctrl, 4 Shift, 8 Windows, 16 Enter.
+    fn held_keys() -> i32 = "ew_held_keys"
+    /// Lets go of Alt, Ctrl and Windows.
+    fn let_go() = "ew_let_go"
     /// n: window, then for each mark: id, words to choose, rows, two rectangles. text: title and rows of each.
     fn marks_show(n: [i64], colours: [u32], text: [u8]) = "ew_marks_show"
     /// Nothing is looked at now: switched off, or a game is in front.
